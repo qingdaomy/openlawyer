@@ -22,6 +22,9 @@ struct ChatView: View {
         if text.contains("替换") && text.contains("各出") {
             return ["替换", "各出一条", "先不出这条"]
         }
+        if text.contains("替换") {
+            return ["对，替换", "不是，各出一条", "先不出这条"]
+        }
         if text.contains("审片") && (text.contains("确认") || text.contains("通过")) {
             return ["审片通过", "重做", "先不发布"]
         }
@@ -43,8 +46,9 @@ struct ChatView: View {
         if text.contains("确认文案") || (text.contains("文案") && text.contains("确认")) {
             return ["确认文案", "再改一版", "先看分镜"]
         }
-        if text.contains("您是指") || text.contains("确认") || text.contains("对吗") || text.contains("回复我") {
-            return ["对", "不是，我再说明", "先算了"]
+        if text.contains("您是指") || text.contains("是指") || text.contains("是不是") || text.contains("是否")
+            || text.contains("对吗") || text.contains("回复我") || text.contains("吗？") {
+            return ["对，立刻做", "不是，我再说明", "先算了"]
         }
         if text.contains("选题") && (text.contains("1.") || text.contains("第 1")) {
             return ["按第 1 条做视频", "换一批", "先不拍"]
