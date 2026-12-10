@@ -324,49 +324,75 @@ final class AppState: ObservableObject {
 
     func startProduction() {
         guard production == nil else { return }
-        let eta = Date().addingTimeInterval(8 * 60)
-        production = ProductionState(title: "内容成片", stage: "准备素材", progress: 0.05, eta: eta)
-        updateContentTask("生成成片 5% · 预计 \(Self.timeString(eta))")
+        let eta = Date().addingTimeInterval(2 * 60)
+        production = ProductionState(title: "内容成片", stage: "准备脚本与配音", progress: 0.15, eta: eta)
+        updateContentTask("生成成片 15% · 预计 \(Self.timeString(eta))")
+
+        let script = productionScript()
+        let out = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Desktop/OpenLawyer-\(Int(Date().timeIntervalSince1970)).mp4")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = [
+            "/Users/Apple/Desktop/OpenLawyer/tools/video/make_video.py",
+            "--title", "内容成片",
+            "--script", script,
+            "--out", out.path
+        ]
+        process.standardOutput = Pipe()
+        process.standardError = Pipe()
 
         productionTimer?.invalidate()
         productionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.advanceProduction() }
+            Task { @MainActor in
+                guard var current = self?.production else { return }
+                current.progress = min(0.85, current.progress + 0.05)
+                current.stage = current.progress < 0.4 ? "生成配音" : "合成画面与字幕"
+                self?.production = current
+                self?.updateContentTask("生成成片 \(Int(current.progress * 100))% · 预计 \(Self.timeString(current.eta))")
+            }
+        }
+
+        process.terminationHandler = { [weak self] proc in
+            Task { @MainActor in
+                self?.productionTimer?.invalidate()
+                self?.production = nil
+                if proc.terminationStatus == 0, FileManager.default.fileExists(atPath: out.path) {
+                    self?.updateContentTask("成片已生成，等待审片")
+                    let message = ChatMessage(
+                        role: "assistant",
+                        assistantId: "content",
+                        text: "成片已生成，请审片。确认通过后我再安排发布。",
+                        mediaPath: out.path,
+                        mediaKind: "video",
+                        threadId: "group"
+                    )
+                    self?.messages.append(message)
+                    try? self?.store.appendMessage(message)
+                    self?.showToast("成片已生成，等待审片")
+                } else {
+                    self?.updateContentTask("成片生成失败")
+                    self?.showToast("成片生成失败")
+                }
+            }
+        }
+
+        do {
+            try process.run()
+        } catch {
+            productionTimer?.invalidate()
+            production = nil
+            showToast("无法启动视频生成")
         }
     }
 
-    private func advanceProduction() {
-        guard var current = production else {
-            productionTimer?.invalidate()
-            return
+    private func productionScript() -> String {
+        let last = messages.last(where: { $0.role == "assistant" })?.text ?? ""
+        if let start = last.range(of: "逐字稿"),
+           let end = last.range(of: "分镜", range: start.upperBound..<last.endIndex) {
+            return String(last[start.upperBound..<end.lowerBound])
         }
-        current.progress = min(1, current.progress + 0.1)
-        current.stage = current.progress < 0.3 ? "准备素材"
-            : current.progress < 0.7 ? "合成画面与字幕"
-            : current.progress < 1 ? "渲染导出" : "完成"
-        production = current
-
-        if current.progress >= 1 {
-            productionTimer?.invalidate()
-            production = nil
-            updateContentTask("成片已生成，等待审片")
-
-            let video = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Desktop/Transformer-30s.mp4").path
-            let message = ChatMessage(
-                role: "assistant",
-                assistantId: "content",
-                text: "成片已生成，请审片。确认通过后我再安排发布。",
-                mediaPath: FileManager.default.fileExists(atPath: video) ? video : nil,
-                mediaKind: FileManager.default.fileExists(atPath: video) ? "video" : nil,
-                threadId: "group"
-            )
-            messages.append(message)
-            try? store.appendMessage(message)
-            showToast("成片已生成，等待审片")
-            return
-        }
-
-        updateContentTask("生成成片 \(Int(current.progress * 100))% · 预计 \(Self.timeString(current.eta))")
+        return String(last.replacingOccurrences(of: "\n", with: " ").prefix(800))
     }
 
     private func updateContentTask(_ task: String) {
