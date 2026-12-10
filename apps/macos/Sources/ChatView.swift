@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import AVKit
 import OpenLawyerCore
 
 struct ChatView: View {
@@ -132,6 +134,20 @@ struct ChatView: View {
                             RoundedRectangle(cornerRadius: 11, style: .continuous)
                                 .stroke(Theme.border, lineWidth: 1)
                         )
+
+                    if let path = message.mediaPath {
+                        if message.mediaKind == "image", let image = NSImage(contentsOfFile: path) {
+                            Image(nsImage: image)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: 300, maxHeight: 200)
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        } else if message.mediaKind == "video" {
+                            VideoPlayer(player: AVPlayer(url: URL(fileURLWithPath: path)))
+                                .frame(width: 300, height: 170)
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        }
+                    }
                 }
                 Spacer(minLength: 60)
             }

@@ -107,6 +107,12 @@ final class AppState: ObservableObject {
             }
         }
 
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.checkScheduledTopics()
+            }
+        }
+
         NotificationCenter.default.addObserver(
             forName: .openLawyerDataChanged,
             object: nil,
@@ -364,18 +370,72 @@ final class AppState: ObservableObject {
 
     // MARK: - Content
 
-    func generateTopics() {
+    func generateTopics(scheduled: Bool = false) {
         guard !isThinking else { return }
         isThinking = true
         Task {
             let areas = PracticeAreaStore.load()
             let areaText = areas.isEmpty ? "通用法律" : areas.sorted().joined(separator: "、")
-            let (_, reply) = await orchestrator.respond(
+            let (assistant, reply) = await orchestrator.respond(
                 to: "我的执业方向是：\(areaText)。请给出今天 3 个短视频选题。每个选题包含：标题、切入角度、引用法条、合规风险提示。"
             )
+
+            let message = ChatMessage(
+                role: "assistant",
+                assistantId: assistant.roleKey == "content" ? assistant.id : "content",
+                text: reply
+            )
+            self.messages.append(message)
+            try? self.store.appendMessage(message)
             self.contentDraft = reply
             self.isThinking = false
+
+            if !scheduled {
+                self.selectedAssistantID = "content"
+                self.section = .chat
+            }
+            self.showToast(scheduled ? "定时选题已生成" : "内容助理已生成 3 个选题")
         }
+    }
+
+    private func checkScheduledTopics() {
+        let now = Date()
+        let calendar = Calendar.current
+        guard calendar.component(.hour, from: now) == 8,
+              calendar.component(.minute, from: now) == 0 else { return }
+
+        let today = BriefBuilder.dateKey(now)
+        let key = "last_topic_generation"
+        guard UserDefaults.standard.string(forKey: key) != today else { return }
+        UserDefaults.standard.set(today, forKey: key)
+        generateTopics(scheduled: true)
+    }
+
+    func previewMedia(kind: String) {
+        let path: String
+        if kind == "video" {
+            path = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Desktop/Transformer-30s.mp4").path
+        } else {
+            path = "/tmp/transformer_slides/slide0.png"
+        }
+
+        guard FileManager.default.fileExists(atPath: path) else {
+            showToast("示例文件还没有生成")
+            return
+        }
+
+        let message = ChatMessage(
+            role: "assistant",
+            assistantId: "content",
+            text: kind == "video" ? "这是刚才生成的成片，可以直接在对话里预览。" : "这是生成的图文封面，可以直接预览。",
+            mediaPath: path,
+            mediaKind: kind
+        )
+        messages.append(message)
+        try? store.appendMessage(message)
+        selectedAssistantID = "content"
+        section = .chat
     }
 
     // MARK: - Settings

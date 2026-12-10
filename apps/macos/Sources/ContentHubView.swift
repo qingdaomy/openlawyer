@@ -231,6 +231,11 @@ struct ContentHubViewContent: View {
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(app.isThinking)
+
+                Button("预览图文") { app.previewMedia(kind: "image") }
+                    .buttonStyle(GhostButtonStyle())
+                Button("预览成片") { app.previewMedia(kind: "video") }
+                    .buttonStyle(GhostButtonStyle())
             }
 
             if app.contentDraft.isEmpty {

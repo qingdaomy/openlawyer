@@ -321,19 +321,25 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     public var assistantId: String?
     public var text: String
     public var createdAt: Date
+    public var mediaPath: String?
+    public var mediaKind: String?
 
     public init(
         id: String = UUID().uuidString,
         role: String,
         assistantId: String? = nil,
         text: String,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        mediaPath: String? = nil,
+        mediaKind: String? = nil
     ) {
         self.id = id
         self.role = role
         self.assistantId = assistantId
         self.text = text
         self.createdAt = createdAt
+        self.mediaPath = mediaPath
+        self.mediaKind = mediaKind
     }
 }
 
