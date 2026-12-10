@@ -19,10 +19,11 @@ struct ChatView: View {
 
         let text = last.text
 
-        if text.contains("替换") && text.contains("各出") {
-            return ["替换", "各出一条", "先不出这条"]
+        if (text.contains("沿用") && text.contains("文案"))
+            || text.contains("直接进成片") || text.contains("先出文案") {
+            return ["直接进成片", "先出文案", "先暂停"]
         }
-        if text.contains("替换") {
+        if text.contains("替换还是") || (text.contains("是指") && text.contains("替换")) {
             return ["对，替换", "不是，各出一条", "先不出这条"]
         }
         if text.contains("审片") && (text.contains("确认") || text.contains("通过")) {
