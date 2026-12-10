@@ -131,30 +131,6 @@ struct MobileSettings: View {
                 }
                 .listRowBackground(MTheme.panel)
 
-                Section("发布平台") {
-                    HStack(spacing: 8) {
-                        MobilePlatformTile(
-                            name: "抖音", symbol: "music.note",
-                            tint: Color(hex: 0xFE2C55),
-                            bound: bindings["douyin"] != nil,
-                            enabled: true
-                        ) { showDouyin = true }
-
-                        MobilePlatformTile(name: "视频号", symbol: "play.rectangle",
-                                           tint: MTheme.green, bound: false, enabled: false) {}
-                        MobilePlatformTile(name: "小红书", symbol: "book.closed",
-                                           tint: MTheme.red, bound: false, enabled: false) {}
-                        MobilePlatformTile(name: "快手", symbol: "bolt",
-                                           tint: MTheme.amber, bound: false, enabled: false) {}
-                    }
-                    .padding(.vertical, 4)
-
-                    Text("每个平台独立绑定。已绑定显示品牌色，未绑定为灰色；其余平台后续开放。")
-                        .font(.system(size: 10))
-                        .foregroundStyle(MTheme.muted)
-                }
-                .listRowBackground(MTheme.panel)
-
                 Section("数据") {
                     Text("本地优先 · 数据保存在本机")
                         .font(.system(size: 11))
@@ -178,11 +154,6 @@ struct MobileSettings: View {
             .sheet(isPresented: $showScanner) {
                 QRScannerSheet { code in
                     state.pair(with: code)
-                }
-            }
-            .sheet(isPresented: $showDouyin) {
-                MobileDouyinBindSheet(existing: bindings["douyin"]) {
-                    bindings = SocialBindingStore.all()
                 }
             }
 
