@@ -5,6 +5,7 @@ enum MobileTab: Hashable {
     case dashboard
     case chat
     case clients
+    case contracts
     case settings
 }
 
@@ -30,6 +31,8 @@ final class MobileState: ObservableObject {
     @Published var hubStatus = "未连接"
     @Published var hubError: String?
     @Published var teamConfigured = false
+    @Published var contractTemplates: [HubContractTemplate] = []
+    @Published var contractsLoading = false
 
     let store: Store
     let orchestrator: Orchestrator
@@ -49,6 +52,24 @@ final class MobileState: ObservableObject {
         }
         if !hubURL.isEmpty && !hubToken.isEmpty {
             connectHub()
+        }
+    }
+
+    var hubClient: HubClient? {
+        HubClient(baseURL: hubURL, token: hubToken)
+    }
+
+    func loadContracts() async {
+        guard let client = hubClient else { return }
+        await MainActor.run { contractsLoading = true }
+        do {
+            let templates = try await client.contractTemplates()
+            await MainActor.run {
+                contractTemplates = templates
+                contractsLoading = false
+            }
+        } catch {
+            await MainActor.run { contractsLoading = false }
         }
     }
 
@@ -274,6 +295,7 @@ final class MobileState: ObservableObject {
                 UserDefaults.standard.set(self.hubToken, forKey: "hubToken")
                 self.hubConnected = true
                 self.hubStatus = "已连接 · \(payload.assistants.count) 位助理"
+                await self.loadContracts()
                 self.show(ToastText: "已连接 Mac")
             } catch {
                 self.hubConnected = false
@@ -342,7 +364,8 @@ final class MobileState: ObservableObject {
         settings.dailyIntelLimit = payload.settings.dailyIntelLimit
     }
 
-    private func show(ToastText message: String) {        toast = message
+    func show(ToastText message: String) {
+        toast = message
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             if self.toast == message { self.toast = nil }

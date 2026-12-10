@@ -5,6 +5,7 @@ import OpenLawyerCore
 struct InspectorView: View {
     @EnvironmentObject var app: AppState
     @State private var showEmail = false
+    @State private var showActivity = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -30,6 +31,12 @@ struct InspectorView: View {
         .sheet(isPresented: $showEmail) {
             if let contact = app.selectedContact {
                 SendEmailSheet(contact: contact)
+                    .environmentObject(app)
+            }
+        }
+        .sheet(isPresented: $showActivity) {
+            if let contact = app.selectedContact {
+                AddClientActivitySheet(contact: contact)
                     .environmentObject(app)
             }
         }
@@ -103,6 +110,9 @@ struct InspectorView: View {
                         .buttonStyle(PrimaryButtonStyle())
                         .disabled(contact.email.isEmpty)
 
+                    Button("记录") { showActivity = true }
+                        .buttonStyle(GhostButtonStyle())
+
                     Button("删除") { app.deleteContact(contact) }
                         .buttonStyle(DangerButtonStyle())
                 }
@@ -126,7 +136,7 @@ struct InspectorView: View {
                             .font(.system(size: 10))
                             .foregroundStyle(Theme.muted)
                     } else {
-                        ForEach(Array(activities.prefix(8))) { activity in
+                        ForEach(Array(activities.prefix(12))) { activity in
                             HStack(alignment: .top, spacing: 8) {
                                 Image(systemName: activitySymbol(activity.kind))
                                     .font(.system(size: 10))
@@ -306,6 +316,9 @@ struct InspectorView: View {
         case "call": return "phone"
         case "meeting": return "person.2"
         case "delivery": return "doc.text"
+        case "document": return "doc.text"
+        case "consult": return "bubble.left"
+        case "court": return "building.columns"
         default: return "note.text"
         }
     }
@@ -451,5 +464,80 @@ struct SendEmailSheet: View {
             sending = false
             status = "发送失败：\(error.localizedDescription)"
         }
+    }
+}
+
+struct AddClientActivitySheet: View {
+    let contact: Contact
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var kind = "consult"
+    @State private var title = ""
+    @State private var detail = ""
+
+    private let kinds: [(String, String)] = [
+        ("consult", "咨询"),
+        ("document", "文书 / 合同"),
+        ("email", "邮件"),
+        ("meeting", "面谈"),
+        ("call", "电话"),
+        ("court", "开庭"),
+        ("delivery", "交付"),
+        ("note", "其他")
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("记录客户服务 · \(contact.name)")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.text)
+            Text("每一次咨询、合同、邮件、面谈和交付都会进入客户时间线。")
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.muted)
+
+            Picker("类型", selection: $kind) {
+                ForEach(kinds, id: \.0) { item in
+                    Text(item.1).tag(item.0)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            TextField("事项，例如：房屋租赁合同审查", text: $title)
+                .textFieldStyle(.roundedBorder)
+
+            TextEditor(text: $detail)
+                .font(.system(size: 11.5))
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .frame(height: 120)
+                .background(Theme.panel)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(Theme.border, lineWidth: 1)
+                )
+
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }
+                    .buttonStyle(GhostButtonStyle())
+                Button("保存记录") {
+                    app.logClientActivity(
+                        contactID: contact.id,
+                        kind: kind,
+                        title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                        detail: detail
+                    )
+                    app.showToast("已记录到客户时间线")
+                    dismiss()
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+        .background(Theme.bg)
     }
 }

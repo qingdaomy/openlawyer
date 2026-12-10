@@ -104,6 +104,7 @@ final class AppState: ObservableObject {
             brief = BriefBuilder.build(store: loadedStore, settings: settings)
         }
 
+        installHubContractHandlers()
         startHub()
 
         Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
@@ -129,6 +130,44 @@ final class AppState: ObservableObject {
 
     // MARK: - Hub
 
+    private func installHubContractHandlers() {
+        HubServer.shared.contractPDFHandler = { request in
+            ContractPDFExporter.data(ContractPDFExporter.Options(
+                title: request.title,
+                body: request.body,
+                reference: request.reference
+            ))
+        }
+
+        HubServer.shared.contractSendHandler = { request in
+            guard let account = EmailAccountStore.load(), account.isValid else {
+                return "发件邮箱未配置，请先在 Mac 设置中绑定邮箱。"
+            }
+            guard request.recipient.contains("@") else {
+                return "客户没有邮箱地址。"
+            }
+            guard let data = ContractPDFExporter.data(ContractPDFExporter.Options(
+                title: request.title,
+                body: request.body,
+                reference: request.reference
+            )) else {
+                return "PDF 生成失败。"
+            }
+            do {
+                try EmailSender.send(
+                    account: account,
+                    to: request.recipient,
+                    subject: request.subject,
+                    body: request.message,
+                    attachments: [(name: "\(request.title).pdf", data: data)]
+                )
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
+    }
+
     func startHub() {
         do {
             let info = try HubServer.shared.start(store: store)
@@ -139,6 +178,7 @@ final class AppState: ObservableObject {
             hubURL = saved.isEmpty ? defaultURL : saved
             hubRunning = true
             hubError = nil
+            syncContractTemplatesToHub()
             refreshQRCode()
         } catch {
             hubRunning = false
@@ -539,7 +579,30 @@ final class AppState: ObservableObject {
             contractTemplates.append(template)
         }
         ContractTemplateLibrary.saveCustom(contractTemplates)
+        syncContractTemplatesToHub()
         showToast("合同模板已保存")
+    }
+
+    func syncContractTemplatesToHub() {
+        let payload = contractTemplates.map { template in
+            HubContractTemplate(
+                id: template.id,
+                name: template.name,
+                category: template.category,
+                summary: template.summary,
+                fields: template.fields.map {
+                    HubContractField(key: $0.key, label: $0.label,
+                                     placeholder: $0.placeholder, multiline: $0.multiline)
+                },
+                sections: template.sections.map {
+                    HubContractSection(heading: $0.heading, guidance: $0.guidance)
+                },
+                checklist: template.checklist,
+                recipeText: ContractRecipeCodec.encode(template),
+                source: template.source
+            )
+        }
+        HubServer.shared.updateContractTemplates(payload)
     }
 
     func deleteContractTemplate(_ template: ContractTemplate) {
@@ -549,6 +612,7 @@ final class AppState: ObservableObject {
         }
         contractTemplates.removeAll { $0.id == template.id }
         ContractTemplateLibrary.saveCustom(contractTemplates)
+        syncContractTemplatesToHub()
         showToast("模板已删除")
     }
 
@@ -586,6 +650,7 @@ final class AppState: ObservableObject {
         }
         if makeRecipes {
             ContractTemplateLibrary.saveCustom(contractTemplates)
+            syncContractTemplatesToHub()
         }
         reload()
         showToast("已导入 \(imported) 份合同，生成 \(recipes) 个配方")
@@ -599,6 +664,22 @@ final class AppState: ObservableObject {
             self.saveContractTemplate(template)
             self.showToast("已提炼模板：\(template.name)")
         }
+    }
+
+    func logClientActivity(
+        contactID: String,
+        kind: String,
+        title: String,
+        detail: String = ""
+    ) {
+        guard !contactID.isEmpty else { return }
+        try? store.addActivity(ClientActivity(
+            contactId: contactID,
+            kind: kind,
+            title: title,
+            detail: detail
+        ))
+        reload()
     }
 
     func addRecipe(_ recipe: Recipe) {

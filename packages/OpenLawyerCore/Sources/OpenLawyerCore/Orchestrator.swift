@@ -55,6 +55,36 @@ public final class Orchestrator {
             return (fallback, mockReply(for: fallback, text: text, note: nil))
         }
 
+        if let recipe = parseContractRecipe(text) {
+            let document = (try? store.assistants())?.first { $0.roleKey == "document" }
+                ?? Assistant(id: "document", roleKey: "document", name: "小文",
+                             symbol: "doc.text.fill", tagline: "风格 · 配方 · 出稿 · 校验")
+            do {
+                let reply = try await llm.complete(
+                    settings: settings,
+                    system: """
+                    你是一名中国执业律师，擅长按律师自己的合同配方起草规范、可执行的合同。
+                    必须严格保留配方中的条款结构；未知信息用【待补充：具体事项】标注，不得编造；
+                    不得虚构法律条文；只输出合同正文纯文本，不要 Markdown 标记。
+                    """,
+                    user: """
+                    合同配方：
+                    \(recipe.structure)
+
+                    审查清单：
+                    \(recipe.checklist.isEmpty ? "（无）" : recipe.checklist)
+
+                    律师补充要求（优先执行）：
+                    \(recipe.instruction.isEmpty ? "（无，按配方原样起草）" : recipe.instruction)
+                    """,
+                    temperature: 0.25
+                )
+                return (document, reply)
+            } catch {
+                return (document, mockReply(for: document, text: text, note: error.localizedDescription))
+            }
+        }
+
         let context = history.suffix(12).map {
             "\($0.role == "user" ? "律师" : "助理"): \($0.text)"
         }.joined(separator: "\n")
@@ -99,6 +129,69 @@ public final class Orchestrator {
         } catch {
             return (fallback, mockReply(for: fallback, text: text, note: error.localizedDescription))
         }
+    }
+
+    private struct ContractRecipe {
+        let structure: String
+        let checklist: String
+        let instruction: String
+    }
+
+    private func parseContractRecipe(_ text: String) -> ContractRecipe? {
+        let startMarker = "【合同配方】"
+        let endMarker = "【配方结束】"
+        guard let start = text.range(of: startMarker) else { return nil }
+        let end = text.range(of: endMarker, range: start.upperBound..<text.endIndex)
+        let body: String
+        var instruction = ""
+        if let end {
+            body = String(text[start.upperBound..<end.lowerBound])
+            instruction = String(text[end.upperBound...])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            body = String(text[start.upperBound...])
+        }
+        let before = String(text[..<start.lowerBound])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !before.isEmpty {
+            instruction = [before, instruction].filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+
+        var name = ""
+        var structureLines: [String] = []
+        var checklistLines: [String] = []
+        var mode = ""
+        for raw in body.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            if line.hasPrefix("名称：") || line.hasPrefix("名称:") {
+                name = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+            } else if line.hasPrefix("条款") {
+                mode = "sections"
+            } else if line.hasPrefix("清单") {
+                mode = "checklist"
+            } else if line.hasPrefix("字段") {
+                mode = "fields"
+            } else if line.hasPrefix("-") {
+                let content = String(line.dropFirst())
+                    .trimmingCharacters(in: .whitespaces)
+                if mode == "sections" {
+                    structureLines.append(content.replacingOccurrences(of: "|", with: "："))
+                } else if mode == "checklist" {
+                    checklistLines.append(content)
+                }
+            }
+        }
+        guard !name.isEmpty, !structureLines.isEmpty else { return nil }
+        let structure = "《\(name)》\n" + structureLines
+            .enumerated()
+            .map { "第\($0.offset + 1)条 \($0.element)" }
+            .joined(separator: "\n")
+        return ContractRecipe(
+            structure: structure,
+            checklist: checklistLines.joined(separator: "\n"),
+            instruction: instruction
+        )
     }
 
     private func routerPrompt(_ settings: AppSettings) -> String {

@@ -158,6 +158,8 @@ private struct ContractComposeSheet: View {
     @State private var issues: [ContractIssue] = []
     @State private var busy = false
     @State private var status = ""
+    @State private var showSend = false
+    @State private var clientID = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -174,7 +176,17 @@ private struct ContractComposeSheet: View {
         .padding(20)
         .frame(width: 1040, height: 720)
         .background(Theme.bg)
+        .sheet(isPresented: $showSend) {
+            SendContractSheet(
+                title: template.name,
+                contractBody: draft,
+                reference: reference,
+                initialContactID: clientID
+            )
+            .environmentObject(app)
+        }
         .onAppear {
+            if clientID.isEmpty { clientID = app.contacts.first?.id ?? "" }
             if reference.isEmpty {
                 let formatter = DateFormatter()
                 formatter.dateFormat = "yyyyMMdd"
@@ -183,6 +195,29 @@ private struct ContractComposeSheet: View {
             for field in template.fields where values[field.key] == nil {
                 values[field.key] = ""
             }
+            applyClientIfNeeded()
+        }
+        .onChange(of: clientID) { _, _ in
+            applyClientIfNeeded(force: true)
+        }
+    }
+
+    private var selectedClient: Contact? {
+        app.contacts.first { $0.id == clientID }
+    }
+
+    private func applyClientIfNeeded(force: Bool = false) {
+        guard let client = selectedClient else { return }
+        let keys = ["client", "partyA", "party1", "employer", "lessor", "lender", "discloser", "party"]
+        guard let field = template.fields.first(where: { keys.contains($0.key) })
+            ?? template.fields.first(where: { $0.label.contains("甲方") || $0.label.contains("委托") }) else {
+            return
+        }
+        if force || (values[field.key] ?? "").isEmpty {
+            var value = client.name
+            if !client.company.isEmpty { value += "（\(client.company)）" }
+            if !client.email.isEmpty { value += " · \(client.email)" }
+            values[field.key] = value
         }
     }
 
@@ -216,6 +251,30 @@ private struct ContractComposeSheet: View {
     private var fieldsPane: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("服务客户")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Theme.secondary)
+                    if app.contacts.isEmpty {
+                        Text("还没有客户，请先到客户页添加。")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.amber)
+                    } else {
+                        Picker("", selection: $clientID) {
+                            ForEach(app.contacts) { contact in
+                                Text(contact.company.isEmpty ? contact.name : "\(contact.name) · \(contact.company)")
+                                    .tag(contact.id)
+                            }
+                        }
+                        .labelsHidden()
+                    }
+                    if let client = selectedClient {
+                        Text("合同任务会记录到 \(client.name) 的客户时间线。")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
+
                 Text("填写要素")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Theme.text)
@@ -283,6 +342,9 @@ private struct ContractComposeSheet: View {
                 }
                 Spacer()
                 Button("导出 PDF") { exportPDF() }
+                    .buttonStyle(GhostButtonStyle())
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("发送给客户") { showSend = true }
                     .buttonStyle(GhostButtonStyle())
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("存入知识库") { saveToLibrary() }
@@ -379,16 +441,28 @@ private struct ContractComposeSheet: View {
 
     private func generate() {
         guard !busy else { return }
+        guard let client = selectedClient else {
+            app.showToast("请先选择服务客户")
+            return
+        }
         busy = true
         status = "起草中…"
         issues = []
+        app.logClientActivity(
+            contactID: client.id,
+            kind: "document",
+            title: "合同任务开始 · \(template.name)",
+            detail: "按配方起草，客户：\(client.name)"
+        )
         Task {
             do {
                 let text = try await ContractDrafter.draft(
                     template: template,
                     values: values,
                     reference: reference,
-                    settings: app.settings
+                    settings: app.settings,
+                    clientName: client.name,
+                    clientCompany: client.company
                 )
                 draft = text
                 status = "审查中…"
@@ -399,6 +473,12 @@ private struct ContractComposeSheet: View {
                 )
                 issues = found
                 status = ""
+                app.logClientActivity(
+                    contactID: client.id,
+                    kind: "document",
+                    title: "合同草稿完成 · \(template.name)",
+                    detail: "发现 \(found.count) 项审查意见，等待确认"
+                )
                 app.showToast(found.isEmpty ? "合同已生成" : "合同已生成，发现 \(found.count) 项风险")
             } catch {
                 status = ""

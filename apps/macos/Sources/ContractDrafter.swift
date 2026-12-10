@@ -30,7 +30,9 @@ enum ContractDrafter {
         values: [String: String],
         reference: String,
         settings: AppSettings,
-        instructions: String = ""
+        instructions: String = "",
+        clientName: String = "",
+        clientCompany: String = ""
     ) async throws -> String {
         let fieldText = template.fields.map { field in
             let value = values[field.key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -43,6 +45,8 @@ enum ContractDrafter {
 
         let user = """
         请起草一份《\(template.name)》。
+
+        本次服务客户：\(clientName.isEmpty ? "未指定" : clientName)\(clientCompany.isEmpty ? "" : "（\(clientCompany)）")
 
         当事人与交易信息：
         \(fieldText)

@@ -38,7 +38,8 @@ public struct HubClient: Sendable {
         imageBase64: String? = nil,
         mimeType: String = "image/jpeg",
         assistantId: String? = nil,
-        threadId: String? = nil
+        threadId: String? = nil,
+        contactId: String? = nil
     ) async throws -> ChatResponse {
         try await post(
             "/api/messages",
@@ -48,7 +49,8 @@ public struct HubClient: Sendable {
                 imageBase64: imageBase64,
                 mimeType: mimeType,
                 assistantId: assistantId,
-                threadId: threadId
+                threadId: threadId,
+                contactId: contactId
             ),
             as: ChatResponse.self
         )
@@ -82,6 +84,91 @@ public struct HubClient: Sendable {
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw HubError.http((response as? HTTPURLResponse)?.statusCode ?? 0, "")
+        }
+        return data
+    }
+
+    public func activities(contactId: String) async throws -> [ClientActivity] {
+        guard var components = URLComponents(
+            url: baseURL.appendingPathComponent("api/activities"),
+            resolvingAgainstBaseURL: false
+        ) else {
+            throw HubError.invalidURL
+        }
+        components.queryItems = [URLQueryItem(name: "contactId", value: contactId)]
+        guard let url = components.url else { throw HubError.invalidURL }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw HubError.http((response as? HTTPURLResponse)?.statusCode ?? 0, "")
+        }
+        return try JSONDecoder().decode(ClientActivitiesPayload.self, from: data).activities
+    }
+
+    public func contractTemplates() async throws -> [HubContractTemplate] {
+        let payload = try await get("/api/contracts", as: ContractTemplatesPayload.self)
+        return payload.templates
+    }
+
+    public func contractPDF(
+        title: String,
+        body: String,
+        reference: String,
+        contactId: String? = nil
+    ) async throws -> Data {
+        let request = ContractPDFRequest(title: title, body: body, reference: reference, contactId: contactId)
+        return try await postRaw("/api/contracts/pdf", body: request)
+    }
+
+    public func sendContract(
+        recipient: String,
+        recipientName: String,
+        title: String,
+        body: String,
+        reference: String,
+        subject: String,
+        message: String,
+        contactId: String? = nil
+    ) async throws -> (ok: Bool, message: String) {
+        let request = ContractSendRequest(
+            recipient: recipient,
+            recipientName: recipientName,
+            title: title,
+            body: body,
+            reference: reference,
+            subject: subject,
+            message: message,
+            contactId: contactId
+        )
+        let response = try await post(
+            "/api/contracts/send",
+            body: request,
+            as: ContractSendResult.self
+        )
+        return (response.ok, response.message)
+    }
+
+    private struct ContractSendResult: Codable {
+        let ok: Bool
+        let message: String
+    }
+
+    private func postRaw<T: Encodable>(_ path: String, body: T) async throws -> Data {
+        guard let url = URL(string: baseURL.absoluteString + path) else {
+            throw HubError.invalidURL
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 120
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw HubError.http((response as? HTTPURLResponse)?.statusCode ?? 0,
+                                String(data: data, encoding: .utf8) ?? "")
         }
         return data
     }

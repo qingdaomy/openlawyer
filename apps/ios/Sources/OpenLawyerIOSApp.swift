@@ -31,6 +31,10 @@ struct MobileRootView: View {
                     .tabItem { Label("客户", systemImage: "person.2") }
                     .tag(MobileTab.clients)
 
+                MobileContracts()
+                    .tabItem { Label("合同", systemImage: "doc.text") }
+                    .tag(MobileTab.contracts)
+
                 MobileSettings()
                     .tabItem { Label("设置", systemImage: "gearshape") }
                     .tag(MobileTab.settings)

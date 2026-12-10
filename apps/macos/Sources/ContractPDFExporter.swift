@@ -74,10 +74,7 @@ enum ContractPDFExporter {
     static var contentWidth: CGFloat { pageWidth - marginLeft - marginRight }
 
     static func export(_ options: Options) -> URL? {
-        let paragraphs = buildParagraphs(options)
-        guard !paragraphs.isEmpty else { return nil }
-        let pages = paginate(paragraphs)
-
+        guard let data = data(options) else { return nil }
         let stamp = Int(Date().timeIntervalSince1970)
         let safeTitle = options.title
             .replacingOccurrences(of: "/", with: "-")
@@ -85,9 +82,22 @@ enum ContractPDFExporter {
             .prefix(24)
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Desktop/\(safeTitle)-\(stamp).pdf")
+        do {
+            try data.write(to: url)
+            return url
+        } catch {
+            return nil
+        }
+    }
 
+    static func data(_ options: Options) -> Data? {
+        let paragraphs = buildParagraphs(options)
+        guard !paragraphs.isEmpty else { return nil }
+        let pages = paginate(paragraphs)
+
+        let mutable = NSMutableData()
         var mediaBox = CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight)
-        guard let consumer = CGDataConsumer(url: url as CFURL),
+        guard let consumer = CGDataConsumer(data: mutable as CFMutableData),
               let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
             return nil
         }
@@ -100,7 +110,7 @@ enum ContractPDFExporter {
             ctx.endPDFPage()
         }
         ctx.closePDF()
-        return url
+        return mutable as Data
     }
 
     // MARK: - 排版

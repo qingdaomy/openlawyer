@@ -45,6 +45,121 @@ public struct BootstrapPayload: Codable, Sendable {
     }
 }
 
+public struct HubContractField: Codable, Sendable {
+    public let key: String
+    public let label: String
+    public let placeholder: String
+    public let multiline: Bool
+
+    public init(key: String, label: String, placeholder: String, multiline: Bool) {
+        self.key = key
+        self.label = label
+        self.placeholder = placeholder
+        self.multiline = multiline
+    }
+}
+
+public struct HubContractSection: Codable, Sendable {
+    public let heading: String
+    public let guidance: String
+
+    public init(heading: String, guidance: String) {
+        self.heading = heading
+        self.guidance = guidance
+    }
+}
+
+public struct HubContractTemplate: Codable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    public let category: String
+    public let summary: String
+    public let fields: [HubContractField]
+    public let sections: [HubContractSection]
+    public let checklist: [String]
+    public let recipeText: String
+    public let source: String
+
+    public init(
+        id: String,
+        name: String,
+        category: String,
+        summary: String,
+        fields: [HubContractField],
+        sections: [HubContractSection],
+        checklist: [String],
+        recipeText: String,
+        source: String
+    ) {
+        self.id = id
+        self.name = name
+        self.category = category
+        self.summary = summary
+        self.fields = fields
+        self.sections = sections
+        self.checklist = checklist
+        self.recipeText = recipeText
+        self.source = source
+    }
+}
+
+public struct ContractPDFRequest: Codable, Sendable {
+    public let title: String
+    public let body: String
+    public let reference: String
+    public let contactId: String?
+    public init(title: String, body: String, reference: String = "", contactId: String? = nil) {
+        self.title = title
+        self.body = body
+        self.reference = reference
+        self.contactId = contactId
+    }
+}
+
+public struct ContractSendRequest: Codable, Sendable {
+    public let recipient: String
+    public let recipientName: String
+    public let title: String
+    public let body: String
+    public let reference: String
+    public let subject: String
+    public let message: String
+    public let contactId: String?
+    public init(
+        recipient: String,
+        recipientName: String,
+        title: String,
+        body: String,
+        reference: String = "",
+        subject: String,
+        message: String,
+        contactId: String? = nil
+    ) {
+        self.recipient = recipient
+        self.recipientName = recipientName
+        self.title = title
+        self.body = body
+        self.reference = reference
+        self.subject = subject
+        self.message = message
+        self.contactId = contactId
+    }
+}
+
+public struct ClientActivitiesPayload: Codable, Sendable {
+    public let activities: [ClientActivity]
+    public init(activities: [ClientActivity]) {
+        self.activities = activities
+    }
+}
+
+public struct ContractTemplatesPayload: Codable, Sendable {
+    public let templates: [HubContractTemplate]
+    public init(templates: [HubContractTemplate]) {
+        self.templates = templates
+    }
+}
+
 public struct ChatRequest: Codable, Sendable {
     public let text: String
     public let messageId: String?
@@ -52,6 +167,7 @@ public struct ChatRequest: Codable, Sendable {
     public let mimeType: String?
     public let assistantId: String?
     public let threadId: String?
+    public let contactId: String?
 
     public init(
         text: String,
@@ -59,7 +175,8 @@ public struct ChatRequest: Codable, Sendable {
         imageBase64: String? = nil,
         mimeType: String? = nil,
         assistantId: String? = nil,
-        threadId: String? = nil
+        threadId: String? = nil,
+        contactId: String? = nil
     ) {
         self.text = text
         self.messageId = messageId
@@ -67,6 +184,7 @@ public struct ChatRequest: Codable, Sendable {
         self.mimeType = mimeType
         self.assistantId = assistantId
         self.threadId = threadId
+        self.contactId = contactId
     }
 }
 
@@ -115,11 +233,18 @@ public final class HubServer {
     private var store: Store?
     private var orchestrator: Orchestrator?
     private var info: HubInfo?
+    private var contractTemplates: [HubContractTemplate] = []
+    public var contractPDFHandler: ((ContractPDFRequest) -> Data?)?
+    public var contractSendHandler: ((ContractSendRequest) -> String?)?
 
     public private(set) var isRunning = false
     public private(set) var lastError: String?
 
     private init() {}
+
+    public func updateContractTemplates(_ templates: [HubContractTemplate]) {
+        queue.sync { self.contractTemplates = templates }
+    }
 
     @discardableResult
     public func start(store: Store, port: UInt16 = 8787) throws -> HubInfo {
@@ -255,6 +380,56 @@ public final class HubServer {
             )
             respondEncodable(connection, status: 200, value: payload)
 
+        case ("GET", "/api/activities"):
+            let contactId = request.query["contactId"] ?? ""
+            let activities = (try? store.activities(for: contactId)) ?? []
+            respondEncodable(connection, status: 200,
+                             value: ClientActivitiesPayload(activities: activities))
+
+        case ("GET", "/api/contracts"):
+            respondEncodable(connection, status: 200,
+                             value: ContractTemplatesPayload(templates: contractTemplates))
+
+        case ("POST", "/api/contracts/pdf"):
+            guard let body = try? JSONDecoder().decode(ContractPDFRequest.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            guard let data = contractPDFHandler?(body) else {
+                respondError(connection, status: 500, message: "PDF 生成失败")
+                return
+            }
+            if let contactId = body.contactId, !contactId.isEmpty {
+                try? store.addActivity(ClientActivity(
+                    contactId: contactId,
+                    kind: "document",
+                    title: "合同 PDF 下载 · \(body.title)",
+                    detail: "来自 iPhone"
+                ))
+            }
+            respondRaw(connection, status: 200, data: data, contentType: "application/pdf")
+
+        case ("POST", "/api/contracts/send"):
+            guard let body = try? JSONDecoder().decode(ContractSendRequest.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            guard let error = contractSendHandler?(body) else {
+                if let contactId = body.contactId, !contactId.isEmpty {
+                    try? store.addActivity(ClientActivity(
+                        contactId: contactId,
+                        kind: "email",
+                        title: "合同发送 · \(body.title)",
+                        detail: "已通过邮件发送至 \(body.recipient)，来自 iPhone"
+                    ))
+                }
+                respondJSON(connection, status: 200,
+                            value: ["ok": true, "message": "已发送"])
+                return
+            }
+            respondJSON(connection, status: 200,
+                        value: ["ok": false, "message": error])
+
         case ("GET", "/api/messages"):
             respondEncodable(connection, status: 200,
                              value: ["messages": (try? store.messages()) ?? []])
@@ -272,6 +447,17 @@ public final class HubServer {
                 threadId: thread
             )
             try? store.appendMessage(userMessage)
+            if let contactId = body.contactId, !contactId.isEmpty {
+                let firstLine = body.text
+                    .components(separatedBy: .newlines)
+                    .first ?? body.text
+                try? store.addActivity(ClientActivity(
+                    contactId: contactId,
+                    kind: "note",
+                    title: "远程指令 · \(String(firstLine.prefix(36)))",
+                    detail: "来自 iPhone"
+                ))
+            }
 
             Task {
                 let allMessages = (try? store.messages()) ?? []
@@ -290,6 +476,14 @@ public final class HubServer {
                     threadId: thread
                 )
                 try? store.appendMessage(replyMessage)
+                if let contactId = body.contactId, !contactId.isEmpty {
+                    try? store.addActivity(ClientActivity(
+                        contactId: contactId,
+                        kind: assistant.roleKey == "document" ? "document" : "note",
+                        title: "远程任务完成 · \(assistant.name)",
+                        detail: String(reply.prefix(80))
+                    ))
+                }
                 NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
                 self.respondEncodable(connection, status: 200,
                                       value: ChatResponse(assistantId: assistant.id, text: reply, messageId: replyMessage.id))

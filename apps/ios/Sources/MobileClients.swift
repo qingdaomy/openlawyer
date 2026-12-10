@@ -19,6 +19,10 @@ struct MobileClients: View {
         NavigationStack {
             List {
                 ForEach(filtered) { contact in
+                    NavigationLink {
+                        MobileClientDetail(contact: contact)
+                            .environmentObject(state)
+                    } label: {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 6) {
                             Text(contact.name)
@@ -36,12 +40,20 @@ struct MobileClients: View {
                                 MChip(text: tag, tint: MTheme.accent)
                             }
                         }
-                        Text("来源：\(contact.source)")
-                            .font(.mono(9))
-                            .foregroundStyle(MTheme.muted)
+                        HStack(spacing: 8) {
+                            Text("来源：\(contact.source)")
+                            if !contact.email.isEmpty {
+                                Text(contact.email)
+                                    .foregroundStyle(MTheme.green)
+                            }
+                        }
+                        .font(.mono(9))
+                        .foregroundStyle(MTheme.muted)
+                        .lineLimit(1)
                     }
                     .padding(.vertical, 4)
                     .listRowBackground(MTheme.panel)
+                    }
                 }
             }
             .scrollContentBackground(.hidden)
@@ -72,6 +84,7 @@ struct MobileAddContactSheet: View {
     @State private var company = ""
     @State private var phone = ""
     @State private var wechat = ""
+    @State private var email = ""
     @State private var tags = ""
     @State private var note = ""
     @State private var type = "个人客户"
@@ -95,6 +108,10 @@ struct MobileAddContactSheet: View {
                     TextField("电话", text: $phone)
                         .keyboardType(.phonePad)
                     TextField("微信", text: $wechat)
+                    TextField("邮箱", text: $email)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                 }
                 Section("来源") {
                     Picker("客户来源", selection: $source) {
@@ -125,6 +142,7 @@ struct MobileAddContactSheet: View {
                             company: company,
                             phone: phone,
                             wechat: wechat,
+                            email: email,
                             type: type,
                             tags: tags,
                             source: source == "其他"

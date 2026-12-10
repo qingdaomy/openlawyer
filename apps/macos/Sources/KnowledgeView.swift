@@ -18,6 +18,7 @@ struct KnowledgeView: View {
     @State private var lawQuery = ""
     @State private var lawResults: [LegalArticle] = []
     @State private var showImportContracts = false
+    @State private var sendingDocument: KnowledgeDocument?
 
     var body: some View {
         ScrollView {
@@ -67,6 +68,14 @@ struct KnowledgeView: View {
             ImportContractsSheet()
                 .environmentObject(app)
         }
+        .sheet(item: $sendingDocument) { document in
+            SendContractSheet(
+                title: document.title,
+                contractBody: document.body,
+                reference: ""
+            )
+            .environmentObject(app)
+        }
     }
 
     private var documentsSection: some View {
@@ -89,6 +98,10 @@ struct KnowledgeView: View {
                                 Text(document.createdAt.formatted(date: .numeric, time: .omitted))
                                     .font(.mono(9))
                                     .foregroundStyle(Theme.muted)
+                                Button("发送") {
+                                    sendingDocument = document
+                                }
+                                .buttonStyle(GhostButtonStyle())
                                 Button("PDF") {
                                     app.exportPDF(title: document.title, body: document.body)
                                 }
