@@ -5,6 +5,7 @@ import OpenLawyerCore
 struct ContractStudioSection: View {
     @EnvironmentObject var app: AppState
     @State private var activeTemplate: ContractTemplate?
+    @State private var showImport = false
 
     private var templateDocuments: [KnowledgeDocument] {
         app.documents.filter { document in
@@ -25,6 +26,8 @@ struct ContractStudioSection: View {
                         .foregroundStyle(Theme.secondary)
                 }
                 Spacer()
+                Button("批量导入合同") { showImport = true }
+                    .buttonStyle(GhostButtonStyle())
                 Text("\(app.contractTemplates.count) 个模板")
                     .font(.mono(9))
                     .foregroundStyle(Theme.muted)
@@ -70,6 +73,10 @@ struct ContractStudioSection: View {
         }
         .sheet(item: $activeTemplate) { template in
             ContractComposeSheet(template: template)
+                .environmentObject(app)
+        }
+        .sheet(isPresented: $showImport) {
+            ImportContractsSheet()
                 .environmentObject(app)
         }
     }
@@ -118,9 +125,15 @@ private struct ContractTemplateCard: View {
                 .foregroundStyle(Theme.muted)
                 .lineLimit(1)
 
-            HStack {
+            HStack(spacing: 6) {
                 Button("使用模板") { onUse() }
                     .buttonStyle(PrimaryButtonStyle())
+                Button("复制配方") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(ContractRecipeCodec.encode(template), forType: .string)
+                    app.showToast("配方已复制，粘贴到群聊并告诉小文要改什么")
+                }
+                .buttonStyle(GhostButtonStyle())
                 Spacer()
                 if !template.builtin {
                     Button("删除") { app.deleteContractTemplate(template) }

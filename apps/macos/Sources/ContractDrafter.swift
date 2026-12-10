@@ -29,7 +29,8 @@ enum ContractDrafter {
         template: ContractTemplate,
         values: [String: String],
         reference: String,
-        settings: AppSettings
+        settings: AppSettings,
+        instructions: String = ""
     ) async throws -> String {
         let fieldText = template.fields.map { field in
             let value = values[field.key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -58,10 +59,15 @@ enum ContractDrafter {
         结尾包含双方签署栏、签署日期、合同份数与生效条款。
         """
 
+        let extra = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalUser = extra.isEmpty
+            ? user
+            : user + "\n\n律师补充要求（优先执行，冲突时以本段为准）：\n\(extra)"
+
         let text = try await LLMClient().complete(
             settings: settings,
             system: draftingSystem,
-            user: user,
+            user: finalUser,
             temperature: 0.25
         )
         return DocumentTextCleaner.clean(text)
@@ -315,7 +321,11 @@ enum ContractTemplateExtractor {
                 ContractSection(heading: "争议解决", guidance: "约定适用法律与管辖法院。")
             ]
         }
-        var fields = defaultFields
+        var fields = defaultFields.filter { $0.key != "partyA" && $0.key != "partyB" }
+        let partyFields = partyFields(in: document.body)
+        if !partyFields.isEmpty {
+            fields = partyFields + fields
+        }
         let placeholders = matches(
             in: document.body,
             pattern: "【[^】]{1,20}】|_{2,}|（[^）]{0,10}(?:待填|填写|具体)[^）]*）"
@@ -348,6 +358,31 @@ enum ContractTemplateExtractor {
             ContractField(key: "term", label: "期限", placeholder: "起止日期、履行节点"),
             ContractField(key: "special", label: "特别约定", placeholder: "保密、违约、解除等", multiline: true)
         ]
+    }
+
+    private static func partyFields(in text: String) -> [ContractField] {
+        let pattern = "^(甲方|乙方|丙方|丁方|出租方|承租方|用人单位|劳动者|委托方|服务方|接受劳务方|提供劳务方|出借人|借款人|披露方|接收方)[^：:\\n]{0,12}[：:]"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]) else {
+            return []
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        var seen = Set<String>()
+        var fields: [ContractField] = []
+        for match in regex.matches(in: text, range: range) {
+            guard let full = Range(match.range, in: text) else { continue }
+            let label = String(text[full])
+                .trimmingCharacters(in: CharacterSet(charactersIn: "：:"))
+                .trimmingCharacters(in: .whitespaces)
+            guard !label.isEmpty, !seen.contains(label) else { continue }
+            seen.insert(label)
+            fields.append(ContractField(
+                key: "party\(fields.count + 1)",
+                label: label,
+                placeholder: "\(label)的名称、证件号、住所、联系人"
+            ))
+            if fields.count >= 4 { break }
+        }
+        return fields
     }
 
     private static func slug(_ value: String) -> String {

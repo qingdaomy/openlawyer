@@ -299,3 +299,138 @@ enum ContractTemplateLibrary {
         )
     ]
 }
+
+enum ContractRecipeCodec {
+    static let startMarker = "【合同配方】"
+    static let endMarker = "【配方结束】"
+
+    static func encode(_ template: ContractTemplate) -> String {
+        var lines: [String] = []
+        lines.append(startMarker)
+        lines.append("名称：\(oneLine(template.name))")
+        lines.append("分类：\(oneLine(template.category))")
+        lines.append("说明：\(oneLine(template.summary))")
+        lines.append("字段：")
+        for field in template.fields {
+            lines.append("- \(oneLine(field.key))|\(oneLine(field.label))|\(oneLine(field.placeholder))|\(field.multiline ? 1 : 0)")
+        }
+        lines.append("条款：")
+        for section in template.sections {
+            lines.append("- \(oneLine(section.heading))|\(oneLine(section.guidance))")
+        }
+        lines.append("清单：")
+        for item in template.checklist {
+            lines.append("- \(oneLine(item))")
+        }
+        lines.append(endMarker)
+        return lines.joined(separator: "\n")
+    }
+
+    struct Payload {
+        let template: ContractTemplate
+        let instruction: String
+    }
+
+    static func decode(from text: String) -> Payload? {
+        guard let start = text.range(of: startMarker) else { return nil }
+        let end = text.range(of: endMarker, range: start.upperBound..<text.endIndex)
+        let recipeBody: String
+        var instruction = ""
+        if let end {
+            recipeBody = String(text[start.upperBound..<end.lowerBound])
+            instruction = String(text[end.upperBound...])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            recipeBody = String(text[start.upperBound...])
+        }
+        let before = String(text[..<start.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !before.isEmpty {
+            instruction = [before, instruction].filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+
+        var name = ""
+        var category = "我的范本"
+        var summary = "从对话中粘贴的合同配方"
+        var fields: [ContractField] = []
+        var sections: [ContractSection] = []
+        var checklist: [String] = []
+        var mode = ""
+
+        for raw in recipeBody.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            if line.hasPrefix("名称：") || line.hasPrefix("名称:") {
+                name = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+            } else if line.hasPrefix("分类：") || line.hasPrefix("分类:") {
+                category = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+            } else if line.hasPrefix("说明：") || line.hasPrefix("说明:") {
+                summary = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+            } else if line.hasPrefix("字段") {
+                mode = "fields"
+            } else if line.hasPrefix("条款") {
+                mode = "sections"
+            } else if line.hasPrefix("清单") {
+                mode = "checklist"
+            } else if line.hasPrefix("-") {
+                let content = String(line.dropFirst())
+                    .trimmingCharacters(in: .whitespaces)
+                let parts = content.split(separator: "|", omittingEmptySubsequences: false)
+                    .map { String($0).trimmingCharacters(in: .whitespaces) }
+                switch mode {
+                case "fields":
+                    if parts.count >= 2 {
+                        fields.append(ContractField(
+                            key: parts[0],
+                            label: parts[1],
+                            placeholder: parts.count > 2 ? parts[2] : "请填写\(parts[1])",
+                            multiline: parts.count > 3 && parts[3] == "1"
+                        ))
+                    }
+                case "sections":
+                    if parts.count >= 2 {
+                        sections.append(ContractSection(heading: parts[0], guidance: parts[1]))
+                    } else if let only = parts.first, !only.isEmpty {
+                        sections.append(ContractSection(heading: only, guidance: "按配方保留该条款并补齐要素。"))
+                    }
+                case "checklist":
+                    if !content.isEmpty { checklist.append(content) }
+                default:
+                    break
+                }
+            }
+        }
+
+        guard !name.isEmpty, !sections.isEmpty else { return nil }
+        if fields.isEmpty {
+            fields = [
+                ContractField(key: "partyA", label: "甲方", placeholder: "名称、证件号、住所"),
+                ContractField(key: "partyB", label: "乙方", placeholder: "名称、证件号、住所"),
+                ContractField(key: "subject", label: "交易内容", placeholder: "标的与范围", multiline: true),
+                ContractField(key: "amount", label: "金额与支付", placeholder: "金额、节点、发票"),
+                ContractField(key: "special", label: "特别约定", placeholder: "保密、违约、解除", multiline: true)
+            ]
+        }
+        if checklist.isEmpty {
+            checklist = ["主体信息完整", "金额与期限一致", "权利义务对等", "争议解决明确"]
+        }
+
+        let template = ContractTemplate(
+            name: name,
+            category: category,
+            summary: summary,
+            fields: fields,
+            sections: sections,
+            checklist: checklist,
+            source: "从对话粘贴的配方",
+            builtin: false
+        )
+        return Payload(template: template, instruction: instruction)
+    }
+
+    private static func oneLine(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "|", with: "／")
+            .trimmingCharacters(in: .whitespaces)
+    }
+}

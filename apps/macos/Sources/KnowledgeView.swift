@@ -17,6 +17,7 @@ struct KnowledgeView: View {
     @State private var mode: KnowledgeMode = .documents
     @State private var lawQuery = ""
     @State private var lawResults: [LegalArticle] = []
+    @State private var showImportContracts = false
 
     var body: some View {
         ScrollView {
@@ -26,6 +27,8 @@ struct KnowledgeView: View {
                     subtitle: "用你自己的文书，生成你自己的风格"
                 ) {
                     if mode == .documents {
+                        Button("批量导入合同") { showImportContracts = true }
+                            .buttonStyle(GhostButtonStyle())
                         Button {
                             app.showAddDocument = true
                         } label: {
@@ -33,7 +36,7 @@ struct KnowledgeView: View {
                                 .font(.system(size: 12, weight: .medium))
                         }
                         .buttonStyle(GhostButtonStyle())
-                        .help("导入文档")
+                        .help("粘贴文本入库")
                     }
                 }
 
@@ -59,6 +62,10 @@ struct KnowledgeView: View {
                 }
             }
             .padding(24)
+        }
+        .sheet(isPresented: $showImportContracts) {
+            ImportContractsSheet()
+                .environmentObject(app)
         }
     }
 

@@ -268,7 +268,14 @@ final class AppState: ObservableObject {
         guard !trimmed.isEmpty || imageData != nil, !isThinking else { return }
 
         let prompt = trimmed.isEmpty ? "请看这张图片" : trimmed
-        let display = imageData == nil ? prompt : "\(prompt) [图片]"
+        let recipe = imageData == nil ? ContractRecipeCodec.decode(from: prompt) : nil
+        let display: String
+        if let recipe {
+            let note = recipe.instruction.isEmpty ? "" : " · \(recipe.instruction.prefix(80))"
+            display = "【合同配方】\(recipe.template.name)\(note)"
+        } else {
+            display = imageData == nil ? prompt : "\(prompt) [图片]"
+        }
         let base64 = imageData?.base64EncodedString()
 
         let thread = "group"
@@ -276,6 +283,11 @@ final class AppState: ObservableObject {
         messages.append(userMessage)
         try? store.appendMessage(userMessage)
         isThinking = true
+
+        if let recipe {
+            answerWithRecipe(recipe, thread: thread)
+            return
+        }
 
         if trimmed.contains("直接进成片") || trimmed == "可拍" {
             startProduction()
@@ -296,6 +308,43 @@ final class AppState: ObservableObject {
             try? self.store.appendMessage(replyMessage)
             self.isThinking = false
             self.selectedAssistantID = assistant.id
+        }
+    }
+
+    private func answerWithRecipe(_ payload: ContractRecipeCodec.Payload, thread: String) {
+        Task {
+            do {
+                let text = try await ContractDrafter.draft(
+                    template: payload.template,
+                    values: [:],
+                    reference: "",
+                    settings: settings,
+                    instructions: payload.instruction
+                )
+                let assistant = assistants.first { $0.roleKey == "document" }
+                    ?? assistants.first
+                let reply = ChatMessage(
+                    role: "assistant",
+                    assistantId: assistant?.id ?? "document",
+                    text: "已按配方《\(payload.template.name)》生成合同。右键这条消息可导出 PDF。\n\n\(text)",
+                    threadId: thread
+                )
+                messages.append(reply)
+                try? store.appendMessage(reply)
+                if let assistant { selectedAssistantID = assistant.id }
+                isThinking = false
+            } catch {
+                let reply = ChatMessage(
+                    role: "assistant",
+                    assistantId: assistants.first { $0.roleKey == "document" }?.id ?? "document",
+                    text: "配方已识别，但生成失败：\(error.localizedDescription)",
+                    threadId: thread
+                )
+                messages.append(reply)
+                try? store.appendMessage(reply)
+                isThinking = false
+                showToast("合同生成失败")
+            }
         }
     }
 
@@ -501,6 +550,46 @@ final class AppState: ObservableObject {
         contractTemplates.removeAll { $0.id == template.id }
         ContractTemplateLibrary.saveCustom(contractTemplates)
         showToast("模板已删除")
+    }
+
+    @discardableResult
+    func importContractDocuments(
+        _ items: [(title: String, body: String)],
+        makeRecipes: Bool
+    ) -> (documents: Int, recipes: Int) {
+        var imported = 0
+        var recipes = 0
+        for item in items {
+            let document = KnowledgeDocument(
+                title: item.title,
+                type: "合同",
+                body: item.body,
+                tags: "批量导入"
+            )
+            if (try? store.addDocument(document)) != nil {
+                imported += 1
+            }
+            guard makeRecipes else { continue }
+            var template = ContractTemplateExtractor.heuristic(from: document)
+            let baseName = template.name
+            if contractTemplates.contains(where: { $0.name == baseName }) {
+                var candidate = "\(baseName)（我的范本）"
+                var suffix = 2
+                while contractTemplates.contains(where: { $0.name == candidate }) {
+                    candidate = "\(baseName)（我的范本 \(suffix)）"
+                    suffix += 1
+                }
+                template.name = candidate
+            }
+            contractTemplates.append(template)
+            recipes += 1
+        }
+        if makeRecipes {
+            ContractTemplateLibrary.saveCustom(contractTemplates)
+        }
+        reload()
+        showToast("已导入 \(imported) 份合同，生成 \(recipes) 个配方")
+        return (imported, recipes)
     }
 
     func learnContractTemplate(from document: KnowledgeDocument) {

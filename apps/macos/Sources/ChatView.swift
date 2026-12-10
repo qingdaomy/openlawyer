@@ -18,6 +18,12 @@ struct ChatView: View {
 
         let text = last.text
 
+        if text.contains("已按配方")
+            || (text.contains("合同编号") && text.contains("第一条"))
+            || (text.contains("第一条") && (text.contains("合同") || text.contains("协议"))) {
+            return ["再改一版", "检查合同风险", "先这样"]
+        }
+
         if (text.contains("沿用") && text.contains("文案"))
             || text.contains("直接进成片") || text.contains("先出文案") {
             return ["直接进成片", "先出文案", "先暂停"]
