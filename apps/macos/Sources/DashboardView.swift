@@ -3,6 +3,7 @@ import OpenLawyerCore
 
 struct DashboardView: View {
     @EnvironmentObject var app: AppState
+    @State private var showCalendar = false
 
     var body: some View {
         ScrollView {
@@ -11,8 +12,21 @@ struct DashboardView: View {
                     title: "今日工作台",
                     subtitle: "\(BriefBuilder.displayDate()) · \(app.settings.lawyerName)"
                 ) {
-                    Button("刷新简报") { app.refreshBrief() }
+                    HStack(spacing: 8) {
+                        Button {
+                            showCalendar = true
+                        } label: {
+                            Label("日历", systemImage: "calendar")
+                        }
                         .buttonStyle(GhostButtonStyle())
+
+                        Button {
+                            app.refreshBrief()
+                        } label: {
+                            Label("刷新简报", systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                    }
                 }
 
                 HStack(spacing: 12) {
@@ -42,6 +56,10 @@ struct DashboardView: View {
                 runPanel
             }
             .padding(24)
+        }
+        .sheet(isPresented: $showCalendar) {
+            DesktopCalendarView()
+                .environmentObject(app)
         }
     }
 

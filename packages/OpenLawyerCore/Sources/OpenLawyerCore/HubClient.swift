@@ -45,6 +45,10 @@ public struct HubClient: Sendable {
         _ = try await post("/api/contacts", body: contact, as: Contact.self)
     }
 
+    public func addEvent(_ event: WorkEvent) async throws {
+        _ = try await post("/api/events", body: event, as: WorkEvent.self)
+    }
+
     public func runRecipe(id: String, inputs: [String: String]) async throws -> RecipeRunResponse {
         try await post("/api/recipes/\(id)/run", body: RecipeRunRequest(inputs: inputs), as: RecipeRunResponse.self)
     }

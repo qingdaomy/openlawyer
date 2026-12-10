@@ -252,6 +252,19 @@ public final class HubServer {
                 respondError(connection, status: 500, message: error.localizedDescription)
             }
 
+        case ("POST", "/api/events"):
+            guard let event = try? JSONDecoder().decode(WorkEvent.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            do {
+                try store.addEvent(event)
+                NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                respondEncodable(connection, status: 200, value: event)
+            } catch {
+                respondError(connection, status: 500, message: error.localizedDescription)
+            }
+
         case ("GET", "/api/brief"):
             let settings = (try? store.loadSettings()) ?? .default
             let brief = BriefBuilder.build(store: store, settings: settings)

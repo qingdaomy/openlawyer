@@ -147,6 +147,25 @@ final class MobileState: ObservableObject {
         show(ToastText: status == "approved" ? "已批准" : "已驳回")
     }
 
+    func addEvent(_ event: WorkEvent) {
+        if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
+            Task {
+                do {
+                    try await client.addEvent(event)
+                    await self.refreshFromHub()
+                    self.show(ToastText: "已加入日历")
+                } catch {
+                    self.hubStatus = "添加日程失败：\(error.localizedDescription)"
+                }
+            }
+            return
+        }
+
+        try? store.addEvent(event)
+        reload()
+        show(ToastText: "已加入日历")
+    }
+
     func addContact(_ contact: Contact) {
         if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
             Task {

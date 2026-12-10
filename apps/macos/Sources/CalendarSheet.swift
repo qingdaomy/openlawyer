@@ -1,0 +1,470 @@
+import SwiftUI
+import AppKit
+import UserNotifications
+import OpenLawyerCore
+
+private enum DesktopCalendarMode: String, CaseIterable, Identifiable {
+    case month = "月"
+    case week = "周"
+    case day = "日"
+    case year = "年"
+
+    var id: String { rawValue }
+}
+
+struct DesktopCalendarView: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var mode: DesktopCalendarMode = .month
+    @State private var selectedDate = Date()
+    @State private var visibleMonth = Date()
+    @State private var reminderOn = UserDefaults.standard.bool(forKey: "calendar_reminder_mac")
+
+    private let calendar = Calendar.current
+    private let weekdays = ["日", "一", "二", "三", "四", "五", "六"]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+
+            Divider().overlay(Theme.border)
+
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 12) {
+                    switch mode {
+                    case .month:
+                        monthView
+                    case .week:
+                        weekView
+                    case .day:
+                        dayHeader
+                    case .year:
+                        yearView
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .top)
+
+                eventPanel
+                    .frame(width: 300)
+            }
+            .padding(18)
+        }
+        .frame(width: 940, height: 700)
+        .background(Theme.bg)
+        .onChange(of: app.events.count) { _, _ in
+            if reminderOn { scheduleReminders() }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Text("日历")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Theme.text)
+
+            Picker("", selection: $mode) {
+                ForEach(DesktopCalendarMode.allCases) { item in
+                    Text(item.rawValue).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 240)
+
+            Spacer()
+
+            Button("今天") {
+                selectedDate = Date()
+                visibleMonth = Date()
+            }
+            .buttonStyle(GhostButtonStyle())
+
+            Button {
+                toggleReminder()
+            } label: {
+                Image(systemName: reminderOn ? "bell.fill" : "bell")
+            }
+            .buttonStyle(GhostButtonStyle())
+            .help(reminderOn ? "关闭铃声提醒" : "开启铃声提醒")
+
+            Button("关闭") { dismiss() }
+                .buttonStyle(GhostButtonStyle())
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+    }
+
+    // MARK: - Month
+
+    private var monthView: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Button { shiftMonth(-1) } label: { Image(systemName: "chevron.left") }
+                    .buttonStyle(.plain)
+                Spacer()
+                Text(visibleMonth.formatted(.dateTime.year().month(.wide)))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                Button { shiftMonth(1) } label: { Image(systemName: "chevron.right") }
+                    .buttonStyle(.plain)
+            }
+            .foregroundStyle(Theme.secondary)
+
+            HStack(spacing: 0) {
+                ForEach(weekdays, id: \.self) { day in
+                    Text(day)
+                        .font(.mono(9))
+                        .foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+                ForEach(Array(monthDays.enumerated()), id: \.offset) { _, date in
+                    if let date {
+                        dayCell(date)
+                    } else {
+                        Color.clear.frame(height: 56)
+                    }
+                }
+            }
+        }
+        .panel(padding: 14)
+    }
+
+    private func dayCell(_ date: Date) -> some View {
+        let selected = calendar.isDate(date, inSameDayAs: selectedDate)
+        let today = calendar.isDateInToday(date)
+        let dayEvents = app.events.filter { calendar.isDate($0.start, inSameDayAs: date) }
+        let tint = dayEvents.first.map { eventTint($0.kind) } ?? Theme.accent
+
+        return Button {
+            selectedDate = date
+            visibleMonth = date
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(calendar.component(.day, from: date))")
+                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                HStack(spacing: 3) {
+                    ForEach(Array(dayEvents.prefix(3))) { event in
+                        Circle()
+                            .fill(selected ? Color(hex: 0x0B0D12) : eventTint(event.kind))
+                            .frame(width: 4, height: 4)
+                    }
+                }
+                .frame(height: 4)
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 56)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(selected ? Theme.accent : (today ? Theme.panelAlt : Color.clear))
+            )
+            .foregroundStyle(selected ? Color(hex: 0x0B0D12) : Theme.text)
+            .overlay(alignment: .bottomLeading) {
+                if !selected && !dayEvents.isEmpty {
+                    Rectangle()
+                        .fill(tint.opacity(0.35))
+                        .frame(height: 1)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var monthDays: [Date?] {
+        guard let start = calendar.date(from: calendar.dateComponents([.year, .month], from: visibleMonth)),
+              let range = calendar.range(of: .day, in: .month, for: start) else {
+            return []
+        }
+        let firstWeekday = calendar.component(.weekday, from: start)
+        var cells: [Date?] = Array(repeating: nil, count: firstWeekday - 1)
+        for day in range {
+            cells.append(calendar.date(byAdding: .day, value: day - 1, to: start))
+        }
+        while cells.count % 7 != 0 { cells.append(nil) }
+        return cells
+    }
+
+    private func shiftMonth(_ delta: Int) {
+        if let next = calendar.date(byAdding: .month, value: delta, to: visibleMonth) {
+            visibleMonth = next
+        }
+    }
+
+    // MARK: - Week
+
+    private var weekView: some View {
+        let start = calendar.dateInterval(of: .weekOfYear, for: selectedDate)?.start ?? selectedDate
+        let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+
+        return VStack(spacing: 10) {
+            HStack {
+                Button { shiftWeek(-1, from: start) } label: { Image(systemName: "chevron.left") }
+                    .buttonStyle(.plain)
+                Spacer()
+                Text("\(start.formatted(.dateTime.month().day())) – \(days.last?.formatted(.dateTime.month().day()) ?? "")")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                Button { shiftWeek(1, from: start) } label: { Image(systemName: "chevron.right") }
+                    .buttonStyle(.plain)
+            }
+            .foregroundStyle(Theme.secondary)
+
+            HStack(spacing: 8) {
+                ForEach(days, id: \.self) { day in
+                    let selected = calendar.isDate(day, inSameDayAs: selectedDate)
+                    Button {
+                        selectedDate = day
+                    } label: {
+                        VStack(spacing: 4) {
+                            Text(day.formatted(.dateTime.weekday(.narrow)))
+                                .font(.mono(9))
+                            Text(day.formatted(.dateTime.day()))
+                                .font(.system(size: 16, weight: .semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 62)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(selected ? Theme.accent : Theme.panelAlt)
+                        )
+                        .foregroundStyle(selected ? Color(hex: 0x0B0D12) : Theme.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .panel(padding: 14)
+    }
+
+    private func shiftWeek(_ delta: Int, from start: Date) {
+        if let next = calendar.date(byAdding: .weekOfYear, value: delta, to: start) {
+            selectedDate = next
+        }
+    }
+
+    // MARK: - Day
+
+    private var dayHeader: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(selectedDate.formatted(.dateTime.year().month().day().weekday(.wide)))
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Theme.text)
+            Text("共 \(dayEvents.count) 项安排")
+                .font(.mono(10))
+                .foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panel(padding: 16)
+    }
+
+    // MARK: - Year
+
+    private var yearView: some View {
+        let year = calendar.component(.year, from: visibleMonth)
+        let months = (1...12).compactMap { month -> Date? in
+            var components = DateComponents()
+            components.year = year
+            components.month = month
+            components.day = 1
+            return calendar.date(from: components)
+        }
+
+        return VStack(spacing: 12) {
+            HStack {
+                Button { visibleMonth = calendar.date(byAdding: .year, value: -1, to: visibleMonth) ?? visibleMonth }
+                    label: { Image(systemName: "chevron.left") }
+                    .buttonStyle(.plain)
+                Spacer()
+                Text("\(String(year)) 年")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                Button { visibleMonth = calendar.date(byAdding: .year, value: 1, to: visibleMonth) ?? visibleMonth }
+                    label: { Image(systemName: "chevron.right") }
+                    .buttonStyle(.plain)
+            }
+            .foregroundStyle(Theme.secondary)
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(months, id: \.self) { month in
+                    let count = app.events.filter {
+                        calendar.component(.month, from: $0.start) == calendar.component(.month, from: month)
+                        && calendar.component(.year, from: $0.start) == year
+                    }.count
+                    Button {
+                        visibleMonth = month
+                        selectedDate = month
+                        mode = .month
+                    } label: {
+                        VStack(spacing: 4) {
+                            Text(month.formatted(.dateTime.month(.wide)))
+                                .font(.system(size: 12, weight: .medium))
+                            Text(count == 0 ? "无安排" : "\(count) 项")
+                                .font(.mono(9))
+                                .foregroundStyle(count == 0 ? Theme.muted : Theme.accent)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 18)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Theme.panelAlt)
+                        )
+                        .foregroundStyle(Theme.text)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .panel(padding: 14)
+    }
+
+    // MARK: - Events panel
+
+    private var dayEvents: [WorkEvent] {
+        app.events
+            .filter { calendar.isDate($0.start, inSameDayAs: selectedDate) }
+            .sorted { $0.start < $1.start }
+    }
+
+    private var eventPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(selectedDate.formatted(.dateTime.month().day().weekday(.wide)))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                Text("\(dayEvents.count) 项")
+                    .font(.mono(9))
+                    .foregroundStyle(Theme.muted)
+            }
+
+            if dayEvents.isEmpty {
+                Text("这一天没有安排")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+            } else {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(dayEvents) { event in
+                            HStack(alignment: .top, spacing: 9) {
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(event.start.formatted(date: .omitted, time: .shortened))
+                                        .font(.mono(10))
+                                        .foregroundStyle(Theme.text)
+                                    Text(event.end.formatted(date: .omitted, time: .shortened))
+                                        .font(.mono(8))
+                                        .foregroundStyle(Theme.muted)
+                                }
+                                .frame(width: 44, alignment: .trailing)
+
+                                Rectangle()
+                                    .fill(eventTint(event.kind))
+                                    .frame(width: 2)
+                                    .cornerRadius(1)
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(event.title)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(Theme.text)
+                                    if !event.detail.isEmpty {
+                                        Text(event.detail)
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(Theme.secondary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(Theme.panelAlt.opacity(0.6))
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .panel(padding: 14)
+    }
+
+    // MARK: - Reminders
+
+    private func toggleReminder() {
+        if reminderOn {
+            reminderOn = false
+            UserDefaults.standard.set(false, forKey: "calendar_reminder_mac")
+            UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+            app.toast = "已关闭铃声提醒"
+            return
+        }
+
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+            if granted {
+                reminderOn = true
+                UserDefaults.standard.set(true, forKey: "calendar_reminder_mac")
+                scheduleReminders()
+                app.toast = "已开启铃声提醒 · 会前 15 分钟"
+            } else {
+                app.toast = "请在系统设置中允许通知"
+            }
+        }
+    }
+
+    private func scheduleReminders() {
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests()
+
+        for event in app.events {
+            let fire = event.start.addingTimeInterval(-15 * 60)
+            guard fire > Date() else { continue }
+
+            let content = UNMutableNotificationContent()
+            content.title = event.title
+            content.body = "15 分钟后开始 · \(eventKindLabel(event.kind))"
+            content.sound = .default
+
+            let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+            center.add(UNNotificationRequest(
+                identifier: "ol.mac.event.\(event.id)",
+                content: content,
+                trigger: trigger
+            ))
+        }
+    }
+}
+
+func eventTint(_ kind: String) -> Color {
+    switch kind {
+    case "schedule": return Theme.teal
+    case "content": return Theme.amber
+    case "client": return Theme.green
+    case "document": return Theme.purple
+    case "intel": return Theme.red
+    default: return Theme.secondary
+    }
+}
+
+func eventKindLabel(_ kind: String) -> String {
+    switch kind {
+    case "schedule": return "日程"
+    case "content": return "内容"
+    case "client": return "客户"
+    case "document": return "文书"
+    case "intel": return "资讯"
+    default: return "工作"
+    }
+}
