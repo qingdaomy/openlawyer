@@ -368,8 +368,10 @@ final class AppState: ObservableObject {
         guard !isThinking else { return }
         isThinking = true
         Task {
+            let areas = PracticeAreaStore.load()
+            let areaText = areas.isEmpty ? "通用法律" : areas.sorted().joined(separator: "、")
             let (_, reply) = await orchestrator.respond(
-                to: "请按我的执业方向，给出今天 3 个短视频选题。每个选题包含：标题、切入角度、引用法条、合规风险提示。"
+                to: "我的执业方向是：\(areaText)。请给出今天 3 个短视频选题。每个选题包含：标题、切入角度、引用法条、合规风险提示。"
             )
             self.contentDraft = reply
             self.isThinking = false

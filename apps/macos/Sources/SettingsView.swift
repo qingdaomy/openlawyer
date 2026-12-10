@@ -5,6 +5,7 @@ import OpenLawyerCore
 struct SettingsView: View {
     @EnvironmentObject var app: AppState
     @State private var showPairing = false
+    @State private var practiceAreas = PracticeAreaStore.load()
     @State private var showDouyin = false
     @State private var bindings: [String: SocialBinding] = SocialBindingStore.all()
     @State private var emailAccount = EmailAccountStore.load() ?? EmailAccount()
@@ -19,6 +20,7 @@ struct SettingsView: View {
                 PageHeader(title: "设置", subtitle: "模型、自动化与数据都留在本机")
 
                 profileCard
+                practiceCard
                 modelCard
                 automationCard
                 hubCard
@@ -51,6 +53,54 @@ struct SettingsView: View {
             HStack(spacing: 12) {
                 LabeledInput(label: "称呼", text: $app.settings.lawyerName, placeholder: "律师")
                 LabeledInput(label: "律所 / 团队", text: $app.settings.firmName, placeholder: "某某律师事务所")
+            }
+        }
+    }
+
+    private var practiceCard: some View {
+        settingsCard(title: "执业方向", symbol: "scale.3d") {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("用于选题、文案和助理判断。点击添加，再点一次移除。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.muted)
+
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 82), spacing: 6, alignment: .leading)],
+                    alignment: .leading,
+                    spacing: 6
+                ) {
+                    ForEach(PracticeAreaStore.all, id: \.self) { area in
+                        Button {
+                            if practiceAreas.contains(area) {
+                                practiceAreas.remove(area)
+                            } else {
+                                practiceAreas.insert(area)
+                            }
+                            PracticeAreaStore.save(practiceAreas)
+                        } label: {
+                            Text(area)
+                                .font(.system(size: 10))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(practiceAreas.contains(area) ? Theme.accent.opacity(0.18) : Theme.panelAlt)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(practiceAreas.contains(area) ? Theme.accent.opacity(0.4) : Theme.border, lineWidth: 1)
+                                )
+                                .foregroundStyle(practiceAreas.contains(area) ? Theme.accent : Theme.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if !practiceAreas.isEmpty {
+                    Text("已选：\(practiceAreas.sorted().joined(separator: "、"))")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.green)
+                }
             }
         }
     }
