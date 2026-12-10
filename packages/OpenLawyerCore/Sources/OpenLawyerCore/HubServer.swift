@@ -51,19 +51,22 @@ public struct ChatRequest: Codable, Sendable {
     public let imageBase64: String?
     public let mimeType: String?
     public let assistantId: String?
+    public let threadId: String?
 
     public init(
         text: String,
         messageId: String? = nil,
         imageBase64: String? = nil,
         mimeType: String? = nil,
-        assistantId: String? = nil
+        assistantId: String? = nil,
+        threadId: String? = nil
     ) {
         self.text = text
         self.messageId = messageId
         self.imageBase64 = imageBase64
         self.mimeType = mimeType
         self.assistantId = assistantId
+        self.threadId = threadId
     }
 }
 
@@ -247,7 +250,13 @@ public final class HubServer {
                 respondError(connection, status: 400, message: "请求格式错误")
                 return
             }
-            let userMessage = ChatMessage(id: body.messageId ?? UUID().uuidString, role: "user", text: body.text)
+            let thread = body.threadId ?? "group"
+            let userMessage = ChatMessage(
+                id: body.messageId ?? UUID().uuidString,
+                role: "user",
+                text: body.text,
+                threadId: thread
+            )
             try? store.appendMessage(userMessage)
 
             Task {
@@ -260,7 +269,12 @@ public final class HubServer {
                     mimeType: body.mimeType ?? "image/jpeg",
                     preferredAssistantId: body.assistantId
                 )
-                let replyMessage = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply)
+                let replyMessage = ChatMessage(
+                    role: "assistant",
+                    assistantId: assistant.id,
+                    text: reply,
+                    threadId: thread
+                )
                 try? store.appendMessage(replyMessage)
                 NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
                 self.respondEncodable(connection, status: 200,

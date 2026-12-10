@@ -11,6 +11,7 @@ enum MobileTab: Hashable {
 @MainActor
 final class MobileState: ObservableObject {
     @Published var tab: MobileTab = .chat
+    @Published var chatThread: String = "group"
     @Published var assistants: [Assistant] = []
     @Published var contacts: [Contact] = []
     @Published var approvals: [Approval] = []
@@ -66,6 +67,16 @@ final class MobileState: ObservableObject {
 
     var pending: [Approval] { approvals.filter(\.isPending) }
 
+    var threadMessages: [ChatMessage] {
+        messages.filter { $0.threadId == chatThread }
+    }
+
+    func openChat(threadId: String) {
+        chatThread = threadId
+        selectedAssistantID = threadId == "group" ? selectedAssistantID : threadId
+        tab = .chat
+    }
+
     var lastWork: (assistant: Assistant?, message: ChatMessage)? {
         guard let message = messages.last(where: { $0.role == "assistant" }) else { return nil }
         return (assistants.first { $0.id == message.assistantId }, message)
@@ -90,10 +101,11 @@ final class MobileState: ObservableObject {
         let display = imageData == nil ? prompt : "\(prompt) [图片]"
         let base64 = imageData?.base64EncodedString()
         let mime = "image/jpeg"
+        let thread = chatThread
 
         if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
             let messageId = UUID().uuidString
-            messages.append(ChatMessage(id: messageId, role: "user", text: display))
+            messages.append(ChatMessage(id: messageId, role: "user", text: display, threadId: thread))
 
             Task {
                 do {
@@ -102,7 +114,8 @@ final class MobileState: ObservableObject {
                         messageId: messageId,
                         imageBase64: base64,
                         mimeType: mime,
-                        assistantId: self.selectedAssistantID
+                        assistantId: thread == "group" ? nil : thread,
+                        threadId: thread
                     )
                     self.messages.append(ChatMessage(
                         id: response.messageId,
@@ -125,18 +138,20 @@ final class MobileState: ObservableObject {
             return
         }
 
-        let user = ChatMessage(role: "user", text: display)
+        let user = ChatMessage(role: "user", text: display, threadId: thread)
         messages.append(user)
         try? store.appendMessage(user)
 
         Task {
+            let history = Array(self.messages.filter { $0.threadId == thread }.dropLast().suffix(12))
             let (assistant, reply) = await orchestrator.respond(
                 to: prompt,
+                history: history,
                 imageBase64: base64,
                 mimeType: mime,
-                preferredAssistantId: self.selectedAssistantID
+                preferredAssistantId: thread == "group" ? nil : thread
             )
-            let message = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply)
+            let message = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply, threadId: thread)
             self.messages.append(message)
             try? self.store.appendMessage(message)
             self.isThinking = false

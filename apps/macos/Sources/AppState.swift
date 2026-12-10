@@ -42,6 +42,7 @@ enum AppSection: String, CaseIterable, Identifiable {
 @MainActor
 final class AppState: ObservableObject {
     @Published var section: AppSection = .chat
+    @Published var chatThread: String = "group"
     @Published var assistants: [Assistant] = []
     @Published var contacts: [Contact] = []
     @Published var documents: [KnowledgeDocument] = []
@@ -234,6 +235,16 @@ final class AppState: ObservableObject {
 
     var pendingApprovals: [Approval] { approvals.filter(\.isPending) }
 
+    var threadMessages: [ChatMessage] {
+        messages.filter { $0.threadId == chatThread }
+    }
+
+    func openChat(threadId: String) {
+        chatThread = threadId
+        selectedAssistantID = threadId == "group" ? selectedAssistantID : threadId
+        section = .chat
+    }
+
     var selectedContact: Contact? {
         contacts.first { $0.id == selectedContactID }
     }
@@ -257,21 +268,23 @@ final class AppState: ObservableObject {
         let display = imageData == nil ? prompt : "\(prompt) [图片]"
         let base64 = imageData?.base64EncodedString()
 
-        let userMessage = ChatMessage(role: "user", text: display)
+        let thread = chatThread
+        let userMessage = ChatMessage(role: "user", text: display, threadId: thread)
         messages.append(userMessage)
         try? store.appendMessage(userMessage)
         isThinking = true
 
         Task {
-            let preferred = self.preferredAssistantId(in: prompt)
+            let preferred = thread == "group" ? self.preferredAssistantId(in: prompt) : thread
+            let history = Array(self.messages.filter { $0.threadId == thread }.dropLast().suffix(12))
             let (assistant, reply) = await orchestrator.respond(
                 to: prompt,
-                history: Array(self.messages.dropLast().suffix(12)),
+                history: history,
                 imageBase64: base64,
                 mimeType: "image/jpeg",
                 preferredAssistantId: preferred
             )
-            let replyMessage = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply)
+            let replyMessage = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply, threadId: thread)
             self.messages.append(replyMessage)
             try? self.store.appendMessage(replyMessage)
             self.isThinking = false
@@ -412,7 +425,8 @@ final class AppState: ObservableObject {
             let message = ChatMessage(
                 role: "assistant",
                 assistantId: assistant.roleKey == "content" ? assistant.id : "content",
-                text: reply
+                text: reply,
+                threadId: "content"
             )
             self.messages.append(message)
             try? self.store.appendMessage(message)
@@ -420,8 +434,7 @@ final class AppState: ObservableObject {
             self.isThinking = false
 
             if !scheduled {
-                self.selectedAssistantID = "content"
-                self.section = .chat
+                self.openChat(threadId: "content")
             }
             self.showToast(scheduled ? "定时选题已生成" : "内容助理已生成 3 个选题")
         }
@@ -459,12 +472,12 @@ final class AppState: ObservableObject {
             assistantId: "content",
             text: kind == "video" ? "这是刚才生成的成片，可以直接在对话里预览。" : "这是生成的图文封面，可以直接预览。",
             mediaPath: path,
-            mediaKind: kind
+            mediaKind: kind,
+            threadId: "content"
         )
         messages.append(message)
         try? store.appendMessage(message)
-        selectedAssistantID = "content"
-        section = .chat
+        openChat(threadId: "content")
     }
 
     // MARK: - Settings

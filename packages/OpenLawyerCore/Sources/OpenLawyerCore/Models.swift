@@ -323,6 +323,7 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     public var createdAt: Date
     public var mediaPath: String?
     public var mediaKind: String?
+    public var threadId: String
 
     public init(
         id: String = UUID().uuidString,
@@ -331,7 +332,8 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         text: String,
         createdAt: Date = Date(),
         mediaPath: String? = nil,
-        mediaKind: String? = nil
+        mediaKind: String? = nil,
+        threadId: String = "group"
     ) {
         self.id = id
         self.role = role
@@ -340,6 +342,7 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         self.createdAt = createdAt
         self.mediaPath = mediaPath
         self.mediaKind = mediaKind
+        self.threadId = threadId
     }
 }
 

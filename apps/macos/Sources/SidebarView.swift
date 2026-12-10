@@ -71,7 +71,11 @@ struct SidebarView: View {
 
     private func navRow(_ item: AppSection) -> some View {
         Button {
-            app.section = item
+            if item == .chat {
+                app.openChat(threadId: "group")
+            } else {
+                app.section = item
+            }
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: item.symbol)
@@ -108,8 +112,7 @@ struct SidebarView: View {
 
     private func assistantRow(_ assistant: Assistant) -> some View {
         Button {
-            app.selectedAssistantID = assistant.id
-            app.section = .team
+            app.openChat(threadId: assistant.id)
         } label: {
             HStack(spacing: 9) {
                 AssistantAvatar(assistant: assistant, size: 22)

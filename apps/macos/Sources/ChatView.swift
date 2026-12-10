@@ -12,7 +12,7 @@ struct ChatView: View {
     @State private var mentionQuery: String?
 
     private var quickPrompts: [String] {
-        guard let last = app.messages.last(where: { $0.role == "assistant" }) else {
+        guard let last = app.threadMessages.last(where: { $0.role == "assistant" }) else {
             return ["帮我看看今天的待办", "客户跟进", "内容选题"]
         }
 
@@ -55,10 +55,12 @@ struct ChatView: View {
     private var header: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("对话")
+                Text(app.chatThread == "group" ? "群聊 · 总控" : (app.assistants.first { $0.id == app.chatThread }?.name ?? "单聊"))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                Text("总控会自动分派给对应助理 · 发送、发布、交付前都会先给你预览")
+                Text(app.chatThread == "group"
+                     ? "总控统一跟进 · @助理可点名 · 发送、发布、交付前都会先给你预览"
+                     : "只和该助理对话 · 反馈与任务留在这个线程")
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.muted)
             }
@@ -78,7 +80,7 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(app.messages) { message in
+                    ForEach(app.threadMessages) { message in
                         messageRow(message)
                     }
 
@@ -97,7 +99,7 @@ struct ChatView: View {
                 .padding(.horizontal, 22)
                 .padding(.vertical, 18)
             }
-            .onChange(of: app.messages.count) { _, _ in
+            .onChange(of: app.threadMessages.count) { _, _ in
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }

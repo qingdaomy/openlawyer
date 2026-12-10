@@ -151,7 +151,8 @@ public final class Store {
             "ALTER TABLE assistants ADD COLUMN auto_end TEXT NOT NULL DEFAULT '18:00'",
             "ALTER TABLE assistants ADD COLUMN auto_cadence TEXT NOT NULL DEFAULT '每小时'",
             "ALTER TABLE messages ADD COLUMN media_path TEXT",
-            "ALTER TABLE messages ADD COLUMN media_kind TEXT"
+            "ALTER TABLE messages ADD COLUMN media_kind TEXT",
+            "ALTER TABLE messages ADD COLUMN thread_id TEXT NOT NULL DEFAULT 'group'"
         ]
         for sql in alters {
             try? db.exec(sql)
@@ -483,7 +484,7 @@ public final class Store {
 
     public func messages(limit: Int = 200) throws -> [ChatMessage] {
         let rows = try db.query("""
-        SELECT id, role, assistant_id, text, created_at, media_path, media_kind
+        SELECT id, role, assistant_id, text, created_at, media_path, media_kind, thread_id
         FROM messages ORDER BY created_at ASC LIMIT ?
         """, [limit]) { row in
             ChatMessage(
@@ -493,7 +494,8 @@ public final class Store {
                 text: row.string(3),
                 createdAt: row.date(4),
                 mediaPath: row.optionalString(5),
-                mediaKind: row.optionalString(6)
+                mediaKind: row.optionalString(6),
+                threadId: row.string(7)
             )
         }
         return rows
@@ -501,11 +503,11 @@ public final class Store {
 
     public func appendMessage(_ message: ChatMessage) throws {
         try db.run("""
-        INSERT INTO messages (id, role, assistant_id, text, created_at, media_path, media_kind)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO messages (id, role, assistant_id, text, created_at, media_path, media_kind, thread_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """, [
             message.id, message.role, message.assistantId, message.text,
-            message.createdAt, message.mediaPath, message.mediaKind
+            message.createdAt, message.mediaPath, message.mediaKind, message.threadId
         ])
     }
 

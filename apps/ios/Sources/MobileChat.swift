@@ -5,12 +5,14 @@ import OpenLawyerCore
 
 struct MobileChat: View {
     let assistant: Assistant
+    var isGroup: Bool = false
     @EnvironmentObject var state: MobileState
     @State private var input = ""
     @State private var selectedMessage: ChatMessage?
     @State private var selectedImage: PhotosPickerItem?
     @State private var imageData: Data?
     @State private var imagePreview: UIImage?
+    @State private var showAssistants = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,7 +21,7 @@ struct MobileChat: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(state.messages) { message in
+                        ForEach(state.threadMessages) { message in
                             row(message)
                         }
                         if state.isThinking {
@@ -34,7 +36,7 @@ struct MobileChat: View {
                     }
                     .padding(14)
                 }
-                .onChange(of: state.messages.count) { _, _ in
+                .onChange(of: state.threadMessages.count) { _, _ in
                     withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
                 .onChange(of: state.isThinking) { _, _ in
@@ -46,10 +48,28 @@ struct MobileChat: View {
             composer
         }
         .background(MTheme.bg)
-        .navigationTitle(assistant.name)
+        .navigationTitle(isGroup ? "群聊 · 总控" : assistant.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
-        .onAppear { state.selectedAssistantID = assistant.id }
+        .toolbar {
+            if isGroup {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showAssistants = true
+                    } label: {
+                        Image(systemName: "person.3")
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showAssistants) {
+            AssistantListSheet()
+                .environmentObject(state)
+        }
+        .onAppear {
+            state.chatThread = isGroup ? "group" : assistant.id
+            state.selectedAssistantID = assistant.id
+        }
         .sheet(item: $selectedMessage) { message in
             MessageDetailSheet(
                 message: message,
@@ -157,7 +177,7 @@ struct MobileChat: View {
     }
 
     private var quickReplies: [String] {
-        let last = state.messages.last(where: { $0.role == "assistant" })?.text ?? ""
+        let last = state.threadMessages.last(where: { $0.role == "assistant" })?.text ?? ""
         if last.contains("审批") || last.contains("预览") || last.contains("确认") {
             return ["先预览", "批准", "驳回"]
         }
@@ -335,5 +355,43 @@ private func compressImage(_ data: Data) -> Data? {
     let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
     return UIGraphicsImageRenderer(size: size).jpegData(withCompressionQuality: 0.7) { _ in
         image.draw(in: CGRect(origin: .zero, size: size))
+    }
+}
+
+
+struct AssistantListSheet: View {
+    @EnvironmentObject var state: MobileState
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(state.assistants) { assistant in
+                NavigationLink {
+                    MobileChat(assistant: assistant)
+                } label: {
+                    HStack(spacing: 10) {
+                        MAvatar(assistant: assistant, size: 30)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(assistant.name)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(MTheme.text)
+                            Text(assistant.tagline)
+                                .font(.system(size: 10))
+                                .foregroundStyle(MTheme.muted)
+                        }
+                    }
+                }
+                .listRowBackground(MTheme.panel)
+            }
+            .scrollContentBackground(.hidden)
+            .background(MTheme.bg)
+            .navigationTitle("助理")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
     }
 }

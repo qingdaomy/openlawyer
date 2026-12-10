@@ -14,6 +14,15 @@ struct MobileTeam: View {
                         connectBanner
                     }
 
+                    if let chief = state.assistants.first(where: { $0.roleKey == "chief" }) {
+                        NavigationLink {
+                            MobileChat(assistant: chief, isGroup: true)
+                        } label: {
+                            groupCard
+                        }
+                        .buttonStyle(.plain)
+                    }
+
                     if !state.teamConfigured {
                         setupCard
                     }
@@ -88,6 +97,32 @@ struct MobileTeam: View {
             )
         }
         .buttonStyle(.plain)
+    }
+
+    private var groupCard: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "bubble.left.and.bubble.right.fill")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(MTheme.accent)
+                .frame(width: 36, height: 36)
+                .background(RoundedRectangle(cornerRadius: 10).fill(MTheme.accent.opacity(0.14)))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("群聊 · 总控")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(MTheme.text)
+                Text("所有助理都在，总控统一跟进")
+                    .font(.system(size: 10))
+                    .foregroundStyle(MTheme.muted)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(MTheme.muted)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12).fill(MTheme.panel))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(MTheme.accent.opacity(0.22), lineWidth: 1))
     }
 
     private var setupCard: some View {

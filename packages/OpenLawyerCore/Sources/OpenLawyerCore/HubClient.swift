@@ -37,7 +37,8 @@ public struct HubClient: Sendable {
         messageId: String? = nil,
         imageBase64: String? = nil,
         mimeType: String = "image/jpeg",
-        assistantId: String? = nil
+        assistantId: String? = nil,
+        threadId: String? = nil
     ) async throws -> ChatResponse {
         try await post(
             "/api/messages",
@@ -46,7 +47,8 @@ public struct HubClient: Sendable {
                 messageId: messageId,
                 imageBase64: imageBase64,
                 mimeType: mimeType,
-                assistantId: assistantId
+                assistantId: assistantId,
+                threadId: threadId
             ),
             as: ChatResponse.self
         )
