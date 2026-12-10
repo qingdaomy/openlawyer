@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import AVKit
 import UniformTypeIdentifiers
 import OpenLawyerCore
 
@@ -236,9 +235,28 @@ struct ChatView: View {
                                 .frame(maxWidth: 300, maxHeight: 200)
                                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                         } else if message.mediaKind == "video" {
-                            VideoPlayer(player: AVPlayer(url: URL(fileURLWithPath: path)))
+                            Button {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                            } label: {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(Theme.panelAlt)
+                                    VStack(spacing: 6) {
+                                        Image(systemName: "play.rectangle.fill")
+                                            .font(.system(size: 26))
+                                            .foregroundStyle(Theme.accent)
+                                        Text("成片已生成 · 点击预览")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(Theme.secondary)
+                                    }
+                                }
                                 .frame(width: 300, height: 170)
-                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .stroke(Theme.border, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
