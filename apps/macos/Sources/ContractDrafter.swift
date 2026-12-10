@@ -58,12 +58,13 @@ enum ContractDrafter {
         结尾包含双方签署栏、签署日期、合同份数与生效条款。
         """
 
-        return try await LLMClient().complete(
+        let text = try await LLMClient().complete(
             settings: settings,
             system: draftingSystem,
             user: user,
             temperature: 0.25
         )
+        return DocumentTextCleaner.clean(text)
     }
 
     static func diagnose(
@@ -113,10 +114,13 @@ enum ContractDrafter {
                 let text = String(cleaned[range.upperBound...])
                     .trimmingCharacters(in: CharacterSet(charactersIn: " ：:→-"))
                 if !text.isEmpty {
-                    return ContractIssue(level: level.isEmpty ? "提示" : level, text: text)
+                    return ContractIssue(
+                        level: level.isEmpty ? "提示" : level,
+                        text: DocumentTextCleaner.cleanInline(text)
+                    )
                 }
             }
-            return ContractIssue(level: "提示", text: line)
+            return ContractIssue(level: "提示", text: DocumentTextCleaner.cleanInline(line))
         }
     }
 
@@ -143,12 +147,13 @@ enum ContractDrafter {
         \(draft)
         """
 
-        return try await LLMClient().complete(
+        let text = try await LLMClient().complete(
             settings: settings,
             system: draftingSystem,
             user: user,
             temperature: 0.2
         )
+        return DocumentTextCleaner.clean(text)
     }
 
     private static func chineseNumber(_ value: Int) -> String {

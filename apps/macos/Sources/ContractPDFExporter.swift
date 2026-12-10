@@ -107,8 +107,10 @@ enum ContractPDFExporter {
 
     private static func buildParagraphs(_ options: Options) -> [Paragraph] {
         var result: [Paragraph] = []
+        let title = DocumentTextCleaner.cleanInline(options.title)
+        let body = DocumentTextCleaner.clean(options.body)
         result.append(makeParagraph(
-            text: options.title,
+            text: title,
             font: font(name: "Songti SC Bold", size: 23, fallback: .boldSystemFont(ofSize: 23)),
             color: NSColor(calibratedWhite: 0.08, alpha: 1),
             kind: .title,
@@ -119,7 +121,7 @@ enum ContractPDFExporter {
             keepWithNext: true
         ))
 
-        let rawLines = options.body.components(separatedBy: .newlines)
+        let rawLines = body.components(separatedBy: .newlines)
         var skippedTitle = false
         for raw in rawLines {
             let line = raw.trimmingCharacters(in: .whitespaces)
@@ -139,14 +141,11 @@ enum ContractPDFExporter {
                 }
                 continue
             }
-            if !skippedTitle, line == options.title {
+            if !skippedTitle, line == title {
                 skippedTitle = true
                 continue
             }
             skippedTitle = true
-            if !options.reference.isEmpty, line.hasPrefix("合同编号"), line.contains(options.reference) {
-                continue
-            }
 
             if isSignature(line) {
                 result.append(makeParagraph(
