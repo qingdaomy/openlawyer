@@ -366,20 +366,21 @@ struct AssistantListSheet: View {
     var body: some View {
         NavigationStack {
             List(state.assistants) { assistant in
-                NavigationLink {
-                    MobileChat(assistant: assistant)
-                } label: {
-                    HStack(spacing: 10) {
-                        MAvatar(assistant: assistant, size: 30)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(assistant.name)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(MTheme.text)
-                            Text(assistant.tagline)
-                                .font(.system(size: 10))
-                                .foregroundStyle(MTheme.muted)
-                        }
+                HStack(spacing: 10) {
+                    MAvatar(assistant: assistant, size: 30)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(assistant.name)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(MTheme.text)
+                        Text(assistant.currentTask.isEmpty ? assistant.tagline : assistant.currentTask)
+                            .font(.system(size: 10))
+                            .foregroundStyle(MTheme.muted)
+                            .lineLimit(1)
                     }
+                    Spacer()
+                    Text(assistant.trustLevel.label)
+                        .font(.mono(9))
+                        .foregroundStyle(MTheme.secondary)
                 }
                 .listRowBackground(MTheme.panel)
             }

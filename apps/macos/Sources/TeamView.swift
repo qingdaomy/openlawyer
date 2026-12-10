@@ -135,8 +135,7 @@ struct AssistantCard: View {
                 modeChip(assistant.trustLevel)
 
                 Button {
-                    app.selectedAssistantID = assistant.id
-                    app.section = .chat
+                    app.openChat(threadId: "group")
                 } label: {
                     Image(systemName: "bubble.left")
                         .font(.system(size: 11, weight: .medium))

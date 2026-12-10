@@ -28,12 +28,7 @@ struct MobileTeam: View {
                     }
 
                     ForEach(state.assistants) { assistant in
-                        NavigationLink {
-                            MobileChat(assistant: assistant)
-                        } label: {
-                            assistantCard(assistant)
-                        }
-                        .buttonStyle(.plain)
+                        assistantCard(assistant)
                     }
 
                     settingsEntry

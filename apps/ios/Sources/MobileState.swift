@@ -68,12 +68,11 @@ final class MobileState: ObservableObject {
     var pending: [Approval] { approvals.filter(\.isPending) }
 
     var threadMessages: [ChatMessage] {
-        messages.filter { $0.threadId == chatThread }
+        messages.filter { $0.threadId == "group" }
     }
 
     func openChat(threadId: String) {
-        chatThread = threadId
-        selectedAssistantID = threadId == "group" ? selectedAssistantID : threadId
+        chatThread = "group"
         tab = .chat
     }
 
@@ -101,7 +100,7 @@ final class MobileState: ObservableObject {
         let display = imageData == nil ? prompt : "\(prompt) [图片]"
         let base64 = imageData?.base64EncodedString()
         let mime = "image/jpeg"
-        let thread = chatThread
+        let thread = "group"
 
         if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
             let messageId = UUID().uuidString

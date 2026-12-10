@@ -236,12 +236,11 @@ final class AppState: ObservableObject {
     var pendingApprovals: [Approval] { approvals.filter(\.isPending) }
 
     var threadMessages: [ChatMessage] {
-        messages.filter { $0.threadId == chatThread }
+        messages.filter { $0.threadId == "group" }
     }
 
     func openChat(threadId: String) {
-        chatThread = threadId
-        selectedAssistantID = threadId == "group" ? selectedAssistantID : threadId
+        chatThread = "group"
         section = .chat
     }
 
@@ -268,7 +267,7 @@ final class AppState: ObservableObject {
         let display = imageData == nil ? prompt : "\(prompt) [图片]"
         let base64 = imageData?.base64EncodedString()
 
-        let thread = chatThread
+        let thread = "group"
         let userMessage = ChatMessage(role: "user", text: display, threadId: thread)
         messages.append(userMessage)
         try? store.appendMessage(userMessage)
@@ -426,7 +425,7 @@ final class AppState: ObservableObject {
                 role: "assistant",
                 assistantId: assistant.roleKey == "content" ? assistant.id : "content",
                 text: reply,
-                threadId: "content"
+                threadId: "group"
             )
             self.messages.append(message)
             try? self.store.appendMessage(message)
@@ -434,7 +433,7 @@ final class AppState: ObservableObject {
             self.isThinking = false
 
             if !scheduled {
-                self.openChat(threadId: "content")
+                self.openChat(threadId: "group")
             }
             self.showToast(scheduled ? "定时选题已生成" : "内容助理已生成 3 个选题")
         }
@@ -473,11 +472,11 @@ final class AppState: ObservableObject {
             text: kind == "video" ? "这是刚才生成的成片，可以直接在对话里预览。" : "这是生成的图文封面，可以直接预览。",
             mediaPath: path,
             mediaKind: kind,
-            threadId: "content"
+            threadId: "group"
         )
         messages.append(message)
         try? store.appendMessage(message)
-        openChat(threadId: "content")
+        openChat(threadId: "group")
     }
 
     // MARK: - Settings
