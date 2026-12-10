@@ -1,0 +1,317 @@
+import Foundation
+
+// MARK: - Trust
+
+public enum TrustLevel: String, Codable, CaseIterable, Sendable {
+    case assist
+    case auto
+
+    public var label: String {
+        switch self {
+        case .assist: return "协助"
+        case .auto: return "自动"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .assist: return "出草稿，等你确认"
+        case .auto: return "仅白名单动作自动执行"
+        }
+    }
+}
+
+// MARK: - Assistant
+
+public struct Assistant: Identifiable, Codable, Hashable, Sendable {
+    public var id: String
+    public var roleKey: String
+    public var name: String
+    public var symbol: String
+    public var tagline: String
+    public var trustLevel: TrustLevel
+    public var enabled: Bool
+    public var sortOrder: Int
+
+    public init(
+        id: String,
+        roleKey: String,
+        name: String,
+        symbol: String,
+        tagline: String,
+        trustLevel: TrustLevel = .assist,
+        enabled: Bool = true,
+        sortOrder: Int = 0
+    ) {
+        self.id = id
+        self.roleKey = roleKey
+        self.name = name
+        self.symbol = symbol
+        self.tagline = tagline
+        self.trustLevel = trustLevel
+        self.enabled = enabled
+        self.sortOrder = sortOrder
+    }
+}
+
+// MARK: - Contact
+
+public struct Contact: Identifiable, Codable, Hashable, Sendable {
+    public var id: String
+    public var name: String
+    public var company: String
+    public var phone: String
+    public var wechat: String
+    public var email: String
+    public var type: String
+    public var tags: String
+    public var source: String
+    public var note: String
+    public var createdAt: Date
+
+    public init(
+        id: String = UUID().uuidString,
+        name: String,
+        company: String = "",
+        phone: String = "",
+        wechat: String = "",
+        email: String = "",
+        type: String = "个人客户",
+        tags: String = "",
+        source: String = "手动录入",
+        note: String = "",
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.company = company
+        self.phone = phone
+        self.wechat = wechat
+        self.email = email
+        self.type = type
+        self.tags = tags
+        self.source = source
+        self.note = note
+        self.createdAt = createdAt
+    }
+
+    public var displayCompany: String {
+        company.isEmpty ? "—" : company
+    }
+}
+
+// MARK: - Knowledge
+
+public struct KnowledgeDocument: Identifiable, Codable, Hashable, Sendable {
+    public var id: String
+    public var title: String
+    public var type: String
+    public var body: String
+    public var tags: String
+    public var createdAt: Date
+
+    public init(
+        id: String = UUID().uuidString,
+        title: String,
+        type: String = "范本",
+        body: String = "",
+        tags: String = "",
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.title = title
+        self.type = type
+        self.body = body
+        self.tags = tags
+        self.createdAt = createdAt
+    }
+}
+
+public struct RecipeVariable: Codable, Hashable, Sendable, Identifiable {
+    public var key: String
+    public var label: String
+    public var placeholder: String
+    public var multiline: Bool
+
+    public var id: String { key }
+
+    public init(key: String, label: String, placeholder: String = "", multiline: Bool = false) {
+        self.key = key
+        self.label = label
+        self.placeholder = placeholder
+        self.multiline = multiline
+    }
+}
+
+public struct Recipe: Identifiable, Codable, Hashable, Sendable {
+    public var id: String
+    public var name: String
+    public var scenario: String
+    public var prompt: String
+    public var variables: [RecipeVariable]
+    public var checklist: [String]
+    public var version: Int
+    public var createdAt: Date
+
+    public init(
+        id: String = UUID().uuidString,
+        name: String,
+        scenario: String,
+        prompt: String,
+        variables: [RecipeVariable],
+        checklist: [String],
+        version: Int = 1,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.scenario = scenario
+        self.prompt = prompt
+        self.variables = variables
+        self.checklist = checklist
+        self.version = version
+        self.createdAt = createdAt
+    }
+}
+
+public struct GenerationRun: Identifiable, Codable, Sendable {
+    public var id: String
+    public var recipeId: String
+    public var recipeName: String
+    public var inputs: [String: String]
+    public var output: String
+    public var model: String
+    public var status: String
+    public var createdAt: Date
+
+    public init(
+        id: String = UUID().uuidString,
+        recipeId: String,
+        recipeName: String,
+        inputs: [String: String],
+        output: String,
+        model: String,
+        status: String,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.recipeId = recipeId
+        self.recipeName = recipeName
+        self.inputs = inputs
+        self.output = output
+        self.model = model
+        self.status = status
+        self.createdAt = createdAt
+    }
+}
+
+// MARK: - Work
+
+public struct Approval: Identifiable, Codable, Hashable, Sendable {
+    public var id: String
+    public var title: String
+    public var detail: String
+    public var kind: String
+    public var status: String
+    public var createdAt: Date
+    public var decidedAt: Date?
+
+    public init(
+        id: String = UUID().uuidString,
+        title: String,
+        detail: String,
+        kind: String,
+        status: String = "pending",
+        createdAt: Date = Date(),
+        decidedAt: Date? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.kind = kind
+        self.status = status
+        self.createdAt = createdAt
+        self.decidedAt = decidedAt
+    }
+
+    public var isPending: Bool { status == "pending" }
+}
+
+public struct BriefSection: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { title }
+    public var title: String
+    public var body: String
+    public var kind: String
+
+    public init(title: String, body: String, kind: String) {
+        self.title = title
+        self.body = body
+        self.kind = kind
+    }
+}
+
+public struct Brief: Codable, Sendable {
+    public var date: String
+    public var sections: [BriefSection]
+    public var createdAt: Date
+
+    public init(date: String, sections: [BriefSection], createdAt: Date = Date()) {
+        self.date = date
+        self.sections = sections
+        self.createdAt = createdAt
+    }
+}
+
+public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
+    public var id: String
+    public var role: String
+    public var assistantId: String?
+    public var text: String
+    public var createdAt: Date
+
+    public init(
+        id: String = UUID().uuidString,
+        role: String,
+        assistantId: String? = nil,
+        text: String,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.role = role
+        self.assistantId = assistantId
+        self.text = text
+        self.createdAt = createdAt
+    }
+}
+
+// MARK: - Settings
+
+public struct AppSettings: Codable, Sendable, Equatable {
+    public var lawyerName: String
+    public var firmName: String
+    public var baseURL: String
+    public var model: String
+    public var apiKey: String
+    public var autoPublish: Bool
+    public var dailyIntelLimit: Int
+
+    public init(
+        lawyerName: String = "律师",
+        firmName: String = "",
+        baseURL: String = "https://api.deepseek.com/v1",
+        model: String = "deepseek-chat",
+        apiKey: String = "",
+        autoPublish: Bool = true,
+        dailyIntelLimit: Int = 5
+    ) {
+        self.lawyerName = lawyerName
+        self.firmName = firmName
+        self.baseURL = baseURL
+        self.model = model
+        self.apiKey = apiKey
+        self.autoPublish = autoPublish
+        self.dailyIntelLimit = dailyIntelLimit
+    }
+
+    public static let `default` = AppSettings()
+}

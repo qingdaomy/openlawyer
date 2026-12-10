@@ -1,0 +1,284 @@
+import SwiftUI
+import OpenLawyerCore
+
+enum AppSection: String, CaseIterable, Identifiable {
+    case dashboard
+    case chat
+    case team
+    case clients
+    case knowledge
+    case content
+    case settings
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .dashboard: return "工作台"
+        case .chat: return "对话"
+        case .team: return "团队"
+        case .clients: return "客户"
+        case .knowledge: return "知识"
+        case .content: return "内容"
+        case .settings: return "设置"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .dashboard: return "square.grid.2x2"
+        case .chat: return "bubble.left.and.bubble.right"
+        case .team: return "person.3"
+        case .clients: return "person.crop.rectangle.stack"
+        case .knowledge: return "books.vertical"
+        case .content: return "play.rectangle"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
+@MainActor
+final class AppState: ObservableObject {
+    @Published var section: AppSection = .dashboard
+    @Published var assistants: [Assistant] = []
+    @Published var contacts: [Contact] = []
+    @Published var documents: [KnowledgeDocument] = []
+    @Published var recipes: [Recipe] = []
+    @Published var approvals: [Approval] = []
+    @Published var runs: [GenerationRun] = []
+    @Published var messages: [ChatMessage] = []
+    @Published var settings: AppSettings = .default
+    @Published var brief: Brief?
+
+    @Published var selectedContactID: String?
+    @Published var selectedAssistantID: String?
+
+    @Published var isThinking = false
+    @Published var toast: String?
+    @Published var contentDraft = ""
+    @Published var modelTestResult = ""
+
+    @Published var lastOutput = ""
+    @Published var lastOutputTitle = ""
+    @Published var showOutput = false
+    @Published var showAddContact = false
+    @Published var showAddDocument = false
+    @Published var showAddRecipe = false
+    @Published var runRecipe: Recipe?
+
+    let store: Store
+    let orchestrator: Orchestrator
+    let dbPath: String
+
+    init() {
+        var loadedStore: Store
+        var path: String
+        do {
+            path = try Store.defaultPath()
+            loadedStore = try Store(path: path)
+        } catch {
+            loadedStore = try! Store.inMemory()
+            path = "内存数据库"
+        }
+        store = loadedStore
+        orchestrator = Orchestrator(store: loadedStore)
+        dbPath = path
+        reload()
+        if brief == nil {
+            brief = BriefBuilder.build(store: loadedStore, settings: settings)
+        }
+    }
+
+    // MARK: - Loading
+
+    func reload() {
+        assistants = (try? store.assistants()) ?? []
+        contacts = (try? store.contacts()) ?? []
+        documents = (try? store.documents()) ?? []
+        recipes = (try? store.recipes()) ?? []
+        approvals = (try? store.approvals()) ?? []
+        runs = (try? store.runs()) ?? []
+        messages = (try? store.messages()) ?? []
+        settings = (try? store.loadSettings()) ?? .default
+
+        if selectedContactID == nil || !contacts.contains(where: { $0.id == selectedContactID }) {
+            selectedContactID = contacts.first?.id
+        }
+        if selectedAssistantID == nil || !assistants.contains(where: { $0.id == selectedAssistantID }) {
+            selectedAssistantID = assistants.first?.id
+        }
+    }
+
+    var pendingApprovals: [Approval] { approvals.filter(\.isPending) }
+
+    var selectedContact: Contact? {
+        contacts.first { $0.id == selectedContactID }
+    }
+
+    var selectedAssistant: Assistant? {
+        assistants.first { $0.id == selectedAssistantID }
+    }
+
+    func refreshBrief() {
+        brief = BriefBuilder.build(store: store, settings: settings)
+        toast = "简报已刷新"
+    }
+
+    // MARK: - Chat
+
+    func send(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isThinking else { return }
+
+        let userMessage = ChatMessage(role: "user", text: trimmed)
+        messages.append(userMessage)
+        try? store.appendMessage(userMessage)
+        isThinking = true
+
+        Task {
+            let (assistant, reply) = await orchestrator.respond(to: trimmed)
+            let replyMessage = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply)
+            self.messages.append(replyMessage)
+            try? self.store.appendMessage(replyMessage)
+            self.isThinking = false
+            self.selectedAssistantID = assistant.id
+        }
+    }
+
+    // MARK: - Assistants
+
+    func rename(_ assistant: Assistant, to newName: String) {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        var updated = assistant
+        updated.name = name
+        try? store.updateAssistant(updated)
+        reload()
+        selectedAssistantID = assistant.id
+        toast = "已重命名为「\(name)」"
+    }
+
+    func setTrust(_ assistant: Assistant, _ level: TrustLevel) {
+        var updated = assistant
+        updated.trustLevel = level
+        try? store.updateAssistant(updated)
+        reload()
+        toast = "\(assistant.name) · 信任级别：\(level.label)"
+    }
+
+    func toggle(_ assistant: Assistant) {
+        var updated = assistant
+        updated.enabled.toggle()
+        try? store.updateAssistant(updated)
+        reload()
+    }
+
+    // MARK: - Contacts
+
+    func addContact(_ contact: Contact) {
+        try? store.addContact(contact)
+        reload()
+        selectedContactID = contact.id
+        toast = "客户已添加"
+    }
+
+    func deleteContact(_ contact: Contact) {
+        try? store.deleteContact(id: contact.id)
+        reload()
+        toast = "客户已删除"
+    }
+
+    // MARK: - Knowledge
+
+    func addDocument(_ document: KnowledgeDocument) {
+        try? store.addDocument(document)
+        reload()
+        toast = "文档已入库"
+    }
+
+    func deleteDocument(_ document: KnowledgeDocument) {
+        try? store.deleteDocument(id: document.id)
+        reload()
+        toast = "文档已删除"
+    }
+
+    func addRecipe(_ recipe: Recipe) {
+        try? store.addRecipe(recipe)
+        reload()
+        toast = "配方已保存"
+    }
+
+    func execute(recipe: Recipe, inputs: [String: String]) {
+        Task {
+            let (output, model) = await orchestrator.generate(recipe: recipe, inputs: inputs)
+            let run = GenerationRun(
+                recipeId: recipe.id,
+                recipeName: recipe.name,
+                inputs: inputs,
+                output: output,
+                model: model,
+                status: "done"
+            )
+            try? self.store.addRun(run)
+            self.runs = (try? self.store.runs()) ?? []
+            self.lastOutput = output
+            self.lastOutputTitle = recipe.name
+            self.showOutput = true
+        }
+    }
+
+    // MARK: - Approvals
+
+    func decide(_ approval: Approval, status: String) {
+        try? store.decideApproval(id: approval.id, status: status)
+        reload()
+        toast = status == "approved" ? "已批准：\(approval.title)" : "已驳回：\(approval.title)"
+    }
+
+    // MARK: - Content
+
+    func generateTopics() {
+        guard !isThinking else { return }
+        isThinking = true
+        Task {
+            let (_, reply) = await orchestrator.respond(
+                to: "请按我的执业方向，给出今天 3 个短视频选题。每个选题包含：标题、切入角度、引用法条、合规风险提示。"
+            )
+            self.contentDraft = reply
+            self.isThinking = false
+        }
+    }
+
+    // MARK: - Settings
+
+    func saveSettings() {
+        try? store.saveSettings(settings)
+        toast = "设置已保存"
+    }
+
+    func testModel() {
+        modelTestResult = "正在连接…"
+        Task {
+            do {
+                let reply = try await LLMClient().complete(
+                    settings: settings,
+                    system: "你是一个连通性测试助手，只回复 OK。",
+                    user: "ping"
+                )
+                self.modelTestResult = "连接成功 · \(reply.prefix(40))"
+            } catch {
+                self.modelTestResult = "连接失败 · \(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: - Toast
+
+    func showToast(_ message: String) {
+        toast = message
+        Task {
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            if self.toast == message { self.toast = nil }
+        }
+    }
+}

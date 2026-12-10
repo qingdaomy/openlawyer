@@ -1,0 +1,14 @@
+.DS_Store
+.build/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.env
+.env.local
+node_modules/

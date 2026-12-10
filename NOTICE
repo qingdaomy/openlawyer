@@ -1,0 +1,9 @@
+OpenLawyer
+Copyright 2026 OpenLawyer contributors
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full text.
+
+Third-party notices will be listed in THIRD_PARTY_NOTICES.md as
+dependencies are added. Platform automation plugins are distributed
+separately and carry their own disclaimers.

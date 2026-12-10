@@ -1,0 +1,204 @@
+import SwiftUI
+import OpenLawyerCore
+
+struct ChatView: View {
+    @EnvironmentObject var app: AppState
+    @State private var input = ""
+
+    private let quickPrompts = [
+        "把张总的材料发过去",
+        "今天讲调岗降薪",
+        "约李娜周四面谈"
+    ]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider().overlay(Theme.border)
+            messageList
+            composer
+        }
+        .background(Theme.bg)
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("对话")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Text("总控会自动分派给对应助理 · 发送、发布、交付前都会先给你预览")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.muted)
+            }
+            Spacer()
+            HStack(spacing: 6) {
+                ForEach(app.assistants.filter { $0.enabled }) { assistant in
+                    AssistantAvatar(assistant: assistant, size: 22)
+                        .help(assistant.name)
+                }
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 14)
+    }
+
+    private var messageList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    ForEach(app.messages) { message in
+                        messageRow(message)
+                    }
+
+                    if app.isThinking {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("助理正在处理…")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.secondary)
+                        }
+                        .padding(.leading, 4)
+                    }
+
+                    Color.clear.frame(height: 1).id("bottom")
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 18)
+            }
+            .onChange(of: app.messages.count) { _, _ in
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
+            }
+            .onChange(of: app.isThinking) { _, _ in
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
+            }
+            .onAppear {
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func messageRow(_ message: ChatMessage) -> some View {
+        if message.role == "user" {
+            HStack {
+                Spacer(minLength: 80)
+                Text(message.text)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.text)
+                    .lineSpacing(4)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(Theme.accent.opacity(0.16))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(Theme.accent.opacity(0.22), lineWidth: 1)
+                    )
+            }
+        } else {
+            HStack(alignment: .top, spacing: 10) {
+                if let assistant = assistantFor(message) {
+                    AssistantAvatar(assistant: assistant, size: 26)
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Text(assistantFor(message)?.name ?? "助理")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.secondary)
+                        Text(message.createdAt.formatted(date: .omitted, time: .shortened))
+                            .font(.mono(9))
+                            .foregroundStyle(Theme.muted)
+                    }
+                    Text(message.text)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.text)
+                        .lineSpacing(5)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(Theme.panel)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .stroke(Theme.border, lineWidth: 1)
+                        )
+                }
+                Spacer(minLength: 60)
+            }
+        }
+    }
+
+    private func assistantFor(_ message: ChatMessage) -> Assistant? {
+        guard let id = message.assistantId else { return nil }
+        return app.assistants.first { $0.id == id }
+    }
+
+    private var composer: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 7) {
+                ForEach(quickPrompts, id: \.self) { prompt in
+                    Button(prompt) {
+                        app.send(prompt)
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                    .disabled(app.isThinking)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 22)
+
+            HStack(spacing: 10) {
+                TextField("告诉助理你要做什么…", text: $input, axis: .vertical)
+                    .lineLimit(1...4)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.text)
+                    .onSubmit(send)
+
+                Button {
+                    send()
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Color(hex: 0x0B0D12))
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Theme.accent))
+                }
+                .buttonStyle(.plain)
+                .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || app.isThinking)
+                .opacity(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.4 : 1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Theme.panel)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .stroke(Theme.border, lineWidth: 1)
+            )
+            .padding(.horizontal, 22)
+            .padding(.bottom, 18)
+        }
+        .padding(.top, 10)
+        .background(Theme.bg)
+    }
+
+    private func send() {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !app.isThinking else { return }
+        input = ""
+        app.send(text)
+    }
+}

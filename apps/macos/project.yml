@@ -1,0 +1,38 @@
+name: OpenLawyer
+options:
+  bundleIdPrefix: com.openlawyer
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+packages:
+  OpenLawyerCore:
+    path: ../../packages/OpenLawyerCore
+targets:
+  OpenLawyer:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources
+    dependencies:
+      - package: OpenLawyerCore
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleName: OpenLawyer
+        CFBundleDisplayName: OpenLawyer
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSMinimumSystemVersion: "14.0"
+        LSApplicationCategoryType: public.app-category.productivity
+        NSHumanReadableCopyright: "OpenLawyer · Apache-2.0"
+        NSHighResolutionCapable: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.openlawyer.desktop
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGNING_ALLOWED: "NO"
+        ENABLE_APP_SANDBOX: "NO"
+        ENABLE_HARDENED_RUNTIME: "NO"
+        COMBINE_HIDPI_IMAGES: "YES"

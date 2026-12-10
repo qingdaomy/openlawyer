@@ -1,0 +1,25 @@
+import SwiftUI
+
+@main
+struct OpenLawyerApp: App {
+    @StateObject private var app = AppState()
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(app)
+                .frame(minWidth: 1180, minHeight: 760)
+                .preferredColorScheme(.dark)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1360, height: 880)
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button("打开对话") { app.section = .chat }
+                    .keyboardShortcut("k", modifiers: .command)
+                Button("刷新简报") { app.refreshBrief() }
+                    .keyboardShortcut("r", modifiers: .command)
+            }
+        }
+    }
+}

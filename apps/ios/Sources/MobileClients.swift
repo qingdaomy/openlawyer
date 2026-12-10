@@ -1,0 +1,128 @@
+import SwiftUI
+import OpenLawyerCore
+
+struct MobileClients: View {
+    @EnvironmentObject var state: MobileState
+    @State private var showAdd = false
+    @State private var query = ""
+
+    private var filtered: [Contact] {
+        guard !query.isEmpty else { return state.contacts }
+        return state.contacts.filter {
+            $0.name.localizedCaseInsensitiveContains(query)
+            || $0.company.localizedCaseInsensitiveContains(query)
+            || $0.tags.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(filtered) { contact in
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Text(contact.name)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(MTheme.text)
+                            Text(contact.type)
+                                .font(.mono(9))
+                                .foregroundStyle(MTheme.muted)
+                        }
+                        Text(contact.displayCompany)
+                            .font(.system(size: 11))
+                            .foregroundStyle(MTheme.secondary)
+                        HStack(spacing: 5) {
+                            ForEach(contact.tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.prefix(3), id: \.self) { tag in
+                                MChip(text: tag, tint: MTheme.accent)
+                            }
+                        }
+                        Text("来源：\(contact.source)")
+                            .font(.mono(9))
+                            .foregroundStyle(MTheme.muted)
+                    }
+                    .padding(.vertical, 4)
+                    .listRowBackground(MTheme.panel)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(MTheme.bg)
+            .searchable(text: $query, prompt: "搜索姓名、公司、标签")
+            .navigationTitle("客户")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showAdd = true } label: {
+                        Image(systemName: "plus")
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showAdd) {
+            MobileAddContactSheet()
+                .environmentObject(state)
+        }
+    }
+}
+
+struct MobileAddContactSheet: View {
+    @EnvironmentObject var state: MobileState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name = ""
+    @State private var company = ""
+    @State private var phone = ""
+    @State private var wechat = ""
+    @State private var tags = ""
+    @State private var note = ""
+    @State private var type = "个人客户"
+
+    private let types = ["个人客户", "企业客户", "同行", "其他"]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("基本信息") {
+                    TextField("姓名", text: $name)
+                    TextField("公司", text: $company)
+                    Picker("类型", selection: $type) {
+                        ForEach(types, id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                Section("联系方式") {
+                    TextField("电话", text: $phone)
+                        .keyboardType(.phonePad)
+                    TextField("微信", text: $wechat)
+                }
+                Section("标签与备注") {
+                    TextField("标签，逗号分隔", text: $tags)
+                    TextField("备注", text: $note, axis: .vertical)
+                        .lineLimit(3...6)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(MTheme.bg)
+            .navigationTitle("新增客户")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        state.addContact(Contact(
+                            name: name,
+                            company: company,
+                            phone: phone,
+                            wechat: wechat,
+                            type: type,
+                            tags: tags,
+                            note: note
+                        ))
+                        dismiss()
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+    }
+}

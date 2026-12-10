@@ -1,0 +1,405 @@
+import Foundation
+
+public final class Store {
+    public let db: Database
+
+    // MARK: - Lifecycle
+
+    public init(path: String) throws {
+        db = try Database(path: path)
+        try migrate()
+        if try db.scalar("SELECT COUNT(*) FROM assistants") == 0 {
+            try SeedData.apply(to: self)
+        }
+    }
+
+    public static func defaultPath() throws -> String {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let directory = base.appendingPathComponent("OpenLawyer", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.appendingPathComponent("openlawyer.sqlite").path
+    }
+
+    public static func defaultStore() throws -> Store {
+        try Store(path: try defaultPath())
+    }
+
+    public static func inMemory() throws -> Store {
+        try Store(path: ":memory:")
+    }
+
+    // MARK: - Schema
+
+    private func migrate() throws {
+        try db.exec("""
+        CREATE TABLE IF NOT EXISTS assistants (
+            id TEXT PRIMARY KEY,
+            role_key TEXT NOT NULL,
+            name TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            tagline TEXT NOT NULL,
+            trust_level TEXT NOT NULL DEFAULT 'assist',
+            enabled INTEGER NOT NULL DEFAULT 1,
+            sort_order INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS contacts (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            company TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            wechat TEXT NOT NULL DEFAULT '',
+            email TEXT NOT NULL DEFAULT '',
+            type TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS documents (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            type TEXT NOT NULL DEFAULT '',
+            body TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS recipes (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            scenario TEXT NOT NULL DEFAULT '',
+            prompt TEXT NOT NULL DEFAULT '',
+            variables TEXT NOT NULL DEFAULT '[]',
+            checklist TEXT NOT NULL DEFAULT '[]',
+            version INTEGER NOT NULL DEFAULT 1,
+            created_at REAL NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS runs (
+            id TEXT PRIMARY KEY,
+            recipe_id TEXT NOT NULL,
+            recipe_name TEXT NOT NULL DEFAULT '',
+            inputs TEXT NOT NULL DEFAULT '{}',
+            output TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'done',
+            created_at REAL NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS approvals (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at REAL NOT NULL,
+            decided_at REAL
+        );
+
+        CREATE TABLE IF NOT EXISTS briefs (
+            date TEXT PRIMARY KEY,
+            payload TEXT NOT NULL,
+            created_at REAL NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS messages (
+            id TEXT PRIMARY KEY,
+            role TEXT NOT NULL,
+            assistant_id TEXT,
+            text TEXT NOT NULL,
+            created_at REAL NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        """)
+    }
+
+    // MARK: - Assistants
+
+    public func assistants() throws -> [Assistant] {
+        try db.query("""
+        SELECT id, role_key, name, symbol, tagline, trust_level, enabled, sort_order
+        FROM assistants ORDER BY sort_order ASC
+        """) { row in
+            Assistant(
+                id: row.string(0),
+                roleKey: row.string(1),
+                name: row.string(2),
+                symbol: row.string(3),
+                tagline: row.string(4),
+                trustLevel: TrustLevel(rawValue: row.string(5)) ?? .assist,
+                enabled: row.bool(6),
+                sortOrder: row.int(7)
+            )
+        }
+    }
+
+    public func updateAssistant(_ assistant: Assistant) throws {
+        try db.run("""
+        UPDATE assistants SET name = ?, trust_level = ?, enabled = ?
+        WHERE id = ?
+        """, [assistant.name, assistant.trustLevel.rawValue, assistant.enabled, assistant.id])
+    }
+
+    // MARK: - Contacts
+
+    public func contacts() throws -> [Contact] {
+        try db.query("""
+        SELECT id, name, company, phone, wechat, email, type, tags, source, note, created_at
+        FROM contacts ORDER BY created_at DESC
+        """) { row in
+            Contact(
+                id: row.string(0),
+                name: row.string(1),
+                company: row.string(2),
+                phone: row.string(3),
+                wechat: row.string(4),
+                email: row.string(5),
+                type: row.string(6),
+                tags: row.string(7),
+                source: row.string(8),
+                note: row.string(9),
+                createdAt: row.date(10)
+            )
+        }
+    }
+
+    public func addContact(_ contact: Contact) throws {
+        try db.run("""
+        INSERT INTO contacts (id, name, company, phone, wechat, email, type, tags, source, note, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, [
+            contact.id, contact.name, contact.company, contact.phone, contact.wechat,
+            contact.email, contact.type, contact.tags, contact.source, contact.note,
+            contact.createdAt
+        ])
+    }
+
+    public func deleteContact(id: String) throws {
+        try db.run("DELETE FROM contacts WHERE id = ?", [id])
+    }
+
+    // MARK: - Documents
+
+    public func documents() throws -> [KnowledgeDocument] {
+        try db.query("""
+        SELECT id, title, type, body, tags, created_at
+        FROM documents ORDER BY created_at DESC
+        """) { row in
+            KnowledgeDocument(
+                id: row.string(0),
+                title: row.string(1),
+                type: row.string(2),
+                body: row.string(3),
+                tags: row.string(4),
+                createdAt: row.date(5)
+            )
+        }
+    }
+
+    public func addDocument(_ document: KnowledgeDocument) throws {
+        try db.run("""
+        INSERT INTO documents (id, title, type, body, tags, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """, [document.id, document.title, document.type, document.body, document.tags, document.createdAt])
+    }
+
+    public func deleteDocument(id: String) throws {
+        try db.run("DELETE FROM documents WHERE id = ?", [id])
+    }
+
+    // MARK: - Recipes
+
+    public func recipes() throws -> [Recipe] {
+        try db.query("""
+        SELECT id, name, scenario, prompt, variables, checklist, version, created_at
+        FROM recipes ORDER BY created_at ASC
+        """) { row in
+            Recipe(
+                id: row.string(0),
+                name: row.string(1),
+                scenario: row.string(2),
+                prompt: row.string(3),
+                variables: Self.decode([RecipeVariable].self, from: row.string(4)) ?? [],
+                checklist: Self.decode([String].self, from: row.string(5)) ?? [],
+                version: row.int(6),
+                createdAt: row.date(7)
+            )
+        }
+    }
+
+    public func addRecipe(_ recipe: Recipe) throws {
+        try db.run("""
+        INSERT INTO recipes (id, name, scenario, prompt, variables, checklist, version, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, [
+            recipe.id, recipe.name, recipe.scenario, recipe.prompt,
+            Self.encode(recipe.variables), Self.encode(recipe.checklist),
+            recipe.version, recipe.createdAt
+        ])
+    }
+
+    // MARK: - Runs
+
+    public func runs(limit: Int = 30) throws -> [GenerationRun] {
+        try db.query("""
+        SELECT id, recipe_id, recipe_name, inputs, output, model, status, created_at
+        FROM runs ORDER BY created_at DESC LIMIT ?
+        """, [limit]) { row in
+            GenerationRun(
+                id: row.string(0),
+                recipeId: row.string(1),
+                recipeName: row.string(2),
+                inputs: Self.decode([String: String].self, from: row.string(3)) ?? [:],
+                output: row.string(4),
+                model: row.string(5),
+                status: row.string(6),
+                createdAt: row.date(7)
+            )
+        }
+    }
+
+    public func addRun(_ run: GenerationRun) throws {
+        try db.run("""
+        INSERT INTO runs (id, recipe_id, recipe_name, inputs, output, model, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, [
+            run.id, run.recipeId, run.recipeName, Self.encode(run.inputs),
+            run.output, run.model, run.status, run.createdAt
+        ])
+    }
+
+    // MARK: - Approvals
+
+    public func approvals() throws -> [Approval] {
+        try db.query("""
+        SELECT id, title, detail, kind, status, created_at, decided_at
+        FROM approvals ORDER BY created_at DESC
+        """) { row in
+            Approval(
+                id: row.string(0),
+                title: row.string(1),
+                detail: row.string(2),
+                kind: row.string(3),
+                status: row.string(4),
+                createdAt: row.date(5),
+                decidedAt: row.optionalDouble(6).map(Date.init(timeIntervalSince1970:))
+            )
+        }
+    }
+
+    public func addApproval(_ approval: Approval) throws {
+        try db.run("""
+        INSERT INTO approvals (id, title, detail, kind, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """, [approval.id, approval.title, approval.detail, approval.kind, approval.status, approval.createdAt])
+    }
+
+    public func decideApproval(id: String, status: String) throws {
+        try db.run("UPDATE approvals SET status = ?, decided_at = ? WHERE id = ?", [status, Date(), id])
+    }
+
+    public func pendingApprovalCount() throws -> Int {
+        try db.scalar("SELECT COUNT(*) FROM approvals WHERE status = 'pending'")
+    }
+
+    // MARK: - Brief
+
+    public func brief(for date: String) throws -> Brief? {
+        let rows = try db.query("SELECT payload FROM briefs WHERE date = ?", [date]) { $0.string(0) }
+        guard let raw = rows.first else { return nil }
+        return Self.decode(Brief.self, from: raw)
+    }
+
+    public func saveBrief(_ brief: Brief) throws {
+        try db.run("""
+        INSERT INTO briefs (date, payload, created_at) VALUES (?, ?, ?)
+        ON CONFLICT(date) DO UPDATE SET payload = excluded.payload, created_at = excluded.created_at
+        """, [brief.date, Self.encode(brief), brief.createdAt])
+    }
+
+    public func latestBrief() throws -> Brief? {
+        let rows = try db.query("SELECT payload FROM briefs ORDER BY date DESC LIMIT 1") { $0.string(0) }
+        guard let raw = rows.first else { return nil }
+        return Self.decode(Brief.self, from: raw)
+    }
+
+    // MARK: - Messages
+
+    public func messages(limit: Int = 200) throws -> [ChatMessage] {
+        let rows = try db.query("""
+        SELECT id, role, assistant_id, text, created_at
+        FROM messages ORDER BY created_at ASC LIMIT ?
+        """, [limit]) { row in
+            ChatMessage(
+                id: row.string(0),
+                role: row.string(1),
+                assistantId: row.optionalString(2),
+                text: row.string(3),
+                createdAt: row.date(4)
+            )
+        }
+        return rows
+    }
+
+    public func appendMessage(_ message: ChatMessage) throws {
+        try db.run("""
+        INSERT INTO messages (id, role, assistant_id, text, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        """, [message.id, message.role, message.assistantId, message.text, message.createdAt])
+    }
+
+    // MARK: - Settings
+
+    public func loadSettings() throws -> AppSettings {
+        let rows = try db.query("SELECT value FROM settings WHERE key = 'app'") { $0.string(0) }
+        guard let raw = rows.first, var settings = Self.decode(AppSettings.self, from: raw) else {
+            return .default
+        }
+        settings.apiKey = Keychain.get("llm_api_key") ?? ""
+        return settings
+    }
+
+    public func saveSettings(_ settings: AppSettings) throws {
+        var stored = settings
+        stored.apiKey = ""
+        try db.run("""
+        INSERT INTO settings (key, value) VALUES ('app', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        """, [Self.encode(stored)])
+
+        if settings.apiKey.isEmpty {
+            Keychain.delete("llm_api_key")
+        } else {
+            Keychain.set(settings.apiKey, for: "llm_api_key")
+        }
+    }
+
+    // MARK: - Stats
+
+    public func counts() throws -> (contacts: Int, documents: Int, recipes: Int) {
+        (
+            try db.scalar("SELECT COUNT(*) FROM contacts"),
+            try db.scalar("SELECT COUNT(*) FROM documents"),
+            try db.scalar("SELECT COUNT(*) FROM recipes")
+        )
+    }
+
+    // MARK: - Helpers
+
+    static func encode<T: Encodable>(_ value: T) -> String {
+        guard let data = try? JSONEncoder().encode(value) else { return "" }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    static func decode<T: Decodable>(_ type: T.Type, from string: String) -> T? {
+        guard let data = string.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+}

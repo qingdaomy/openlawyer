@@ -1,0 +1,161 @@
+import SwiftUI
+import AppKit
+import OpenLawyerCore
+
+struct SettingsView: View {
+    @EnvironmentObject var app: AppState
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                PageHeader(title: "设置", subtitle: "模型、自动化与数据都留在本机")
+
+                profileCard
+                modelCard
+                automationCard
+                dataCard
+                aboutCard
+
+                HStack {
+                    Spacer()
+                    Button("保存设置") { app.saveSettings() }
+                        .buttonStyle(PrimaryButtonStyle())
+                }
+            }
+            .padding(24)
+        }
+    }
+
+    private var profileCard: some View {
+        settingsCard(title: "个人资料", symbol: "person.text.rectangle") {
+            HStack(spacing: 12) {
+                LabeledInput(label: "称呼", text: $app.settings.lawyerName, placeholder: "律师")
+                LabeledInput(label: "律所 / 团队", text: $app.settings.firmName, placeholder: "某某律师事务所")
+            }
+        }
+    }
+
+    private var modelCard: some View {
+        settingsCard(title: "模型", symbol: "cpu") {
+            VStack(alignment: .leading, spacing: 12) {
+                LabeledInput(label: "接口地址（OpenAI 兼容）", text: $app.settings.baseURL,
+                             placeholder: "https://api.deepseek.com/v1")
+                HStack(spacing: 12) {
+                    LabeledInput(label: "模型", text: $app.settings.model, placeholder: "deepseek-chat")
+                    LabeledInput(label: "API Key", text: $app.settings.apiKey,
+                                 placeholder: "sk-…", secure: true)
+                }
+
+                HStack(spacing: 10) {
+                    Button("测试连接") { app.testModel() }
+                        .buttonStyle(GhostButtonStyle())
+                    Text(app.settings.apiKey.isEmpty ? "未配置 Key · 当前使用本地演示回复" : "已配置 · 敏感文书仍建议使用本地模型")
+                        .font(.system(size: 10))
+                        .foregroundStyle(app.settings.apiKey.isEmpty ? Theme.amber : Theme.muted)
+                    Spacer()
+                }
+
+                if !app.modelTestResult.isEmpty {
+                    Text(app.modelTestResult)
+                        .font(.mono(10))
+                        .foregroundStyle(app.modelTestResult.contains("成功") ? Theme.green : Theme.red)
+                }
+
+                Text("Key 保存在系统钥匙串，不写入数据库，也不进入日志。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.muted)
+            }
+        }
+    }
+
+    private var automationCard: some View {
+        settingsCard(title: "自动化", symbol: "bolt") {
+            VStack(alignment: .leading, spacing: 14) {
+                Toggle(isOn: $app.settings.autoPublish) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("新媒体发布通道")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.text)
+                        Text("默认打开 · 后端自动选择，不需要你关心")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
+                .toggleStyle(.switch)
+
+                Divider().overlay(Theme.border)
+
+                Stepper(value: $app.settings.dailyIntelLimit, in: 1...20) {
+                    Text("每日资讯推送上限：\(app.settings.dailyIntelLimit) 条")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.text)
+                }
+
+                Text("发送、发布、交付永远需要人工确认；自动级别只覆盖读资讯、拉评论、生成草稿。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.muted)
+                    .lineSpacing(3)
+            }
+        }
+    }
+
+    private var dataCard: some View {
+        settingsCard(title: "数据", symbol: "externaldrive") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(app.dbPath)
+                    .font(.mono(10))
+                    .foregroundStyle(Theme.secondary)
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+
+                HStack(spacing: 10) {
+                    Button("打开数据目录") {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: app.dbPath).deletingLastPathComponent())
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                    .disabled(app.dbPath == "内存数据库")
+
+                    Button("刷新简报") { app.refreshBrief() }
+                        .buttonStyle(GhostButtonStyle())
+                }
+
+                Text("备份、加密与多设备同步将在后续版本接入。当前版本数据只保存在本机。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.muted)
+            }
+        }
+    }
+
+    private var aboutCard: some View {
+        settingsCard(title: "关于", symbol: "info.circle") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("OpenLawyer v0.1.0 · Apache-2.0")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.text)
+                Text("六个助理：总控、内容、客户、文书、日程、资讯。出庭、签字、最终法律意见、利益冲突判断由律师本人完成。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.muted)
+                    .lineSpacing(3)
+            }
+        }
+    }
+
+    private func settingsCard<Content: View>(
+        title: String,
+        symbol: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.accent)
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+            }
+            content()
+        }
+        .panel()
+    }
+}
