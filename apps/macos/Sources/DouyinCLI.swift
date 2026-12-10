@@ -114,10 +114,36 @@ enum DouyinCLI {
 
     static func loginAndWait() async throws -> String {
         try await Task.detached(priority: .userInitiated) {
-            _ = try run(["login", "poll"], timeout: 180)
+            var lastReason = "timeout"
+
+            for attempt in 0..<3 {
+                let output = try run(["login", "poll"], timeout: 120)
+                if let data = output.data(using: .utf8),
+                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    if let ok = object["ok"] as? Bool, ok {
+                        lastReason = ""
+                        break
+                    }
+                    lastReason = (object["reason"] as? String) ?? "unknown"
+                }
+
+                if lastReason == "expired" {
+                    throw DouyinCLIError.failed("二维码已过期，请重新生成。")
+                }
+                if lastReason != "timeout" {
+                    throw DouyinCLIError.failed("登录失败：\(lastReason)")
+                }
+                if attempt == 2 {
+                    throw DouyinCLIError.failed("等待扫码超时（约 4 分钟），请重新生成二维码并尽快扫码。")
+                }
+            }
+
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+
             guard let profile = try me(),
                   let nickname = profile["nickname"] as? String else {
-                throw DouyinCLIError.notLoggedIn
+                let status = (try? run(["login", "status"])) ?? ""
+                throw DouyinCLIError.failed("扫码后仍未取得登录态。\(status)")
             }
             return nickname
         }.value

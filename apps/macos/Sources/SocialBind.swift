@@ -190,7 +190,7 @@ struct DouyinBindSheet: View {
             do {
                 let url = try DouyinCLI.loginQR()
                 qrImage = NSImage(contentsOf: url)
-                status = "请用抖音 App 扫码，扫码后会自动完成登录"
+                status = "请用抖音 App 扫码。二维码约 4 分钟有效，扫码后会自动完成登录。"
                 let nickname = try await DouyinCLI.loginAndWait()
                 SocialBindingStore.set(SocialBinding(platform: "douyin", handle: nickname))
                 onChange()
