@@ -9,6 +9,9 @@ struct SettingsView: View {
     @State private var bindings: [String: SocialBinding] = SocialBindingStore.all()
     @State private var emailAccount = EmailAccountStore.load() ?? EmailAccount()
     @State private var emailStatus = ""
+    @State private var showEmailAdvanced = false
+    @State private var emailProviderName = ""
+    @State private var emailProviderNote = ""
 
     var body: some View {
         ScrollView {
@@ -228,29 +231,59 @@ struct SettingsView: View {
                 }
 
                 HStack(spacing: 12) {
-                    LabeledInput(label: "邮箱地址", text: $emailAccount.address, placeholder: "name@lawfirm.com")
-                    LabeledInput(label: "显示名", text: $emailAccount.displayName, placeholder: "王律师")
+                    LabeledInput(label: "邮箱地址", text: $emailAccount.address, placeholder: "name@qq.com")
+                    LabeledInput(label: "密码 / 授权码", text: $emailAccount.password,
+                                 placeholder: "QQ/163 使用授权码", secure: true)
                 }
 
-                HStack(spacing: 12) {
-                    LabeledInput(label: "SMTP 服务器", text: $emailAccount.smtpHost, placeholder: "smtp.example.com")
-                    LabeledInput(label: "端口", text: Binding(
-                        get: { String(emailAccount.smtpPort) },
-                        set: { emailAccount.smtpPort = Int($0) ?? 465 }
-                    ), placeholder: "465")
+                if !emailProviderName.isEmpty {
+                    HStack(spacing: 7) {
+                        TagChip(text: emailProviderName, tint: Theme.green)
+                        Text("\(emailAccount.smtpHost):\(emailAccount.smtpPort) · \(emailAccount.useSSL ? "SSL" : "STARTTLS")")
+                            .font(.mono(9))
+                            .foregroundStyle(Theme.secondary)
+                        Spacer()
+                    }
+                } else if !emailAccount.address.isEmpty {
+                    Text("未识别这个邮箱域名，请展开「高级设置」手动填写服务器。")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.amber)
                 }
 
-                HStack(spacing: 12) {
-                    LabeledInput(label: "用户名", text: $emailAccount.username, placeholder: "name@lawfirm.com")
-                    LabeledInput(label: "密码 / 授权码", text: $emailAccount.password, placeholder: "••••••", secure: true)
+                if !emailProviderNote.isEmpty {
+                    Text(emailProviderNote)
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.muted)
+                        .lineSpacing(3)
                 }
 
-                Toggle("使用 SSL（465）／关闭则 STARTTLS（587）", isOn: $emailAccount.useSSL)
-                    .font(.system(size: 11))
-                    .toggleStyle(.switch)
+                DisclosureGroup("高级设置", isExpanded: $showEmailAdvanced) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 12) {
+                            LabeledInput(label: "显示名", text: $emailAccount.displayName, placeholder: "王律师")
+                            LabeledInput(label: "用户名", text: $emailAccount.username, placeholder: "通常是完整邮箱")
+                        }
+                        HStack(spacing: 12) {
+                            LabeledInput(label: "SMTP 服务器", text: $emailAccount.smtpHost, placeholder: "smtp.qq.com")
+                            LabeledInput(label: "端口", text: Binding(
+                                get: { String(emailAccount.smtpPort) },
+                                set: { emailAccount.smtpPort = Int($0) ?? 465 }
+                            ), placeholder: "465")
+                        }
+                        Toggle("使用 SSL（465）／关闭则 STARTTLS（587）", isOn: $emailAccount.useSSL)
+                            .font(.system(size: 11))
+                            .toggleStyle(.switch)
+                    }
+                    .padding(.top, 6)
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.secondary)
 
                 HStack(spacing: 10) {
                     Button("保存邮箱") {
+                        if emailAccount.username.trimmingCharacters(in: .whitespaces).isEmpty {
+                            emailAccount.username = emailAccount.address
+                        }
                         EmailAccountStore.save(emailAccount)
                         emailStatus = "已保存"
                         app.showToast("邮箱配置已保存")
@@ -259,7 +292,7 @@ struct SettingsView: View {
 
                     Button("发送测试邮件") {
                         guard emailAccount.isValid else {
-                            emailStatus = "请先填写完整配置"
+                            emailStatus = "请先填写邮箱与授权码"
                             return
                         }
                         do {
@@ -284,12 +317,39 @@ struct SettingsView: View {
                     Spacer()
                 }
 
-                Text("QQ / 腾讯企业邮 / 163 需要先在邮箱设置里开启 SMTP，并使用「授权码」而不是登录密码。凭证保存在本机 0600 文件。")
+                Text("只填邮箱和授权码即可，服务器会根据域名自动识别。凭证保存在本机 0600 文件。")
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.muted)
-                    .lineSpacing(3)
+            }
+            .onAppear {
+                applyEmailProvider(emailAccount.address)
+            }
+            .onChange(of: emailAccount.address) { _, value in
+                applyEmailProvider(value)
             }
         }
+    }
+
+    private func applyEmailProvider(_ address: String) {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            emailProviderName = ""
+            emailProviderNote = ""
+            return
+        }
+
+        guard let provider = EmailProvider.detect(trimmed) else {
+            emailProviderName = ""
+            emailProviderNote = "未识别这个邮箱域名，请展开「高级设置」手动填写服务器。"
+            return
+        }
+
+        emailProviderName = provider.name
+        emailProviderNote = provider.note
+        emailAccount.smtpHost = provider.smtpHost
+        emailAccount.smtpPort = provider.smtpPort
+        emailAccount.useSSL = provider.useSSL
+        emailAccount.username = trimmed
     }
 
     private var dataCard: some View {
