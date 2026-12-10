@@ -4,11 +4,16 @@ import OpenLawyerCore
 struct MobileTeam: View {
     @EnvironmentObject var state: MobileState
     @State private var showManage = false
+    @State private var showScanner = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    if !state.hubConnected {
+                        connectBanner
+                    }
+
                     if !state.teamConfigured {
                         setupCard
                     }
@@ -39,7 +44,50 @@ struct MobileTeam: View {
                 }
                 .environmentObject(state)
             }
+            .sheet(isPresented: $showScanner) {
+                QRScannerSheet { code in
+                    state.pair(with: code)
+                }
+            }
         }
+    }
+
+    private var connectBanner: some View {
+        Button {
+            showScanner = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "qrcode.viewfinder")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(MTheme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("未连接 Mac")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(MTheme.text)
+                    Text("当前是本地演示数据 · 扫码连接")
+                        .font(.system(size: 10))
+                        .foregroundStyle(MTheme.muted)
+                }
+                Spacer()
+                if state.hubStatus == "连接中…" {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(MTheme.muted)
+                }
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(MTheme.accent.opacity(0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(MTheme.accent.opacity(0.24), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private var setupCard: some View {

@@ -51,5 +51,13 @@ struct MobileRootView: View {
         }
         .animation(.easeOut(duration: 0.18), value: state.toast)
         .background(MTheme.bg)
+        .alert("连接失败", isPresented: Binding(
+            get: { state.hubError != nil },
+            set: { if !$0 { state.hubError = nil } }
+        )) {
+            Button("知道了", role: .cancel) { state.hubError = nil }
+        } message: {
+            Text(state.hubError ?? "")
+        }
     }
 }

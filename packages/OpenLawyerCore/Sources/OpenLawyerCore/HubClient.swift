@@ -17,13 +17,15 @@ public enum HubError: Error, LocalizedError {
 public struct HubClient: Sendable {
     public let baseURL: URL
     public let token: String
+    public let timeout: TimeInterval
 
-    public init?(baseURL: String, token: String) {
+    public init?(baseURL: String, token: String, timeout: TimeInterval = 120) {
         var trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         while trimmed.hasSuffix("/") { trimmed.removeLast() }
         guard !trimmed.isEmpty, let url = URL(string: trimmed) else { return nil }
         self.baseURL = url
         self.token = token
+        self.timeout = timeout
     }
 
     public func bootstrap() async throws -> BootstrapPayload {
@@ -75,7 +77,7 @@ public struct HubClient: Sendable {
 
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 120
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.httpBody = body

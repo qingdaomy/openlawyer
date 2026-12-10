@@ -5,6 +5,7 @@ struct MobileSettings: View {
     @EnvironmentObject var state: MobileState
     @State private var showScanner = false
     @State private var showDouyin = false
+    @State private var showManual = false
     @State private var bindings: [String: SocialBinding] = SocialBindingStore.all()
 
     var body: some View {
@@ -39,33 +40,81 @@ struct MobileSettings: View {
                 }
                 .listRowBackground(MTheme.panel)
 
-                Section("连接 Hub") {
-                    TextField("Hub 地址", text: $state.hubURL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    SecureField("配对令牌", text: $state.hubToken)
-
-                    HStack {
-                        Button(state.hubConnected ? "断开" : "连接") {
-                            state.hubConnected ? state.disconnectHub() : state.connectHub()
-                        }
-
-                        Button("扫码连接") { showScanner = true }
-
-                        Spacer()
-                        Text(state.hubStatus)
-                            .font(.mono(9))
-                            .foregroundStyle(state.hubConnected ? MTheme.green : MTheme.muted)
-                    }
-
+                Section("连接 Mac") {
                     if state.hubConnected {
-                        Button("从 Hub 重新同步") {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(MTheme.green)
+                                .frame(width: 6, height: 6)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("已连接 Mac")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(MTheme.text)
+                                Text(state.hubURL)
+                                    .font(.mono(8))
+                                    .foregroundStyle(MTheme.muted)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                        }
+                        Button("重新同步") {
                             Task { await state.refreshFromHub() }
                         }
+                        Button("断开连接", role: .destructive) {
+                            state.disconnectHub()
+                        }
+                    } else {
+                        Button {
+                            showScanner = true
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "qrcode.viewfinder")
+                                    .font(.system(size: 20))
+                                    .foregroundStyle(MTheme.accent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("扫码连接 Mac")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(MTheme.text)
+                                    Text("扫描桌面端「绑定手机」二维码")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(MTheme.muted)
+                                }
+                                Spacer()
+                                if state.hubStatus == "连接中…" {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(MTheme.muted)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+
+                        if state.hubStatus == "连接中…" {
+                            HStack(spacing: 7) {
+                                ProgressView().controlSize(.small)
+                                Text("正在连接…")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(MTheme.secondary)
+                            }
+                        } else {
+                            Text("扫码后会自动连接。连不上会直接显示原因。")
+                                .font(.system(size: 10))
+                                .foregroundStyle(MTheme.muted)
+                        }
+
+                        DisclosureGroup("手动输入地址与令牌", isExpanded: $showManual) {
+                            TextField("http://100.x.x.x:8787", text: $state.hubURL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                            SecureField("配对令牌", text: $state.hubToken)
+                            Button("连接") { state.connectHub() }
+                        }
                     }
 
-                    Text("在 Mac 的 设置 → Hub 服务 中查看地址与令牌。手机与 Mac 需在同一 Tailscale 网络或局域网。")
+                    Text("手机与 Mac 需在同一 Tailscale 网络或同一局域网。")
                         .font(.system(size: 10))
                         .foregroundStyle(MTheme.muted)
                 }
@@ -128,7 +177,7 @@ struct MobileSettings: View {
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showScanner) {
                 QRScannerSheet { code in
-                    handlePairing(code)
+                    state.pair(with: code)
                 }
             }
             .sheet(isPresented: $showDouyin) {
@@ -136,6 +185,7 @@ struct MobileSettings: View {
                     bindings = SocialBindingStore.all()
                 }
             }
+
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("保存") { state.saveSettings() }
@@ -144,24 +194,4 @@ struct MobileSettings: View {
         }
     }
 
-    private func handlePairing(_ code: String) {
-        guard let components = URLComponents(string: code),
-              components.scheme == "openlawyer",
-              components.host == "pair" else {
-            state.hubStatus = "二维码格式不正确"
-            return
-        }
-
-        let items = components.queryItems ?? []
-        guard let url = items.first(where: { $0.name == "url" })?.value,
-              let token = items.first(where: { $0.name == "token" })?.value,
-              !url.isEmpty, !token.isEmpty else {
-            state.hubStatus = "二维码缺少地址或令牌"
-            return
-        }
-
-        state.hubURL = url
-        state.hubToken = token
-        state.connectHub()
-    }
 }

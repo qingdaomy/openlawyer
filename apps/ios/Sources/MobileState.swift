@@ -27,6 +27,7 @@ final class MobileState: ObservableObject {
     @Published var hubToken: String = UserDefaults.standard.string(forKey: "hubToken") ?? ""
     @Published var hubConnected = false
     @Published var hubStatus = "未连接"
+    @Published var hubError: String?
     @Published var teamConfigured = false
 
     let store: Store
@@ -226,11 +227,15 @@ final class MobileState: ObservableObject {
     // MARK: - Hub
 
     func connectHub() {
-        guard let client = HubClient(baseURL: hubURL, token: hubToken) else {
-            hubStatus = "地址格式不正确"
+        guard let client = HubClient(baseURL: hubURL, token: hubToken, timeout: 10) else {
+            hubConnected = false
+            hubStatus = "未连接"
+            hubError = "Hub 地址格式不正确。请扫码，或手动填写完整地址。"
             return
         }
         hubStatus = "连接中…"
+        hubError = nil
+
         Task {
             do {
                 let payload = try await client.bootstrap()
@@ -239,12 +244,43 @@ final class MobileState: ObservableObject {
                 UserDefaults.standard.set(self.hubToken, forKey: "hubToken")
                 self.hubConnected = true
                 self.hubStatus = "已连接 · \(payload.assistants.count) 位助理"
-                self.show(ToastText: "已连接 Hub")
+                self.show(ToastText: "已连接 Mac")
             } catch {
                 self.hubConnected = false
-                self.hubStatus = "连接失败：\(error.localizedDescription)"
+                self.hubStatus = "未连接"
+                self.hubError = """
+                连不上这台 Mac。
+
+                请确认：
+                1. Mac 上的 OpenLawyer 正在运行
+                2. 手机与 Mac 在同一个 Tailscale 网络
+                3. Mac 防火墙已允许 OpenLawyer
+
+                \(error.localizedDescription)
+                """
             }
         }
+    }
+
+    func pair(with code: String) {
+        guard let components = URLComponents(string: code),
+              components.scheme == "openlawyer",
+              components.host == "pair" else {
+            hubError = "这不是 OpenLawyer 的绑定二维码。请在 Mac 的设置 → Hub 服务 → 绑定手机 中重新生成。"
+            return
+        }
+
+        let items = components.queryItems ?? []
+        guard let url = items.first(where: { $0.name == "url" })?.value,
+              let token = items.first(where: { $0.name == "token" })?.value,
+              !url.isEmpty, !token.isEmpty else {
+            hubError = "二维码缺少 Mac 地址或配对令牌，请重新生成。"
+            return
+        }
+
+        hubURL = url
+        hubToken = token
+        connectHub()
     }
 
     func disconnectHub() {
