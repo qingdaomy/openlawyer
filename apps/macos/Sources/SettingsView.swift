@@ -6,6 +6,7 @@ struct SettingsView: View {
     @EnvironmentObject var app: AppState
     @State private var showPairing = false
     @State private var practiceAreas = PracticeAreaStore.load()
+    @State private var avatar = ProfileStore.loadAvatar()
     @State private var showDouyin = false
     @State private var bindings: [String: SocialBinding] = SocialBindingStore.all()
     @State private var emailAccount = EmailAccountStore.load() ?? EmailAccount()
@@ -50,9 +51,59 @@ struct SettingsView: View {
 
     private var profileCard: some View {
         settingsCard(title: "个人资料", symbol: "person.text.rectangle") {
-            HStack(spacing: 12) {
-                LabeledInput(label: "称呼", text: $app.settings.lawyerName, placeholder: "律师")
-                LabeledInput(label: "律所 / 团队", text: $app.settings.firmName, placeholder: "某某律师事务所")
+            HStack(alignment: .top, spacing: 16) {
+                VStack(spacing: 7) {
+                    if let avatar {
+                        Image(nsImage: avatar)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 64, height: 64)
+                            .clipShape(Circle())
+                    } else {
+                        Circle()
+                            .fill(Theme.panelAlt)
+                            .frame(width: 64, height: 64)
+                            .overlay(
+                                Image(systemName: "person")
+                                    .font(.system(size: 22))
+                                    .foregroundStyle(Theme.muted)
+                            )
+                    }
+                    Button("上传头像") { pickAvatar() }
+                        .buttonStyle(GhostButtonStyle())
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 12) {
+                        LabeledInput(label: "称呼", text: $app.settings.lawyerName, placeholder: "律师")
+                        LabeledInput(label: "律所 / 团队", text: $app.settings.firmName, placeholder: "某某律师事务所")
+                    }
+                    HStack(spacing: 12) {
+                        LabeledInput(label: "电话", text: Binding(
+                            get: { UserDefaults.standard.string(forKey: "profile.phone") ?? "" },
+                            set: { UserDefaults.standard.set($0, forKey: "profile.phone") }
+                        ), placeholder: "138-0000-0000")
+                        LabeledInput(label: "微信号", text: Binding(
+                            get: { UserDefaults.standard.string(forKey: "profile.wechat") ?? "" },
+                            set: { UserDefaults.standard.set($0, forKey: "profile.wechat") }
+                        ), placeholder: "微信号")
+                    }
+                    Text("头像与联系方式会用于名片、分享页和交付物页脚。")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.muted)
+                }
+            }
+        }
+    }
+
+    private func pickAvatar() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url, let image = NSImage(contentsOf: url) {
+            if ProfileStore.saveAvatar(image) {
+                avatar = image
+                app.showToast("头像已更新")
             }
         }
     }

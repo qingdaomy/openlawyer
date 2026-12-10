@@ -242,14 +242,22 @@ struct InspectorView: View {
     private var overview: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Theme.accent.opacity(0.14))
-                    .overlay(
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 16))
-                            .foregroundStyle(Theme.accent)
-                    )
-                    .frame(width: 40, height: 40)
+                if let avatar = ProfileStore.loadAvatar() {
+                    Image(nsImage: avatar)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 40, height: 40)
+                        .clipShape(Circle())
+                } else {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Theme.accent.opacity(0.14))
+                        .overlay(
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 16))
+                                .foregroundStyle(Theme.accent)
+                        )
+                        .frame(width: 40, height: 40)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(app.settings.lawyerName)
                         .font(.system(size: 14, weight: .semibold))
