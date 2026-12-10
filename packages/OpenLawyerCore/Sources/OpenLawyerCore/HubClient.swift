@@ -69,6 +69,23 @@ public struct HubClient: Sendable {
         _ = try await post("/api/events", body: event, as: WorkEvent.self)
     }
 
+    public func downloadMedia(path: String) async throws -> Data {
+        guard var components = URLComponents(url: baseURL.appendingPathComponent("api/media"), resolvingAgainstBaseURL: false) else {
+            throw HubError.invalidURL
+        }
+        components.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components.url else { throw HubError.invalidURL }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 120
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw HubError.http((response as? HTTPURLResponse)?.statusCode ?? 0, "")
+        }
+        return data
+    }
+
     public func runRecipe(id: String, inputs: [String: String]) async throws -> RecipeRunResponse {
         try await post("/api/recipes/\(id)/run", body: RecipeRunRequest(inputs: inputs), as: RecipeRunResponse.self)
     }

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import AVKit
 import PhotosUI
 import OpenLawyerCore
 
@@ -13,6 +14,8 @@ struct MobileChat: View {
     @State private var imageData: Data?
     @State private var imagePreview: UIImage?
     @State private var showAssistants = false
+    @State private var previewURL: URL?
+    @State private var showPreview = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -66,6 +69,17 @@ struct MobileChat: View {
             AssistantListSheet()
                 .environmentObject(state)
         }
+        .sheet(isPresented: $showPreview) {
+            if let url = previewURL {
+                NavigationStack {
+                    VideoPlayer(player: AVPlayer(url: url))
+                        .ignoresSafeArea()
+                        .toolbar {
+                            Button("关闭") { showPreview = false }
+                        }
+                }
+            }
+        }
         .onAppear {
             state.chatThread = isGroup ? "group" : assistant.id
             state.selectedAssistantID = assistant.id
@@ -75,6 +89,21 @@ struct MobileChat: View {
                 message: message,
                 assistant: state.assistants.first { $0.id == message.assistantId }
             )
+        }
+    }
+
+    private func previewVideo(path: String) {
+        guard let client = HubClient(baseURL: state.hubURL, token: state.hubToken) else { return }
+        Task {
+            do {
+                let data = try await client.downloadMedia(path: path)
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("preview.mp4")
+                try data.write(to: url)
+                self.previewURL = url
+                self.showPreview = true
+            } catch {
+                state.toast = "成片下载失败：\(error.localizedDescription)"
+            }
         }
     }
 
@@ -170,6 +199,23 @@ struct MobileChat: View {
                                 Label("分享", systemImage: "square.and.arrow.up")
                             }
                         }
+
+                    if let path = message.mediaPath, message.mediaKind == "video" {
+                        Button {
+                            previewVideo(path: path)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "play.rectangle.fill")
+                                Text("预览成片")
+                            }
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(MTheme.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(MTheme.accent.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 Spacer(minLength: 30)
             }

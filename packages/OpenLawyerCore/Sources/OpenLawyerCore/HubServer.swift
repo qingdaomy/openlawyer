@@ -224,6 +224,20 @@ public final class HubServer {
             return
         }
 
+        if request.method == "GET", request.path == "/api/media" {
+            let home = NSHomeDirectory()
+            guard let file = request.query["path"],
+                  file.hasPrefix(home),
+                  let data = FileManager.default.contents(atPath: file) else {
+                respondError(connection, status: 404, message: "文件不存在")
+                return
+            }
+            let ext = (file as NSString).pathExtension.lowercased()
+            let type = ext == "mp4" ? "video/mp4" : ext == "png" ? "image/png" : "image/jpeg"
+            respondRaw(connection, status: 200, data: data, contentType: type)
+            return
+        }
+
         switch (request.method, request.path) {
         case ("GET", "/api/bootstrap"):
             let settings = (try? store.loadSettings()) ?? .default
@@ -387,6 +401,18 @@ public final class HubServer {
         respondEncodable(connection, status: status, value: APIError(error: message))
     }
 
+    private func respondRaw(_ connection: NWConnection, status: Int, data: Data, contentType: String) {
+        var head = "HTTP/1.1 \(status) OK\r\n"
+        head += "Content-Type: \(contentType)\r\n"
+        head += "Content-Length: \(data.count)\r\n"
+        head += "Connection: close\r\n\r\n"
+        var payload = Data(head.utf8)
+        payload.append(data)
+        connection.send(content: payload, completion: .contentProcessed { _ in
+            connection.cancel()
+        })
+    }
+
     private func respond(_ connection: NWConnection, status: Int, body: Data) {
         let reason: String
         switch status {
@@ -421,6 +447,7 @@ public final class HubServer {
 struct HTTPRequest {
     let method: String
     let path: String
+    let query: [String: String]
     let headers: [String: String]
     let body: Data
 
@@ -437,6 +464,17 @@ struct HTTPRequest {
         let method = String(parts[0]).uppercased()
         let rawPath = String(parts[1])
         let path = rawPath.split(separator: "?").first.map(String.init) ?? rawPath
+        var query: [String: String] = [:]
+        if let queryString = rawPath.split(separator: "?", maxSplits: 1).dropFirst().first {
+            for pair in queryString.split(separator: "&") {
+                let parts = pair.split(separator: "=", maxSplits: 1)
+                if parts.count == 2,
+                   let key = String(parts[0]).removingPercentEncoding,
+                   let value = String(parts[1]).removingPercentEncoding {
+                    query[key] = value
+                }
+            }
+        }
 
         var headers: [String: String] = [:]
         for line in lines.dropFirst() {
@@ -451,6 +489,6 @@ struct HTTPRequest {
         guard data.count - start >= length else { return nil }
         let body = data.subdata(in: start..<(start + length))
 
-        return HTTPRequest(method: method, path: path, headers: headers, body: body)
+        return HTTPRequest(method: method, path: path, query: query, headers: headers, body: body)
     }
 }
