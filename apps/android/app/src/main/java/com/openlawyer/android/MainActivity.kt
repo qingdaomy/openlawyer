@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 
 // MARK: - Palette
 
@@ -104,6 +105,26 @@ private val demoBrief = listOf(
     BriefSection("目标进度", "本月获客 4 / 10 · 涨粉 120 / 500 · 发布 9 / 20\n内容带来扫码 6 次，留资 3 条，转化咨询 2 次。", OL.Purple)
 )
 
+private fun accentFor(roleKey: String): Color = when (roleKey) {
+    "chief" -> OL.Accent
+    "content" -> OL.Amber
+    "client" -> OL.Green
+    "document" -> OL.Purple
+    "schedule" -> Color(0xFF5FC8C2)
+    "intel" -> OL.Red
+    else -> OL.Secondary
+}
+
+private fun roleLabel(roleKey: String): String = when (roleKey) {
+    "chief" -> "总控 · Chief of Staff"
+    "content" -> "内容 · Content"
+    "client" -> "客户 · CRM"
+    "document" -> "文书 · Documents"
+    "schedule" -> "日程 · Scheduling"
+    "intel" -> "资讯 · Intelligence"
+    else -> roleKey
+}
+
 // MARK: - Activity
 
 class MainActivity : ComponentActivity() {
@@ -140,6 +161,10 @@ private fun OpenLawyerTheme(content: @Composable () -> Unit) {
 @Composable
 private fun App() {
     var tab by remember { mutableIntStateOf(0) }
+    var hubConnected by remember { mutableStateOf(false) }
+    var hubURL by remember { mutableStateOf("") }
+    var hubToken by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     val assistants = remember { mutableStateListOf<Assistant>().apply { addAll(demoAssistants) } }
     val contacts = remember { mutableStateListOf<Contact>().apply { addAll(demoContacts) } }
     val approvals = remember { mutableStateListOf<Approval>().apply { addAll(demoApprovals) } }
@@ -201,11 +226,46 @@ private fun App() {
                 .background(OL.Bg)
         ) {
             when (tab) {
-                0 -> Dashboard(approvals) { id -> approvals.removeAll { it.id == id } }
+                0 -> Dashboard(approvals) { id, status ->
+                    approvals.removeAll { it.id == id }
+                    if (hubConnected) {
+                        scope.launch { runCatching { HubApi.decide(hubURL, hubToken, id, status) } }
+                    }
+                }
                 1 -> Team(assistants)
-                2 -> Chat(messages)
+                2 -> Chat(messages, hubConnected, hubURL, hubToken)
                 3 -> Clients(contacts)
-                else -> Settings()
+                else -> Settings { url, token, data ->
+                    hubURL = url
+                    hubToken = token
+                    hubConnected = true
+                    assistants.clear()
+                    data.assistants.forEach {
+                        assistants.add(
+                            Assistant(
+                                it.id, it.name, roleLabel(it.roleKey), it.tagline,
+                                if (it.trustLevel == "auto") "自动" else "协助",
+                                accentFor(it.roleKey)
+                            )
+                        )
+                    }
+                    contacts.clear()
+                    data.contacts.forEach { contacts.add(Contact(it.id, it.name, it.company, it.tags, it.source)) }
+                    approvals.clear()
+                    data.approvals.forEach { approvals.add(Approval(it.id, it.title, it.detail, it.kind)) }
+                    messages.clear()
+                    data.messages.forEach { message ->
+                        val name = assistants.firstOrNull { it.id == message.assistantId }?.name ?: "小律"
+                        messages.add(
+                            Msg(
+                                message.id,
+                                message.role == "user",
+                                if (message.role == "user") "你" else name,
+                                message.text
+                            )
+                        )
+                    }
+                }
             }
         }
     }
@@ -223,7 +283,7 @@ private fun navColors() = NavigationBarItemDefaults.colors(
 // MARK: - Dashboard
 
 @Composable
-private fun Dashboard(approvals: List<Approval>, onDecide: (String) -> Unit) {
+private fun Dashboard(approvals: List<Approval>, onDecide: (String, String) -> Unit) {
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -289,11 +349,11 @@ private fun Dashboard(approvals: List<Approval>, onDecide: (String) -> Unit) {
                     Text(approval.title, color = OL.Text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                     Text(approval.detail, color = OL.Secondary, fontSize = 11.sp, lineHeight = 17.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.align(Alignment.End)) {
-                        TextButton(onClick = { onDecide(approval.id) }) {
+                        TextButton(onClick = { onDecide(approval.id, "rejected") }) {
                             Text("驳回", color = OL.Red, fontSize = 11.sp)
                         }
                         Button(
-                            onClick = { onDecide(approval.id) },
+                            onClick = { onDecide(approval.id, "approved") },
                             colors = ButtonDefaults.buttonColors(containerColor = OL.Accent, contentColor = OL.Bg),
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp)
@@ -406,8 +466,10 @@ private fun Team(assistants: MutableList<Assistant>) {
 // MARK: - Chat
 
 @Composable
-private fun Chat(messages: MutableList<Msg>) {
+private fun Chat(messages: MutableList<Msg>, connected: Boolean, hubURL: String, hubToken: String) {
     var input by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     Column(
         Modifier
@@ -477,10 +539,29 @@ private fun Chat(messages: MutableList<Msg>) {
             Button(
                 onClick = {
                     val text = input.trim()
-                    if (text.isEmpty()) return@Button
+                    if (text.isEmpty() || sending) return@Button
                     messages.add(Msg("u${System.currentTimeMillis()}", true, "你", text))
-                    messages.add(Msg("a${System.currentTimeMillis()}", false, "小律", replyFor(text)))
                     input = ""
+                    if (connected) {
+                        sending = true
+                        scope.launch {
+                            try {
+                                val reply = HubApi.send(hubURL, hubToken, text)
+                                messages.add(Msg(reply.messageId, false, "助理", reply.text))
+                            } catch (error: Exception) {
+                                messages.add(
+                                    Msg(
+                                        "e${System.currentTimeMillis()}", false, "系统",
+                                        "发送失败：${error.message}"
+                                    )
+                                )
+                            } finally {
+                                sending = false
+                            }
+                        }
+                    } else {
+                        messages.add(Msg("a${System.currentTimeMillis()}", false, "小律", replyFor(text)))
+                    }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = OL.Accent, contentColor = OL.Bg),
                 shape = CircleShape,
@@ -596,7 +677,12 @@ private fun Clients(contacts: MutableList<Contact>) {
 // MARK: - Settings
 
 @Composable
-private fun Settings() {
+private fun Settings(onBootstrap: (String, String, BootstrapDto) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var hubURL by remember { mutableStateOf("") }
+    var hubToken by remember { mutableStateOf("") }
+    var hubStatus by remember { mutableStateOf("未连接") }
+    var connecting by remember { mutableStateOf(false) }
     var lawyerName by remember { mutableStateOf("律师") }
     var autoPublish by remember { mutableStateOf(true) }
     var dailyIntel by remember { mutableIntStateOf(5) }
@@ -623,6 +709,52 @@ private fun Settings() {
             ) {
                 Text("个人资料", color = OL.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 TextField(value = lawyerName, onValueChange = { lawyerName = it }, label = { Text("称呼") })
+            }
+        }
+
+        item {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(OL.Panel, RoundedCornerShape(14.dp))
+                    .border(1.dp, OL.Border, RoundedCornerShape(14.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("连接 Hub", color = OL.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                TextField(value = hubURL, onValueChange = { hubURL = it }, label = { Text("Hub 地址") }, singleLine = true)
+                TextField(value = hubToken, onValueChange = { hubToken = it }, label = { Text("配对令牌") }, singleLine = true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = {
+                            if (hubURL.isBlank() || hubToken.isBlank()) {
+                                hubStatus = "请填写地址与令牌"
+                                return@Button
+                            }
+                            connecting = true
+                            hubStatus = "连接中…"
+                            scope.launch {
+                                try {
+                                    val data = HubApi.bootstrap(hubURL.trim(), hubToken.trim())
+                                    onBootstrap(hubURL.trim(), hubToken.trim(), data)
+                                    hubStatus = "已连接 · ${data.assistants.size} 位助理"
+                                } catch (error: Exception) {
+                                    hubStatus = "失败：${error.message}"
+                                } finally {
+                                    connecting = false
+                                }
+                            }
+                        },
+                        enabled = !connecting,
+                        colors = ButtonDefaults.buttonColors(containerColor = OL.Accent, contentColor = OL.Bg),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(if (connecting) "连接中…" else "连接", fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(hubStatus, color = OL.Muted, fontSize = 10.sp)
+                }
+                Text("在 Mac 的设置 → Hub 服务里查看地址与令牌。手机与 Mac 需在同一 Tailscale 网络或局域网。", color = OL.Muted, fontSize = 10.sp)
             }
         }
 

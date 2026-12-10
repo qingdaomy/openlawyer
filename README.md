@@ -35,8 +35,8 @@ docs/PRODUCT.md   产品规划
 | 端 | 技术 | 状态 |
 |---|---|---|
 | macOS | SwiftUI + OpenLawyerCore | 可运行，数据落本地 SQLite |
-| iOS | SwiftUI + OpenLawyerCore | 可运行，独立本地库（同步待接入） |
-| Android | Kotlin + Jetpack Compose | 可构建，当前为演示数据 |
+| iOS | SwiftUI + OpenLawyerCore | 可运行，已接入 Hub 同步 |
+| Android | Kotlin + Jetpack Compose | 可构建，已接入 Hub 连接 |
 
 ## 运行 macOS 端
 
@@ -86,6 +86,8 @@ echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties
 ```
 
 APK 输出：`app/build/outputs/apk/debug/app-debug.apk`。
+
+安装后：设置 → 连接 Hub，填入 Mac 上的地址与令牌。未连接时使用内置演示数据。
 
 ## 连接手机与 Mac
 
