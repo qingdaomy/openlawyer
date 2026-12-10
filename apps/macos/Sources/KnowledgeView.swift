@@ -1,10 +1,12 @@
 import SwiftUI
+import AppKit
 import OpenLawyerCore
 
 private enum KnowledgeMode: String, CaseIterable, Identifiable {
     case documents = "文档"
     case recipes = "配方"
     case runs = "出稿记录"
+    case laws = "法规"
 
     var id: String { rawValue }
 }
@@ -12,6 +14,8 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
 struct KnowledgeView: View {
     @EnvironmentObject var app: AppState
     @State private var mode: KnowledgeMode = .documents
+    @State private var lawQuery = ""
+    @State private var lawResults: [LegalArticle] = []
 
     var body: some View {
         ScrollView {
@@ -47,6 +51,8 @@ struct KnowledgeView: View {
                     recipesSection
                 case .runs:
                     runsSection
+                case .laws:
+                    lawsSection
                 }
             }
             .padding(24)
@@ -110,6 +116,65 @@ struct KnowledgeView: View {
                     }
                 }
             }
+        }
+    }
+
+    private var lawsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                TextField("搜索法条或法规名，例如：竞业限制", text: $lawQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { lawResults = LegalKnowledge.search(lawQuery) }
+
+                Button("检索") {
+                    lawResults = LegalKnowledge.search(lawQuery)
+                }
+                .buttonStyle(PrimaryButtonStyle())
+            }
+
+            if !LegalKnowledge.isAvailable {
+                EmptyHint(symbol: "books.vertical",
+                          title: "法规库未安装",
+                          detail: "把 laws.db 放到 tools/legal-kb/data 下即可离线检索")
+            } else if lawResults.isEmpty {
+                EmptyHint(symbol: "magnifyingglass",
+                          title: "输入关键词开始检索",
+                          detail: "离线法规库 · 378 部法规 · 26,196 条现行条文")
+            } else {
+                ForEach(lawResults) { article in
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 8) {
+                            Text(article.lawName)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                            Text(article.articleNo)
+                                .font(.mono(9))
+                                .foregroundStyle(Theme.accent)
+                            Spacer()
+                            Text(article.status)
+                                .font(.mono(8))
+                                .foregroundStyle(Theme.muted)
+                            Button("复制") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString("\(article.lawName) \(article.articleNo)\n\(article.text)", forType: .string)
+                                app.showToast("已复制法条")
+                            }
+                            .buttonStyle(GhostButtonStyle())
+                        }
+                        Text(article.text)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.secondary)
+                            .lineSpacing(4)
+                            .textSelection(.enabled)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .panel(padding: 12)
+                }
+            }
+
+            Text("数据来源：国家法律法规数据库 · 离线包 · 引用前请核对现行有效版本")
+                .font(.system(size: 9))
+                .foregroundStyle(Theme.muted)
         }
     }
 
