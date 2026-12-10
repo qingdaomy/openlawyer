@@ -7,6 +7,8 @@ struct SettingsView: View {
     @State private var showPairing = false
     @State private var showDouyin = false
     @State private var bindings: [String: SocialBinding] = SocialBindingStore.all()
+    @State private var emailAccount = EmailAccountStore.load() ?? EmailAccount()
+    @State private var emailStatus = ""
 
     var body: some View {
         ScrollView {
@@ -17,6 +19,7 @@ struct SettingsView: View {
                 modelCard
                 automationCard
                 hubCard
+                emailCard
                 dataCard
                 aboutCard
 
@@ -207,6 +210,84 @@ struct SettingsView: View {
                         .font(.mono(9))
                         .foregroundStyle(Theme.red)
                 }
+            }
+        }
+    }
+
+    private var emailCard: some View {
+        settingsCard(title: "邮件", symbol: "envelope") {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(emailAccount.isValid ? Theme.green : Theme.muted)
+                        .frame(width: 6, height: 6)
+                    Text(emailAccount.isValid ? "已绑定 · \(emailAccount.address)" : "未绑定")
+                        .font(.mono(10))
+                        .foregroundStyle(emailAccount.isValid ? Theme.green : Theme.muted)
+                    Spacer()
+                }
+
+                HStack(spacing: 12) {
+                    LabeledInput(label: "邮箱地址", text: $emailAccount.address, placeholder: "name@lawfirm.com")
+                    LabeledInput(label: "显示名", text: $emailAccount.displayName, placeholder: "王律师")
+                }
+
+                HStack(spacing: 12) {
+                    LabeledInput(label: "SMTP 服务器", text: $emailAccount.smtpHost, placeholder: "smtp.example.com")
+                    LabeledInput(label: "端口", text: Binding(
+                        get: { String(emailAccount.smtpPort) },
+                        set: { emailAccount.smtpPort = Int($0) ?? 465 }
+                    ), placeholder: "465")
+                }
+
+                HStack(spacing: 12) {
+                    LabeledInput(label: "用户名", text: $emailAccount.username, placeholder: "name@lawfirm.com")
+                    LabeledInput(label: "密码 / 授权码", text: $emailAccount.password, placeholder: "••••••", secure: true)
+                }
+
+                Toggle("使用 SSL（465）／关闭则 STARTTLS（587）", isOn: $emailAccount.useSSL)
+                    .font(.system(size: 11))
+                    .toggleStyle(.switch)
+
+                HStack(spacing: 10) {
+                    Button("保存邮箱") {
+                        EmailAccountStore.save(emailAccount)
+                        emailStatus = "已保存"
+                        app.showToast("邮箱配置已保存")
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+
+                    Button("发送测试邮件") {
+                        guard emailAccount.isValid else {
+                            emailStatus = "请先填写完整配置"
+                            return
+                        }
+                        do {
+                            try EmailSender.send(
+                                account: emailAccount,
+                                to: emailAccount.address,
+                                subject: "OpenLawyer 测试邮件",
+                                body: "这是一封来自 OpenLawyer 的测试邮件。"
+                            )
+                            emailStatus = "测试邮件已发送"
+                        } catch {
+                            emailStatus = "发送失败：\(error.localizedDescription)"
+                        }
+                    }
+                    .buttonStyle(GhostButtonStyle())
+
+                    if !emailStatus.isEmpty {
+                        Text(emailStatus)
+                            .font(.mono(9))
+                            .foregroundStyle(emailStatus.contains("失败") ? Theme.red : Theme.green)
+                    }
+                    Spacer()
+                }
+
+                Text("QQ / 腾讯企业邮 / 163 需要先在邮箱设置里开启 SMTP，并使用「授权码」而不是登录密码。凭证保存在本机 0600 文件。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.muted)
+                    .lineSpacing(3)
             }
         }
     }

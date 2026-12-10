@@ -121,6 +121,15 @@ public final class Store {
             value TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS activities (
+            id TEXT PRIMARY KEY,
+            contact_id TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'note',
+            title TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS events (
             id TEXT PRIMARY KEY,
             title TEXT NOT NULL,
@@ -154,6 +163,13 @@ public final class Store {
             ("schedule", "检查今日日程冲突", "16:30 提醒选题会"),
             ("intel", "抓取今日法规动态", "12:30 推送快讯")
         ]
+        try? db.exec("""
+        INSERT INTO activities (id, contact_id, kind, title, detail, created_at)
+        SELECT hex(randomblob(16)), id, 'note', '创建客户', '来源：' || source, created_at
+        FROM contacts
+        WHERE id NOT IN (SELECT contact_id FROM activities)
+        """)
+
         for (id, current, next) in activity {
             try? db.run(
                 "UPDATE assistants SET current_task = ?, next_task = ? WHERE id = ? AND current_task = ''",
@@ -248,6 +264,41 @@ public final class Store {
             contact.id, contact.name, contact.company, contact.phone, contact.wechat,
             contact.email, contact.type, contact.tags, contact.source, contact.note,
             contact.createdAt
+        ])
+        try addActivity(ClientActivity(
+            contactId: contact.id,
+            kind: "note",
+            title: "创建客户",
+            detail: "来源：\(contact.source)",
+            createdAt: contact.createdAt
+        ))
+    }
+
+    // MARK: - Activities
+
+    public func activities(for contactId: String) throws -> [ClientActivity] {
+        try db.query("""
+        SELECT id, contact_id, kind, title, detail, created_at
+        FROM activities WHERE contact_id = ? ORDER BY created_at DESC
+        """, [contactId]) { row in
+            ClientActivity(
+                id: row.string(0),
+                contactId: row.string(1),
+                kind: row.string(2),
+                title: row.string(3),
+                detail: row.string(4),
+                createdAt: row.date(5)
+            )
+        }
+    }
+
+    public func addActivity(_ activity: ClientActivity) throws {
+        try db.run("""
+        INSERT INTO activities (id, contact_id, kind, title, detail, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """, [
+            activity.id, activity.contactId, activity.kind,
+            activity.title, activity.detail, activity.createdAt
         ])
     }
 

@@ -4,6 +4,7 @@ import OpenLawyerCore
 
 struct InspectorView: View {
     @EnvironmentObject var app: AppState
+    @State private var showEmail = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -26,6 +27,12 @@ struct InspectorView: View {
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.sidebar)
+        .sheet(isPresented: $showEmail) {
+            if let contact = app.selectedContact {
+                SendEmailSheet(contact: contact)
+                    .environmentObject(app)
+            }
+        }
     }
 
     // MARK: - Contact
@@ -92,14 +99,60 @@ struct InspectorView: View {
                     }
                     .buttonStyle(GhostButtonStyle())
 
+                    Button("发送邮件") { showEmail = true }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(contact.email.isEmpty)
+
                     Button("删除") { app.deleteContact(contact) }
                         .buttonStyle(DangerButtonStyle())
                 }
 
-                Text("客户时间线将在后续版本接入消息、邮件与交付记录。")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Theme.muted)
-                    .lineSpacing(3)
+                if contact.email.isEmpty {
+                    Text("这位客户还没有邮箱地址，先补充后再发送。")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.amber)
+                }
+
+                Divider().overlay(Theme.border)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("客户时间线")
+                        .font(.mono(9))
+                        .foregroundStyle(Theme.muted)
+
+                    let activities = (try? app.store.activities(for: contact.id)) ?? []
+                    if activities.isEmpty {
+                        Text("还没有记录")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.muted)
+                    } else {
+                        ForEach(Array(activities.prefix(8))) { activity in
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(systemName: activitySymbol(activity.kind))
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(Theme.accent)
+                                    .frame(width: 16, height: 16)
+                                    .background(Circle().fill(Theme.accent.opacity(0.12)))
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(activity.title)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(Theme.text)
+                                    if !activity.detail.isEmpty {
+                                        Text(activity.detail)
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(Theme.secondary)
+                                            .lineLimit(2)
+                                    }
+                                    Text(activity.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.mono(8))
+                                        .foregroundStyle(Theme.muted)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                }
             }
         } else {
             EmptyHint(symbol: "person.crop.circle", title: "未选择客户",
@@ -236,6 +289,16 @@ struct InspectorView: View {
         }
     }
 
+    private func activitySymbol(_ kind: String) -> String {
+        switch kind {
+        case "email": return "envelope"
+        case "call": return "phone"
+        case "meeting": return "person.2"
+        case "delivery": return "doc.text"
+        default: return "note.text"
+        }
+    }
+
     private func quickButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 7) {
@@ -252,5 +315,130 @@ struct InspectorView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+
+struct SendEmailSheet: View {
+    let contact: Contact
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var subject = ""
+    @State private var messageBody = ""
+    @State private var selectedDocuments: Set<String> = []
+    @State private var status = ""
+    @State private var sending = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("发送邮件 · \(contact.name)")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                    Text(contact.email.isEmpty ? "这位客户还没有邮箱地址" : "收件人：\(contact.email)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(contact.email.isEmpty ? Theme.amber : Theme.muted)
+                }
+                Spacer()
+                Button("关闭") { dismiss() }
+                    .buttonStyle(GhostButtonStyle())
+            }
+
+            LabeledInput(label: "主题", text: $subject, placeholder: "关于您的案件材料")
+            LabeledTextEditor(label: "正文", text: $messageBody, placeholder: "王先生您好，附件是……", height: 120)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("附件（来自知识库）")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Theme.secondary)
+
+                if app.documents.isEmpty {
+                    Text("知识库还没有文档")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.muted)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(app.documents) { document in
+                                Toggle(isOn: Binding(
+                                    get: { selectedDocuments.contains(document.id) },
+                                    set: { isOn in
+                                        if isOn { selectedDocuments.insert(document.id) }
+                                        else { selectedDocuments.remove(document.id) }
+                                    }
+                                )) {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(document.title)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(Theme.text)
+                                        Text(document.type)
+                                            .font(.mono(8))
+                                            .foregroundStyle(Theme.muted)
+                                    }
+                                }
+                                .toggleStyle(.checkbox)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 110)
+                }
+            }
+
+            if !status.isEmpty {
+                Text(status)
+                    .font(.system(size: 10))
+                    .foregroundStyle(status.contains("失败") ? Theme.red : Theme.green)
+            }
+
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }
+                    .buttonStyle(GhostButtonStyle())
+                Button(sending ? "发送中…" : "发送邮件") {
+                    send()
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(sending || contact.email.isEmpty)
+            }
+        }
+        .padding(22)
+        .frame(width: 560)
+        .background(Theme.bg)
+    }
+
+    private func send() {
+        guard let account = EmailAccountStore.load(), account.isValid else {
+            status = "请先在 设置 → 邮件 绑定邮箱"
+            return
+        }
+
+        let attachments = app.documents
+            .filter { selectedDocuments.contains($0.id) }
+            .map { (name: "\($0.title).txt", data: Data($0.body.utf8)) }
+
+        sending = true
+        do {
+            try EmailSender.send(
+                account: account,
+                to: contact.email,
+                subject: subject.isEmpty ? "来自 \(app.settings.lawyerName) 的资料" : subject,
+                body: messageBody,
+                attachments: attachments
+            )
+            try? app.store.addActivity(ClientActivity(
+                contactId: contact.id,
+                kind: "email",
+                title: "发送邮件：\(subject.isEmpty ? "资料" : subject)",
+                detail: "附件 \(attachments.count) 个"
+            ))
+            app.reload()
+            app.toast = "邮件已发送"
+            dismiss()
+        } catch {
+            sending = false
+            status = "发送失败：\(error.localizedDescription)"
+        }
     }
 }
