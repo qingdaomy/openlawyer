@@ -86,10 +86,30 @@ enum DouyinCLI {
         let output = String(data: stdout.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         let errorOutput = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
 
+        appendLog("args=\(arguments.joined(separator: " ")) status=\(process.terminationStatus) stderr=\(errorOutput)")
+
         if process.terminationStatus != 0 {
             throw DouyinCLIError.failed(errorOutput.isEmpty ? output : errorOutput)
         }
         return output
+    }
+
+    static func logURL() -> URL {
+        homeURL().appendingPathComponent("cli.log")
+    }
+
+    private static func appendLog(_ line: String) {
+        let url = logURL()
+        let text = "[\(Date().formatted(date: .numeric, time: .standard))] \(line)\n"
+        guard let data = text.data(using: .utf8) else { return }
+        if FileManager.default.fileExists(atPath: url.path),
+           let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            try? handle.close()
+        } else {
+            try? data.write(to: url)
+        }
     }
 
     static func me() throws -> [String: Any]? {

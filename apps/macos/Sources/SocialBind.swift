@@ -58,6 +58,8 @@ struct DouyinBindSheet: View {
     @State private var qrImage: NSImage?
     @State private var status = ""
     @State private var working = false
+    @State private var elapsed = 0
+    @State private var statusTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -152,21 +154,36 @@ struct DouyinBindSheet: View {
                     }
                 }
 
-                Text(status.isEmpty ? "用抖音 App 扫描二维码。登录成功后会自动保存会话，并把抖音标记为已绑定。" : status)
+                Text(displayStatus)
                     .font(.system(size: 11))
                     .foregroundStyle(status.contains("失败") ? Theme.red : Theme.secondary)
                     .lineSpacing(3)
 
-                HStack {
+                HStack(spacing: 8) {
                     if working {
                         ProgressView().controlSize(.small)
                     }
-                    Spacer()
-                    Button(qrImage == nil ? "生成登录二维码" : "重新生成二维码") {
-                        start()
+
+                    if qrImage != nil && working {
+                        Button("检查登录状态") { checkLogin() }
+                            .buttonStyle(GhostButtonStyle())
                     }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(working)
+
+                    Spacer()
+
+                    if working {
+                        Button("取消") {
+                            statusTask?.cancel()
+                            working = false
+                            dismiss()
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                    } else {
+                        Button(qrImage == nil ? "生成登录二维码" : "重新生成二维码") {
+                            start()
+                        }
+                        .buttonStyle(PrimaryButtonStyle())
+                    }
                 }
 
                 Text("CLI：\(DouyinCLI.rootURL()?.path ?? "未安装")")
@@ -178,13 +195,35 @@ struct DouyinBindSheet: View {
         .padding(22)
         .frame(width: 520)
         .background(Theme.bg)
+        .onDisappear { statusTask?.cancel() }
+    }
+
+    private var displayStatus: String {
+        if qrImage != nil && working {
+            return "等待扫码确认… \(elapsed)s / 240s\n请在抖音 App 中点击「确认登录」。"
+        }
+        if status.isEmpty {
+            return "用抖音 App 扫描二维码。登录成功后会自动保存会话，并把抖音标记为已绑定。"
+        }
+        return status
     }
 
     private func start() {
         guard !working else { return }
         working = true
+        elapsed = 0
         status = "正在生成二维码…"
         qrImage = nil
+
+        statusTask?.cancel()
+        statusTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { break }
+                elapsed += 1
+                if elapsed >= 260 { break }
+            }
+        }
 
         Task {
             do {
@@ -192,13 +231,29 @@ struct DouyinBindSheet: View {
                 qrImage = NSImage(contentsOf: url)
                 status = "请用抖音 App 扫码。二维码约 4 分钟有效，扫码后会自动完成登录。"
                 let nickname = try await DouyinCLI.loginAndWait()
+                statusTask?.cancel()
                 SocialBindingStore.set(SocialBinding(platform: "douyin", handle: nickname))
                 onChange()
                 dismiss()
             } catch {
-                status = "登录失败：\(error.localizedDescription)"
+                statusTask?.cancel()
+                status = "登录失败：\(error.localizedDescription)\nCLI 日志：\(DouyinCLI.logURL().path)"
                 working = false
                 qrImage = nil
+            }
+        }
+    }
+
+    private func checkLogin() {
+        Task {
+            if let profile = try? DouyinCLI.me(),
+               let nickname = profile["nickname"] as? String {
+                statusTask?.cancel()
+                SocialBindingStore.set(SocialBinding(platform: "douyin", handle: nickname))
+                onChange()
+                dismiss()
+            } else {
+                status = "还没有确认登录。请在抖音 App 里点击「确认登录」，或重新生成二维码。"
             }
         }
     }
