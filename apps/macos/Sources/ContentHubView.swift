@@ -20,15 +20,113 @@ struct ContentHubViewContent: View {
                     subtitle: "选题 · 文案 · 成片 · 发布 · 评论 · 全部经过你的确认"
                 )
 
+                platformRow
+
                 HStack(alignment: .top, spacing: 12) {
                     pipelineCard
                     accountCard
                 }
 
                 draftSection
+                publishedSection
             }
             .padding(24)
         }
+    }
+
+    private var platformRow: some View {
+        HStack(spacing: 10) {
+            platformCard(name: "抖音", symbol: "music.note", tint: Theme.green, status: "已连接")
+            platformCard(name: "视频号", symbol: "play.rectangle", tint: Theme.muted, status: "待接入")
+            platformCard(name: "小红书", symbol: "book.closed", tint: Theme.muted, status: "待接入")
+            platformCard(name: "快手", symbol: "bolt", tint: Theme.muted, status: "待接入")
+        }
+    }
+
+    private func platformCard(name: String, symbol: String, tint: Color, status: String) -> some View {
+        HStack(spacing: 9) {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(tint.opacity(0.12))
+                .frame(width: 32, height: 32)
+                .overlay(
+                    Image(systemName: symbol)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(tint)
+                )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                Text(status)
+                    .font(.mono(8))
+                    .foregroundStyle(status == "已连接" ? Theme.green : Theme.muted)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Theme.panel)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Theme.border, lineWidth: 1)
+        )
+    }
+
+    private var publishedSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("已发布作品")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                if let metrics = app.douyinMetrics {
+                    Text("抖音 · \(metrics.latest.items.count) 条")
+                        .font(.mono(9))
+                        .foregroundStyle(Theme.muted)
+                }
+            }
+
+            if let metrics = app.douyinMetrics {
+                ForEach(metrics.latest.items) { item in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.desc.isEmpty ? item.aweme_id : item.desc)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(1)
+                            Text(Date(timeIntervalSince1970: item.create_time).formatted(date: .abbreviated, time: .shortened))
+                                .font(.mono(8))
+                                .foregroundStyle(Theme.muted)
+                        }
+                        Spacer()
+                        smallStat("播放", item.stats.play_count)
+                        smallStat("评论", item.stats.comment_count)
+                        smallStat("点赞", item.stats.digg_count)
+                    }
+                    .padding(.vertical, 6)
+                }
+            } else {
+                Text("暂无数据，等待每小时采集。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.muted)
+            }
+        }
+        .panel()
+    }
+
+    private func smallStat(_ label: String, _ value: Int) -> some View {
+        VStack(alignment: .trailing, spacing: 1) {
+            Text("\(value)")
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(Theme.text)
+            Text(label)
+                .font(.mono(8))
+                .foregroundStyle(Theme.muted)
+        }
+        .frame(width: 46, alignment: .trailing)
     }
 
     private var pipelineCard: some View {

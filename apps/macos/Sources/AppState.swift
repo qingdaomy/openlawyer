@@ -48,6 +48,7 @@ final class AppState: ObservableObject {
     @Published var recipes: [Recipe] = []
     @Published var approvals: [Approval] = []
     @Published var events: [WorkEvent] = []
+    @Published var douyinMetrics: DouyinMetricsSummary?
     @Published var runs: [GenerationRun] = []
     @Published var messages: [ChatMessage] = []
     @Published var settings: AppSettings = .default
@@ -99,6 +100,12 @@ final class AppState: ObservableObject {
         }
 
         startHub()
+
+        Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.douyinMetrics = DouyinMetricsStore.load()
+            }
+        }
 
         NotificationCenter.default.addObserver(
             forName: .openLawyerDataChanged,
@@ -205,6 +212,7 @@ final class AppState: ObservableObject {
         recipes = (try? store.recipes()) ?? []
         approvals = (try? store.approvals()) ?? []
         events = (try? store.events()) ?? []
+        douyinMetrics = DouyinMetricsStore.load()
         runs = (try? store.runs()) ?? []
         messages = (try? store.messages()) ?? []
         settings = (try? store.loadSettings()) ?? .default

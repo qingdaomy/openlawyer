@@ -44,6 +44,8 @@ struct DashboardView: View {
                              symbol: "square.stack.3d.up", tint: Theme.accent)
                 }
 
+                douyinCard
+
                 if let brief = app.brief {
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 280), spacing: 12, alignment: .top)],
@@ -64,6 +66,76 @@ struct DashboardView: View {
         .sheet(isPresented: $showCalendar) {
             DesktopCalendarView()
                 .environmentObject(app)
+        }
+    }
+
+    private var douyinCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("抖音数据")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Text("每小时更新")
+                    .font(.mono(9))
+                    .foregroundStyle(Theme.muted)
+                Spacer()
+                if let metrics = app.douyinMetrics {
+                    Text(metrics.updatedAt.formatted(date: .omitted, time: .shortened))
+                        .font(.mono(9))
+                        .foregroundStyle(Theme.muted)
+                }
+                Button {
+                    app.douyinMetrics = DouyinMetricsStore.load()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.secondary)
+            }
+
+            if let metrics = app.douyinMetrics {
+                HStack(spacing: 28) {
+                    metricBlock("播放", "\(metrics.totalPlays)", delta: metrics.playDelta)
+                    metricBlock("评论", "\(metrics.totalComments)", delta: nil)
+                    metricBlock("点赞", "\(metrics.totalLikes)", delta: nil)
+                    Spacer()
+                }
+
+                if let top = metrics.topVideo, !top.desc.isEmpty {
+                    Text("最高播放作品：\(top.desc)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
+                } else {
+                    Text("已发布作品 \(metrics.latest.items.count) 条")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.secondary)
+                }
+            } else {
+                Text("还没有采集到数据。发布浏览器在线后，每小时自动更新。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.muted)
+            }
+        }
+        .panel()
+    }
+
+    private func metricBlock(_ label: String, _ value: String, delta: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(value)
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .foregroundStyle(Theme.text)
+            HStack(spacing: 5) {
+                Text(label)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.secondary)
+                if let delta, delta != 0 {
+                    Text(delta > 0 ? "+\(delta)" : "\(delta)")
+                        .font(.mono(9))
+                        .foregroundStyle(delta > 0 ? Theme.green : Theme.red)
+                }
+            }
         }
     }
 

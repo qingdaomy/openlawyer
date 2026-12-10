@@ -62,6 +62,7 @@ struct DouyinBindSheet: View {
     @State private var statusTask: Task<Void, Never>?
     @State private var cookie = ""
     @State private var showCookie = false
+    @State private var bridgeStatus = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -78,6 +79,44 @@ struct DouyinBindSheet: View {
                 Button("关闭") { dismiss() }
                     .buttonStyle(GhostButtonStyle())
             }
+
+            VStack(alignment: .leading, spacing: 9) {
+                Text("推荐：浏览器接管登录")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Text("1. 打开创作者中心，在 Edge 里完成扫码/登录。\n2. 回到这里点「检测连接」，成功后自动接管。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.secondary)
+                    .lineSpacing(3)
+                HStack(spacing: 8) {
+                    Button("打开创作者中心") {
+                        if let url = URL(string: "https://creator.douyin.com/creator-micro/content/upload") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(GhostButtonStyle())
+
+                    Button("检测连接") {
+                        detectBridge()
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+
+                    if !bridgeStatus.isEmpty {
+                        Text(bridgeStatus)
+                            .font(.system(size: 10))
+                            .foregroundStyle(bridgeStatus.contains("已接管") ? Theme.green : Theme.amber)
+                    }
+                }
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Theme.accent.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Theme.accent.opacity(0.2), lineWidth: 1)
+            )
 
             HStack(spacing: 14) {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -251,6 +290,23 @@ struct DouyinBindSheet: View {
             return "用抖音 App 扫描二维码。登录成功后会自动保存会话，并把抖音标记为已绑定。"
         }
         return status
+    }
+
+    private func detectBridge() {
+        bridgeStatus = "正在检测…"
+        Task {
+            if let account = await DouyinBridge.account() {
+                SocialBindingStore.set(SocialBinding(
+                    platform: "douyin",
+                    handle: "网页登录 · \(account.suffix(6))"
+                ))
+                bridgeStatus = "已接管 · \(account.suffix(6))"
+                onChange()
+                dismiss()
+            } else {
+                bridgeStatus = "未检测到登录。请确认 Edge 已登录抖音，并保持 douyin.com 打开。"
+            }
+        }
     }
 
     private func start() {

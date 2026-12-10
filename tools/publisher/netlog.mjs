@@ -1,0 +1,10 @@
+import { chromium } from 'playwright-core';
+const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
+const context = browser.contexts()[0];
+const page = context.pages().find(p => p.url().includes('creator.douyin.com')) || context.pages()[0];
+const hits=[];
+page.on('response', r => { const u=r.url(); if (/aweme|item|content|list/.test(u)) hits.push(r.status()+' '+u); });
+await page.goto('https://creator.douyin.com/creator-micro/content/manage', { waitUntil: 'domcontentloaded', timeout: 60000 });
+await page.waitForTimeout(10000);
+console.log([...new Set(hits)].slice(0,40).join('\n'));
+process.exit(0);

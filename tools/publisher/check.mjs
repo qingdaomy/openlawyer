@@ -1,0 +1,11 @@
+import { chromium } from 'playwright-core';
+const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
+const contexts = browser.contexts();
+const context = contexts[0];
+const page = await context.newPage();
+await page.goto('https://creator.douyin.com/creator-micro/content/upload', { waitUntil: 'domcontentloaded', timeout: 60000 });
+await page.waitForTimeout(6000);
+console.log('title:', await page.title());
+console.log('url:', page.url());
+await page.screenshot({ path: '/tmp/creator.png' });
+process.exit(0);

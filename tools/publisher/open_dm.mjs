@@ -1,0 +1,10 @@
+import { chromium } from 'playwright-core';
+const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
+const context = browser.contexts()[0];
+const page = await context.newPage();
+await page.goto('https://www.douyin.com/messages', { waitUntil: 'domcontentloaded', timeout: 60000 });
+await page.waitForTimeout(5000);
+console.log('url:', page.url());
+console.log('title:', await page.title());
+await page.screenshot({ path: '/tmp/douyin_messages.png' });
+process.exit(0);
