@@ -7,11 +7,29 @@ struct ChatView: View {
     @EnvironmentObject var app: AppState
     @State private var input = ""
 
-    private let quickPrompts = [
-        "把张总的材料发过去",
-        "今天讲调岗降薪",
-        "约李娜周四面谈"
-    ]
+    private var quickPrompts: [String] {
+        guard let last = app.messages.last(where: { $0.role == "assistant" }) else {
+            return ["帮我看看今天的待办", "客户跟进", "内容选题"]
+        }
+
+        let text = last.text
+        if text.contains("您是指") || text.contains("确认") || text.contains("对吗") {
+            return ["对", "不是，我再说明", "先算了"]
+        }
+        if text.contains("选题") && (text.contains("1.") || text.contains("第 1")) {
+            return ["按第 1 条做视频", "换一批", "先不拍"]
+        }
+        if text.contains("文案") {
+            return ["确认文案", "再改一版", "先看分镜"]
+        }
+        if text.contains("成片") || text.contains("审片") {
+            return ["确认成片", "重做", "先不发布"]
+        }
+        if text.contains("补充") || text.contains("具体") || text.contains("没太清楚") {
+            return ["我再补充一下", "先看客户", "稍后再说"]
+        }
+        return ["继续", "帮我拆成步骤", "先看今日待办"]
+    }
 
     var body: some View {
         VStack(spacing: 0) {
