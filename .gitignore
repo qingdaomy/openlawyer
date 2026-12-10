@@ -14,3 +14,4 @@ local.properties
 node_modules/
 apps/ios/build/
 tools/icons/
+apps/macos/Icon-1024.png

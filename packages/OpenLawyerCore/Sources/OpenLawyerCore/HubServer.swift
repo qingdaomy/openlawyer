@@ -109,8 +109,7 @@ public final class HubServer {
         self.store = store
         self.orchestrator = Orchestrator(store: store)
 
-        let token = Keychain.get("hub_token") ?? UUID().uuidString
-        Keychain.set(token, for: "hub_token")
+        let token = HubTokenStore.token()
 
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = true
