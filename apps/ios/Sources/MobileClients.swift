@@ -75,8 +75,11 @@ struct MobileAddContactSheet: View {
     @State private var tags = ""
     @State private var note = ""
     @State private var type = "个人客户"
+    @State private var source = "手动录入"
+    @State private var customSource = ""
 
     private let types = ["个人客户", "企业客户", "同行", "其他"]
+    private let sources = ["手动录入", "电子名片扫码", "抖音内容", "转介绍", "线下活动", "公众号", "其他"]
 
     var body: some View {
         NavigationStack {
@@ -92,6 +95,14 @@ struct MobileAddContactSheet: View {
                     TextField("电话", text: $phone)
                         .keyboardType(.phonePad)
                     TextField("微信", text: $wechat)
+                }
+                Section("来源") {
+                    Picker("客户来源", selection: $source) {
+                        ForEach(sources, id: \.self) { Text($0).tag($0) }
+                    }
+                    if source == "其他" {
+                        TextField("自定义来源", text: $customSource)
+                    }
                 }
                 Section("标签与备注") {
                     TextField("标签，逗号分隔", text: $tags)
@@ -116,6 +127,9 @@ struct MobileAddContactSheet: View {
                             wechat: wechat,
                             type: type,
                             tags: tags,
+                            source: source == "其他"
+                                ? (customSource.trimmingCharacters(in: .whitespaces).isEmpty ? "其他" : customSource)
+                                : source,
                             note: note
                         ))
                         dismiss()

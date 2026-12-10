@@ -12,20 +12,24 @@ struct DashboardView: View {
                     title: "今日工作台",
                     subtitle: "\(BriefBuilder.displayDate()) · \(app.settings.lawyerName)"
                 ) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         Button {
                             showCalendar = true
                         } label: {
-                            Label("日历", systemImage: "calendar")
+                            Image(systemName: "calendar")
+                                .font(.system(size: 12, weight: .medium))
                         }
                         .buttonStyle(GhostButtonStyle())
+                        .help("日历")
 
                         Button {
                             app.refreshBrief()
                         } label: {
-                            Label("刷新简报", systemImage: "arrow.clockwise")
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 12, weight: .medium))
                         }
                         .buttonStyle(GhostButtonStyle())
+                        .help("刷新简报")
                     }
                 }
 

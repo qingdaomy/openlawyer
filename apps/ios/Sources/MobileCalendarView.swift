@@ -18,6 +18,7 @@ struct MobileCalendarView: View {
     @State private var selectedDate = Date()
     @State private var visibleMonth = Date()
     @State private var showAdd = false
+    @State private var selectedEvent: WorkEvent?
     @State private var reminderOn = UserDefaults.standard.bool(forKey: "calendar_reminder")
 
     private let calendar = Calendar.current
@@ -81,6 +82,10 @@ struct MobileCalendarView: View {
         }
         .sheet(isPresented: $showAdd) {
             AddEventSheet(date: selectedDate)
+                .environmentObject(state)
+        }
+        .sheet(item: $selectedEvent) { event in
+            EventDetailSheet(event: event)
                 .environmentObject(state)
         }
         .onChange(of: state.events.count) { _, _ in
@@ -328,6 +333,9 @@ struct MobileCalendarView: View {
                     .padding(.vertical, 10)
             } else {
                 ForEach(dayEvents) { event in
+                    Button {
+                        selectedEvent = event
+                    } label: {
                     HStack(alignment: .top, spacing: 9) {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(event.start.formatted(date: .omitted, time: .shortened))
@@ -358,6 +366,9 @@ struct MobileCalendarView: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.vertical, 5)
+                    .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -384,6 +395,96 @@ struct MobileCalendarView: View {
                 state.toast = "已开启铃声提醒 · 会前 15 分钟"
             } else {
                 state.toast = "请在系统设置中允许通知"
+            }
+        }
+    }
+}
+
+struct EventDetailSheet: View {
+    let event: WorkEvent
+    @EnvironmentObject var state: MobileState
+    @Environment(\.dismiss) private var dismiss
+
+    private var assistant: Assistant? {
+        state.assistants.first { $0.id == event.assistantId }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 8) {
+                        Text(eventKindLabel(event.kind))
+                            .font(.mono(9))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(eventTint(event.kind).opacity(0.14)))
+                            .foregroundStyle(eventTint(event.kind))
+                        Spacer()
+                        Text(event.start.formatted(.dateTime.month().day().weekday(.wide)))
+                            .font(.mono(9))
+                            .foregroundStyle(MTheme.muted)
+                    }
+
+                    Text(event.title)
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(MTheme.text)
+                        .textSelection(.enabled)
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock")
+                            .font(.system(size: 11))
+                        Text("\(event.start.formatted(date: .omitted, time: .shortened)) – \(event.end.formatted(date: .omitted, time: .shortened))")
+                            .font(.mono(10))
+                    }
+                    .foregroundStyle(MTheme.secondary)
+
+                    if !event.detail.isEmpty {
+                        Text(event.detail)
+                            .font(.system(size: 13))
+                            .foregroundStyle(MTheme.secondary)
+                            .lineSpacing(5)
+                            .textSelection(.enabled)
+                    }
+
+                    Divider().overlay(MTheme.border)
+
+                    if let assistant {
+                        HStack(spacing: 10) {
+                            MAvatar(assistant: assistant, size: 32)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(assistant.name)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(MTheme.text)
+                                Text("负责这件事的助理")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(MTheme.muted)
+                            }
+                            Spacer()
+                            Button("和它对话") {
+                                state.selectedAssistantID = assistant.id
+                                state.tab = .chat
+                                dismiss()
+                            }
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(MTheme.accent)
+                        }
+                        .padding(12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(MTheme.panel)
+                        )
+                    }
+                }
+                .padding(20)
+            }
+            .background(MTheme.bg)
+            .navigationTitle("安排详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
             }
         }
     }

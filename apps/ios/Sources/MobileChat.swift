@@ -6,6 +6,7 @@ struct MobileChat: View {
     let assistant: Assistant
     @EnvironmentObject var state: MobileState
     @State private var input = ""
+    @State private var selectedMessage: ChatMessage?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,6 +46,12 @@ struct MobileChat: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .onAppear { state.selectedAssistantID = assistant.id }
+        .sheet(item: $selectedMessage) { message in
+            MessageDetailSheet(
+                message: message,
+                assistant: state.assistants.first { $0.id == message.assistantId }
+            )
+        }
     }
 
     private var statusStrip: some View {
@@ -93,6 +100,7 @@ struct MobileChat: View {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(MTheme.accent.opacity(0.17))
                     )
+                    .onTapGesture { selectedMessage = message }
                     .contextMenu {
                         Button {
                             UIPasteboard.general.string = message.text
@@ -127,6 +135,7 @@ struct MobileChat: View {
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .stroke(MTheme.border, lineWidth: 1)
                         )
+                        .onTapGesture { selectedMessage = message }
                         .contextMenu {
                             Button {
                                 UIPasteboard.general.string = message.text
@@ -217,5 +226,60 @@ struct MobileChat: View {
         }
         .padding(.top, 6)
         .background(MTheme.bg)
+    }
+}
+
+
+struct MessageDetailSheet: View {
+    let message: ChatMessage
+    let assistant: Assistant?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 10) {
+                        if let assistant {
+                            MAvatar(assistant: assistant, size: 32)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(assistant?.name ?? (message.role == "user" ? "我" : "助理"))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(MTheme.text)
+                            Text(message.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                .font(.mono(9))
+                                .foregroundStyle(MTheme.muted)
+                        }
+                        Spacer()
+                        Text(message.role == "user" ? "我的输入" : "助理输出")
+                            .font(.mono(9))
+                            .foregroundStyle(MTheme.muted)
+                    }
+
+                    Divider().overlay(MTheme.border)
+
+                    Text(message.text)
+                        .font(.system(size: 13))
+                        .foregroundStyle(MTheme.text)
+                        .lineSpacing(6)
+                        .textSelection(.enabled)
+                }
+                .padding(20)
+            }
+            .background(MTheme.bg)
+            .navigationTitle("消息详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    ShareLink(item: message.text) {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                }
+            }
+        }
     }
 }

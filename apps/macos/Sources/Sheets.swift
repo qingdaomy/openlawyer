@@ -16,8 +16,11 @@ struct AddContactSheet: View {
     @State private var type = "个人客户"
     @State private var tags = ""
     @State private var note = ""
+    @State private var source = "手动录入"
+    @State private var customSource = ""
 
     private let types = ["个人客户", "企业客户", "同行", "其他"]
+    private let sources = ["手动录入", "电子名片扫码", "抖音内容", "转介绍", "线下活动", "公众号", "其他"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -50,6 +53,23 @@ struct AddContactSheet: View {
                 }
             }
 
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("客户来源")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Theme.secondary)
+                    Picker("", selection: $source) {
+                        ForEach(sources, id: \.self) { Text($0).tag($0) }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
+                }
+
+                if source == "其他" {
+                    LabeledInput(label: "自定义来源", text: $customSource, placeholder: "例如：老客户转介")
+                }
+            }
+
             LabeledInput(label: "标签（逗号分隔）", text: $tags, placeholder: "劳动纠纷, 仲裁, 重点客户")
             LabeledTextEditor(label: "备注", text: $note, placeholder: "背景、诉求、下一步…", height: 80)
 
@@ -66,7 +86,9 @@ struct AddContactSheet: View {
                         email: email,
                         type: type,
                         tags: tags,
-                        source: "手动录入",
+                        source: source == "其他"
+                            ? (customSource.trimmingCharacters(in: .whitespaces).isEmpty ? "其他" : customSource)
+                            : source,
                         note: note
                     ))
                     dismiss()

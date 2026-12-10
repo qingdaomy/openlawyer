@@ -21,8 +21,14 @@ struct ClientsView: View {
                     title: "客户",
                     subtitle: "共享时间线 · 标签复用 · 扫码来源可追溯"
                 ) {
-                    Button("新增客户") { app.showAddContact = true }
-                        .buttonStyle(PrimaryButtonStyle())
+                    Button {
+                        app.showAddContact = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                    .help("新增客户")
                 }
 
                 HStack(spacing: 8) {

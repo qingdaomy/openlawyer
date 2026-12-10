@@ -21,8 +21,14 @@ struct KnowledgeView: View {
                     subtitle: "用你自己的文书，生成你自己的风格"
                 ) {
                     if mode == .documents {
-                        Button("导入文档") { app.showAddDocument = true }
-                            .buttonStyle(PrimaryButtonStyle())
+                        Button {
+                            app.showAddDocument = true
+                        } label: {
+                            Image(systemName: "square.and.arrow.down")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                        .help("导入文档")
                     }
                 }
 

@@ -12,8 +12,14 @@ struct TeamView: View {
                     title: "你的助理团队",
                     subtitle: "设置一次 · 之后只看它们在做什么、接下来做什么"
                 ) {
-                    Button("统一管理") { showManage = true }
-                        .buttonStyle(GhostButtonStyle())
+                    Button {
+                        showManage = true
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                    .help("统一管理助理")
                 }
 
                 if !app.teamConfigured {

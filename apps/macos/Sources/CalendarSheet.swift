@@ -20,6 +20,7 @@ struct DesktopCalendarView: View {
     @State private var selectedDate = Date()
     @State private var visibleMonth = Date()
     @State private var reminderOn = UserDefaults.standard.bool(forKey: "calendar_reminder_mac")
+    @State private var selectedEvent: WorkEvent?
 
     private let calendar = Calendar.current
     private let weekdays = ["日", "一", "二", "三", "四", "五", "六"]
@@ -54,6 +55,10 @@ struct DesktopCalendarView: View {
         .background(Theme.bg)
         .onChange(of: app.events.count) { _, _ in
             if reminderOn { scheduleReminders() }
+        }
+        .sheet(item: $selectedEvent) { event in
+            MacEventDetailView(event: event)
+                .environmentObject(app)
         }
     }
 
@@ -354,6 +359,9 @@ struct DesktopCalendarView: View {
                 ScrollView {
                     VStack(spacing: 8) {
                         ForEach(dayEvents) { event in
+                            Button {
+                                selectedEvent = event
+                            } label: {
                             HStack(alignment: .top, spacing: 9) {
                                 VStack(alignment: .trailing, spacing: 2) {
                                     Text(event.start.formatted(date: .omitted, time: .shortened))
@@ -388,6 +396,9 @@ struct DesktopCalendarView: View {
                                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                                     .fill(Theme.panelAlt.opacity(0.6))
                             )
+                            .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -466,5 +477,72 @@ func eventKindLabel(_ kind: String) -> String {
     case "document": return "文书"
     case "intel": return "资讯"
     default: return "工作"
+    }
+}
+
+
+struct MacEventDetailView: View {
+    let event: WorkEvent
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(eventKindLabel(event.kind))
+                    .font(.mono(9))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(eventTint(event.kind).opacity(0.14)))
+                    .foregroundStyle(eventTint(event.kind))
+                Spacer()
+                Button("关闭") { dismiss() }
+                    .buttonStyle(GhostButtonStyle())
+            }
+
+            Text(event.title)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Theme.text)
+
+            Text("\(event.start.formatted(date: .abbreviated, time: .shortened)) – \(event.end.formatted(date: .omitted, time: .shortened))")
+                .font(.mono(10))
+                .foregroundStyle(Theme.secondary)
+
+            if !event.detail.isEmpty {
+                Text(event.detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.secondary)
+                    .lineSpacing(4)
+            }
+
+            if let assistant = app.assistants.first(where: { $0.id == event.assistantId }) {
+                HStack(spacing: 10) {
+                    AssistantAvatar(assistant: assistant, size: 30)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(assistant.name)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                        Text("负责这件事的助理")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.muted)
+                    }
+                    Spacer()
+                    Button("和它对话") {
+                        app.selectedAssistantID = assistant.id
+                        app.section = .chat
+                        dismiss()
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                }
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Theme.panel)
+                )
+            }
+        }
+        .padding(22)
+        .frame(width: 480)
+        .background(Theme.bg)
     }
 }
