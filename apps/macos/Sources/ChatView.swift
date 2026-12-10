@@ -9,6 +9,7 @@ struct ChatView: View {
     @State private var input = ""
     @State private var imageData: Data?
     @State private var imagePreview: NSImage?
+    @State private var mentionQuery: String?
 
     private var quickPrompts: [String] {
         guard let last = app.messages.last(where: { $0.role == "assistant" }) else {
@@ -194,14 +195,61 @@ struct ChatView: View {
             }
             .padding(.horizontal, 22)
 
-            HStack(spacing: 10) {
+            if let imagePreview {
+                HStack(spacing: 8) {
+                    Image(nsImage: imagePreview)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 56, height: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    Button("移除图片") {
+                        imageData = nil
+                        self.imagePreview = nil
+                    }
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.red)
+                    Spacer()
+                }
+                .padding(.horizontal, 22)
+            }
 
-                TextField("告诉助理你要做什么…", text: $input, axis: .vertical)
+            if mentionQuery != nil {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(mentionMatches) { assistant in
+                            Button("@\(assistant.name)") {
+                                insertMention(assistant)
+                            }
+                            .buttonStyle(GhostButtonStyle())
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 22)
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    pickImage()
+                } label: {
+                    Image(systemName: "photo")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Theme.panel))
+                }
+                .buttonStyle(.plain)
+                .help("添加图片")
+
+                TextField("输入 @小媒 可指定助理，或直接说需求…", text: $input, axis: .vertical)
                     .lineLimit(1...4)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
                     .foregroundStyle(Theme.text)
                     .onSubmit(send)
+                    .onChange(of: input) { _, value in
+                        updateMention(value)
+                    }
 
                 Button {
                     send()
@@ -241,6 +289,35 @@ struct ChatView: View {
         imageData = nil
         imagePreview = nil
         app.send(text, imageData: image)
+    }
+
+    private var mentionMatches: [Assistant] {
+        guard let query = mentionQuery else { return [] }
+        if query.isEmpty { return app.assistants }
+        return app.assistants.filter {
+            $0.name.contains(query) || $0.roleKey.contains(query.lowercased()) || $0.tagline.contains(query)
+        }
+    }
+
+    private func updateMention(_ value: String) {
+        guard let at = value.lastIndex(of: "@") else {
+            mentionQuery = nil
+            return
+        }
+        let tail = value[value.index(after: at)...]
+        if tail.contains(" ") || tail.contains("\n") || tail.count > 12 {
+            mentionQuery = nil
+            return
+        }
+        mentionQuery = String(tail)
+    }
+
+    private func insertMention(_ assistant: Assistant) {
+        if let at = input.lastIndex(of: "@") {
+            input = String(input[..<at])
+        }
+        input += "@\(assistant.name) "
+        mentionQuery = nil
     }
 
     private func pickImage() {
