@@ -16,3 +16,4 @@ apps/ios/build/
 tools/icons/
 apps/macos/Icon-1024.png
 tools/douyin-open-cli/
+tools/douyin-comment-cli/
