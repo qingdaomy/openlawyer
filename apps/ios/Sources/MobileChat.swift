@@ -43,6 +43,7 @@ struct MobileChat: View {
         .background(MTheme.bg)
         .navigationTitle(assistant.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .onAppear { state.selectedAssistantID = assistant.id }
     }
 
