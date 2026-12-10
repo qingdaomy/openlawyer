@@ -17,14 +17,21 @@ struct ChatView: View {
         }
 
         let text = last.text
-        if text.contains("您是指") || text.contains("确认") || text.contains("对吗") {
+
+        if let phrase = quotedReplyPhrase(in: text) {
+            return [phrase, "再改一版", "先不"]
+        }
+        if text.contains("可拍") {
+            return ["可拍", "再改一版", "先不拍"]
+        }
+        if text.contains("确认文案") || (text.contains("文案") && text.contains("确认")) {
+            return ["确认文案", "再改一版", "先看分镜"]
+        }
+        if text.contains("您是指") || text.contains("确认") || text.contains("对吗") || text.contains("回复我") {
             return ["对", "不是，我再说明", "先算了"]
         }
         if text.contains("选题") && (text.contains("1.") || text.contains("第 1")) {
             return ["按第 1 条做视频", "换一批", "先不拍"]
-        }
-        if text.contains("文案") {
-            return ["确认文案", "再改一版", "先看分镜"]
         }
         if text.contains("成片") || text.contains("审片") {
             return ["确认成片", "重做", "先不发布"]
@@ -289,6 +296,22 @@ struct ChatView: View {
         imageData = nil
         imagePreview = nil
         app.send(text, imageData: image)
+    }
+
+    private func quotedReplyPhrase(in text: String) -> String? {
+        let patterns = [
+            "回复[^「“\"]*[「“\"]([^」”\"]+)[」”\"]",
+            "回复我[^「“\"]*[「“\"]([^」”\"]+)[」”\"]"
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let range = NSRange(text.startIndex..., in: text)
+            guard let match = regex.firstMatch(in: text, range: range),
+                  match.numberOfRanges > 1,
+                  let captured = Range(match.range(at: 1), in: text) else { continue }
+            return String(text[captured])
+        }
+        return nil
     }
 
     private var mentionMatches: [Assistant] {
