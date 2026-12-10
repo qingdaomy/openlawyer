@@ -10,6 +10,7 @@ struct ChatView: View {
     @State private var imageData: Data?
     @State private var imagePreview: NSImage?
     @State private var mentionQuery: String?
+    @FocusState private var inputFocused: Bool
 
     private var quickPrompts: [String] {
         guard let last = app.threadMessages.last(where: { $0.role == "assistant" }) else {
@@ -67,8 +68,13 @@ struct ChatView: View {
             Spacer()
             HStack(spacing: 6) {
                 ForEach(app.assistants.filter { $0.enabled }) { assistant in
-                    AssistantAvatar(assistant: assistant, size: 22)
-                        .help(assistant.name)
+                    Button {
+                        appendMention(assistant)
+                    } label: {
+                        AssistantAvatar(assistant: assistant, size: 22)
+                    }
+                    .buttonStyle(.plain)
+                    .help("点一下 @\(assistant.name)")
                 }
             }
         }
@@ -256,6 +262,7 @@ struct ChatView: View {
                     .font(.system(size: 12.5))
                     .foregroundStyle(Theme.text)
                     .onSubmit(send)
+                    .focused($inputFocused)
                     .onChange(of: input) { _, value in
                         updateMention(value)
                     }
@@ -335,6 +342,13 @@ struct ChatView: View {
             return
         }
         mentionQuery = String(tail)
+    }
+
+    private func appendMention(_ assistant: Assistant) {
+        if !input.isEmpty && !input.hasSuffix(" ") { input += " " }
+        input += "@\(assistant.name) "
+        mentionQuery = nil
+        inputFocused = true
     }
 
     private func insertMention(_ assistant: Assistant) {
