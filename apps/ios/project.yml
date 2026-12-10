@@ -26,6 +26,7 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UIUserInterfaceStyle: Dark
+        NSCameraUsageDescription: "扫描桌面端二维码，建立与 Mac 的配对。"
         NSLocalNetworkUsageDescription: "连接你本机的 OpenLawyer Hub，数据不经过第三方服务器。"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

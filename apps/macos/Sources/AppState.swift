@@ -116,7 +116,9 @@ final class AppState: ObservableObject {
             let info = try HubServer.shared.start(store: store)
             hubToken = info.token
             let saved = UserDefaults.standard.string(forKey: "hubURL") ?? ""
-            hubURL = saved.isEmpty ? info.url : saved
+            let tailscale = tailscaleIPv4()
+            let defaultURL = tailscale.map { "http://\($0):8787" } ?? info.url
+            hubURL = saved.isEmpty ? defaultURL : saved
             hubRunning = true
             hubError = nil
             refreshQRCode()
@@ -131,6 +133,40 @@ final class AppState: ObservableObject {
         hubRunning = false
         hubQR = nil
         toast = "Hub 服务已停止"
+    }
+
+    func useTailscaleAddress() {
+        guard let ip = tailscaleIPv4() else {
+            toast = "未检测到 Tailscale，请先打开 Tailscale 并登录"
+            return
+        }
+        hubURL = "http://\(ip):8787"
+        updateHubURL()
+    }
+
+    func tailscaleIPv4() -> String? {
+        let candidates = ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"]
+        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: path)
+            process.arguments = ["ip", "-4"]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = Pipe()
+            do {
+                try process.run()
+                process.waitUntilExit()
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                if let text = String(data: data, encoding: .utf8),
+                   let first = text.split(separator: "\n").first {
+                    let ip = first.trimmingCharacters(in: .whitespaces)
+                    if !ip.isEmpty { return ip }
+                }
+            } catch {
+                continue
+            }
+        }
+        return nil
     }
 
     func updateHubURL() {

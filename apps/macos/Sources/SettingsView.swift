@@ -4,6 +4,9 @@ import OpenLawyerCore
 
 struct SettingsView: View {
     @EnvironmentObject var app: AppState
+    @State private var showPairing = false
+    @State private var showDouyin = false
+    @State private var bindings: [String: SocialBinding] = SocialBindingStore.all()
 
     var body: some View {
         ScrollView {
@@ -24,6 +27,15 @@ struct SettingsView: View {
                 }
             }
             .padding(24)
+        }
+        .sheet(isPresented: $showPairing) {
+            PairingSheet()
+                .environmentObject(app)
+        }
+        .sheet(isPresented: $showDouyin) {
+            DouyinBindSheet(existing: bindings["douyin"]) {
+                bindings = SocialBindingStore.all()
+            }
         }
     }
 
@@ -96,6 +108,34 @@ struct SettingsView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)
+
+                Divider().overlay(Theme.border)
+
+                Text("发布平台")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+
+                HStack(spacing: 10) {
+                    PlatformTile(
+                        name: "抖音",
+                        symbol: "music.note",
+                        tint: Color(hex: 0xFE2C55),
+                        bound: bindings["douyin"] != nil,
+                        enabled: true
+                    ) { showDouyin = true }
+
+                    PlatformTile(name: "视频号", symbol: "play.rectangle", tint: Theme.green,
+                                 bound: false, enabled: false) {}
+                    PlatformTile(name: "小红书", symbol: "book.closed", tint: Theme.red,
+                                 bound: false, enabled: false) {}
+                    PlatformTile(name: "快手", symbol: "bolt", tint: Theme.amber,
+                                 bound: false, enabled: false) {}
+                }
+
+                Text("每个平台独立绑定。已绑定显示品牌色，未绑定为灰色；其余平台将在后续版本开放。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.muted)
+                    .lineSpacing(3)
             }
         }
     }
@@ -132,6 +172,8 @@ struct SettingsView: View {
                             LabeledInput(label: "Hub 地址", text: $app.hubURL,
                                          placeholder: "http://your-mac.local:8787")
                             HStack(spacing: 8) {
+                                Button("绑定手机") { showPairing = true }
+                                    .buttonStyle(PrimaryButtonStyle())
                                 Button("更新二维码") { app.updateHubURL() }
                                     .buttonStyle(GhostButtonStyle())
                                 Button("复制令牌") {
@@ -146,6 +188,12 @@ struct SettingsView: View {
                                 .foregroundStyle(Theme.muted)
                                 .lineLimit(2)
                         }
+                    }
+
+                    HStack(spacing: 8) {
+                        Button("使用 Tailscale 地址") { app.useTailscaleAddress() }
+                            .buttonStyle(GhostButtonStyle())
+                        Spacer()
                     }
 
                     Text("手机与 Mac 需在同一 Tailscale 网络或同一局域网。Hub 只监听本机网络，不经过我们的服务器。")

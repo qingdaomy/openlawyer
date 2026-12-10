@@ -25,6 +25,8 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>扫描桌面端二维码，建立与 Mac 的配对。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>连接你本机的 OpenLawyer Hub，数据不经过第三方服务器。</string>
 	<key>UILaunchScreen</key>
