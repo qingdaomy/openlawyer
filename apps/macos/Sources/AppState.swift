@@ -249,20 +249,26 @@ final class AppState: ObservableObject {
 
     // MARK: - Chat
 
-    func send(_ text: String) {
+    func send(_ text: String, imageData: Data? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isThinking else { return }
+        guard !trimmed.isEmpty || imageData != nil, !isThinking else { return }
 
-        let userMessage = ChatMessage(role: "user", text: trimmed)
+        let prompt = trimmed.isEmpty ? "请看这张图片" : trimmed
+        let display = imageData == nil ? prompt : "\(prompt) [图片]"
+        let base64 = imageData?.base64EncodedString()
+
+        let userMessage = ChatMessage(role: "user", text: display)
         messages.append(userMessage)
         try? store.appendMessage(userMessage)
         isThinking = true
 
         Task {
-            let preferred = self.preferredAssistantId(in: trimmed)
+            let preferred = self.preferredAssistantId(in: prompt)
             let (assistant, reply) = await orchestrator.respond(
-                to: trimmed,
+                to: prompt,
                 history: Array(self.messages.dropLast().suffix(12)),
+                imageBase64: base64,
+                mimeType: "image/jpeg",
                 preferredAssistantId: preferred
             )
             let replyMessage = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply)

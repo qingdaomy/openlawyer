@@ -1,11 +1,14 @@
 import SwiftUI
 import AppKit
 import AVKit
+import UniformTypeIdentifiers
 import OpenLawyerCore
 
 struct ChatView: View {
     @EnvironmentObject var app: AppState
     @State private var input = ""
+    @State private var imageData: Data?
+    @State private var imagePreview: NSImage?
 
     private var quickPrompts: [String] {
         guard let last = app.messages.last(where: { $0.role == "assistant" }) else {
@@ -192,22 +195,6 @@ struct ChatView: View {
             .padding(.horizontal, 22)
 
             HStack(spacing: 10) {
-                Menu {
-                    ForEach(app.assistants) { assistant in
-                        Button("@\(assistant.name)") {
-                            if !input.isEmpty && !input.hasSuffix(" ") { input += " " }
-                            input += "@\(assistant.name) "
-                        }
-                    }
-                } label: {
-                    Image(systemName: "at")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.accent)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(Theme.panel))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
 
                 TextField("告诉助理你要做什么…", text: $input, axis: .vertical)
                     .lineLimit(1...4)
@@ -226,8 +213,8 @@ struct ChatView: View {
                         .background(Circle().fill(Theme.accent))
                 }
                 .buttonStyle(.plain)
-                .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || app.isThinking)
-                .opacity(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.4 : 1)
+                .disabled((input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && imageData == nil) || app.isThinking)
+                .opacity((input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && imageData == nil) ? 0.4 : 1)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
@@ -248,8 +235,30 @@ struct ChatView: View {
 
     private func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !app.isThinking else { return }
+        guard !text.isEmpty || imageData != nil, !app.isThinking else { return }
+        let image = imageData
         input = ""
-        app.send(text)
+        imageData = nil
+        imagePreview = nil
+        app.send(text, imageData: image)
+    }
+
+    private func pickImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) {
+            let image = NSImage(data: data)
+            imagePreview = image
+
+            if let image,
+               let tiff = image.tiffRepresentation,
+               let rep = NSBitmapImageRep(data: tiff),
+               let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) {
+                imageData = jpeg
+            } else {
+                imageData = data
+            }
+        }
     }
 }
