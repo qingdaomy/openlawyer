@@ -25,6 +25,12 @@ struct ChatView: View {
         if text.contains("可拍") {
             return ["可拍", "再改一版", "先不拍"]
         }
+        if text.contains("三组") || text.contains("3 组") || text.contains("三个版本") || text.contains("3 个版本") {
+            return ["用第 1 组", "用第 2 组", "用第 3 组"]
+        }
+        if text.contains("逐字稿") || text.contains("分镜") || text.contains("第二版") || text.contains("第一版") {
+            return ["确认这版", "再改一版", "先不拍"]
+        }
         if text.contains("确认文案") || (text.contains("文案") && text.contains("确认")) {
             return ["确认文案", "再改一版", "先看分镜"]
         }
