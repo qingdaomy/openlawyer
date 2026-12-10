@@ -14,6 +14,10 @@ struct MobileChat: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                if let work = state.lastWork {
+                    lastWorkStrip(work)
+                }
+
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 14) {
@@ -46,6 +50,36 @@ struct MobileChat: View {
             .background(MTheme.bg)
             .navigationTitle("对话")
             .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private func lastWorkStrip(_ work: (assistant: Assistant?, message: ChatMessage)) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            if let assistant = work.assistant {
+                MAvatar(assistant: assistant, size: 22)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("上一步 · \(work.assistant?.name ?? "助理")")
+                    .font(.mono(9))
+                    .foregroundStyle(MTheme.muted)
+                Text(work.message.text.replacingOccurrences(of: "\n", with: " "))
+                    .font(.system(size: 11))
+                    .foregroundStyle(MTheme.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 6)
+            Text(work.message.createdAt.formatted(date: .omitted, time: .shortened))
+                .font(.mono(9))
+                .foregroundStyle(MTheme.muted)
+                .padding(.top, 6)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(MTheme.panel)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(MTheme.border)
+                .frame(height: 1)
         }
     }
 

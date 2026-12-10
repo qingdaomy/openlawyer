@@ -11,7 +11,7 @@ enum MobileTab: Hashable {
 
 @MainActor
 final class MobileState: ObservableObject {
-    @Published var tab: MobileTab = .dashboard
+    @Published var tab: MobileTab = .chat
     @Published var assistants: [Assistant] = []
     @Published var contacts: [Contact] = []
     @Published var approvals: [Approval] = []
@@ -27,6 +27,7 @@ final class MobileState: ObservableObject {
     @Published var hubToken: String = UserDefaults.standard.string(forKey: "hubToken") ?? ""
     @Published var hubConnected = false
     @Published var hubStatus = "未连接"
+    @Published var teamConfigured = false
 
     let store: Store
     let orchestrator: Orchestrator
@@ -55,12 +56,28 @@ final class MobileState: ObservableObject {
         approvals = (try? store.approvals()) ?? []
         messages = (try? store.messages()) ?? []
         settings = (try? store.loadSettings()) ?? .default
+        teamConfigured = (try? store.teamConfigured()) ?? false
         if selectedAssistantID == nil {
             selectedAssistantID = assistants.first?.id
         }
     }
 
     var pending: [Approval] { approvals.filter(\.isPending) }
+
+    var lastWork: (assistant: Assistant?, message: ChatMessage)? {
+        guard let message = messages.last(where: { $0.role == "assistant" }) else { return nil }
+        return (assistants.first { $0.id == message.assistantId }, message)
+    }
+
+    func saveTeam(_ updated: [Assistant]) {
+        for assistant in updated {
+            try? store.updateAssistant(assistant)
+        }
+        try? store.setTeamConfigured(true)
+        teamConfigured = true
+        reload()
+        show(ToastText: "团队设置已保存")
+    }
 
     func send(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

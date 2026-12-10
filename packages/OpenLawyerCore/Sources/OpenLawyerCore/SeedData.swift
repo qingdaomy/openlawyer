@@ -13,25 +13,36 @@ public enum SeedData {
     private static func seedAssistants(_ store: Store) throws {
         let assistants: [Assistant] = [
             Assistant(id: "chief", roleKey: "chief", name: "小律", symbol: "sparkles",
-                      tagline: "接指令 · 分派 · 汇总", sortOrder: 0),
+                      tagline: "接指令 · 分派 · 汇总", sortOrder: 0,
+                      currentTask: "整理今日待办", nextTask: "等待你的下一步指令"),
             Assistant(id: "content", roleKey: "content", name: "小媒", symbol: "megaphone.fill",
-                      tagline: "选题 · 文案 · 成片 · 发布", sortOrder: 1),
+                      tagline: "选题 · 文案 · 成片 · 发布", sortOrder: 1,
+                      currentTask: "监控昨日视频数据", nextTask: "08:00 选题确认"),
             Assistant(id: "client", roleKey: "client", name: "小客", symbol: "person.2.fill",
-                      tagline: "名片 · 线索 · 跟进 · 交付", sortOrder: 2),
+                      tagline: "名片 · 线索 · 跟进 · 交付", sortOrder: 2,
+                      currentTask: "跟进张伟的仲裁材料", nextTask: "10:00 提醒李娜"),
             Assistant(id: "document", roleKey: "document", name: "小文", symbol: "doc.text.fill",
-                      tagline: "风格 · 配方 · 出稿 · 校验", sortOrder: 3),
+                      tagline: "风格 · 配方 · 出稿 · 校验", sortOrder: 3,
+                      currentTask: "为张伟准备律师函", nextTask: "等待你确认发送"),
             Assistant(id: "schedule", roleKey: "schedule", name: "小程", symbol: "calendar",
-                      tagline: "预约 · 提醒 · 晨报", sortOrder: 4),
+                      tagline: "预约 · 提醒 · 晨报", sortOrder: 4,
+                      currentTask: "检查今日日程冲突", nextTask: "16:30 提醒选题会"),
             Assistant(id: "intel", roleKey: "intel", name: "小讯", symbol: "antenna.radiowaves.left.and.right",
-                      tagline: "新规 · 案例 · 行业热度", sortOrder: 5)
+                      tagline: "新规 · 案例 · 行业热度", sortOrder: 5,
+                      currentTask: "抓取今日法规动态", nextTask: "12:30 推送快讯")
         ]
         for assistant in assistants {
             try store.db.run("""
-            INSERT INTO assistants (id, role_key, name, symbol, tagline, trust_level, enabled, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO assistants (
+                id, role_key, name, symbol, tagline, trust_level, enabled, sort_order,
+                current_task, next_task, auto_days, auto_start, auto_end, auto_cadence
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, [
                 assistant.id, assistant.roleKey, assistant.name, assistant.symbol,
-                assistant.tagline, assistant.trustLevel.rawValue, assistant.enabled, assistant.sortOrder
+                assistant.tagline, assistant.trustLevel.rawValue, assistant.enabled, assistant.sortOrder,
+                assistant.currentTask, assistant.nextTask,
+                assistant.autoDays, assistant.autoStart, assistant.autoEnd, assistant.autoCadence
             ])
         }
     }

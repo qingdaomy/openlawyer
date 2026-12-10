@@ -41,7 +41,7 @@ enum AppSection: String, CaseIterable, Identifiable {
 
 @MainActor
 final class AppState: ObservableObject {
-    @Published var section: AppSection = .dashboard
+    @Published var section: AppSection = .chat
     @Published var assistants: [Assistant] = []
     @Published var contacts: [Contact] = []
     @Published var documents: [KnowledgeDocument] = []
@@ -68,6 +68,7 @@ final class AppState: ObservableObject {
     @Published var showAddRecipe = false
     @Published var runRecipe: Recipe?
 
+    @Published var teamConfigured = false
     @Published var hubRunning = false
     @Published var hubURL = ""
     @Published var hubToken = ""
@@ -169,6 +170,7 @@ final class AppState: ObservableObject {
         runs = (try? store.runs()) ?? []
         messages = (try? store.messages()) ?? []
         settings = (try? store.loadSettings()) ?? .default
+        teamConfigured = (try? store.teamConfigured()) ?? false
 
         if selectedContactID == nil || !contacts.contains(where: { $0.id == selectedContactID }) {
             selectedContactID = contacts.first?.id
@@ -233,6 +235,16 @@ final class AppState: ObservableObject {
         try? store.updateAssistant(updated)
         reload()
         toast = "\(assistant.name) · 信任级别：\(level.label)"
+    }
+
+    func saveTeam(_ updated: [Assistant]) {
+        for assistant in updated {
+            try? store.updateAssistant(assistant)
+        }
+        try? store.setTeamConfigured(true)
+        teamConfigured = true
+        reload()
+        toast = "团队设置已保存"
     }
 
     func toggle(_ assistant: Assistant) {

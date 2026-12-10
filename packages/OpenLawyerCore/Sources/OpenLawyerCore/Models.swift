@@ -32,6 +32,13 @@ public struct Assistant: Identifiable, Codable, Hashable, Sendable {
     public var trustLevel: TrustLevel
     public var enabled: Bool
     public var sortOrder: Int
+    public var currentTask: String
+    public var nextTask: String
+    public var lastActiveAt: Date?
+    public var autoDays: String
+    public var autoStart: String
+    public var autoEnd: String
+    public var autoCadence: String
 
     public init(
         id: String,
@@ -41,7 +48,14 @@ public struct Assistant: Identifiable, Codable, Hashable, Sendable {
         tagline: String,
         trustLevel: TrustLevel = .assist,
         enabled: Bool = true,
-        sortOrder: Int = 0
+        sortOrder: Int = 0,
+        currentTask: String = "",
+        nextTask: String = "",
+        lastActiveAt: Date? = nil,
+        autoDays: String = "工作日",
+        autoStart: String = "09:00",
+        autoEnd: String = "18:00",
+        autoCadence: String = "每小时"
     ) {
         self.id = id
         self.roleKey = roleKey
@@ -51,6 +65,17 @@ public struct Assistant: Identifiable, Codable, Hashable, Sendable {
         self.trustLevel = trustLevel
         self.enabled = enabled
         self.sortOrder = sortOrder
+        self.currentTask = currentTask
+        self.nextTask = nextTask
+        self.lastActiveAt = lastActiveAt
+        self.autoDays = autoDays
+        self.autoStart = autoStart
+        self.autoEnd = autoEnd
+        self.autoCadence = autoCadence
+    }
+
+    public var autoWindowLabel: String {
+        "\(autoDays) \(autoStart)–\(autoEnd) · \(autoCadence)"
     }
 }
 

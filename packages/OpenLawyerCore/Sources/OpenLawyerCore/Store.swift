@@ -118,13 +118,43 @@ public final class Store {
             value TEXT NOT NULL
         );
         """)
+
+        // 轻量迁移：为已有数据库补列，重复执行时忽略错误
+        let alters = [
+            "ALTER TABLE assistants ADD COLUMN current_task TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE assistants ADD COLUMN next_task TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE assistants ADD COLUMN last_active_at REAL",
+            "ALTER TABLE assistants ADD COLUMN auto_days TEXT NOT NULL DEFAULT '工作日'",
+            "ALTER TABLE assistants ADD COLUMN auto_start TEXT NOT NULL DEFAULT '09:00'",
+            "ALTER TABLE assistants ADD COLUMN auto_end TEXT NOT NULL DEFAULT '18:00'",
+            "ALTER TABLE assistants ADD COLUMN auto_cadence TEXT NOT NULL DEFAULT '每小时'"
+        ]
+        for sql in alters {
+            try? db.exec(sql)
+        }
+
+        let activity: [(String, String, String)] = [
+            ("chief", "整理今日待办", "等待你的下一步指令"),
+            ("content", "监控昨日视频数据", "08:00 选题确认"),
+            ("client", "跟进张伟的仲裁材料", "10:00 提醒李娜"),
+            ("document", "为张伟准备律师函", "等待你确认发送"),
+            ("schedule", "检查今日日程冲突", "16:30 提醒选题会"),
+            ("intel", "抓取今日法规动态", "12:30 推送快讯")
+        ]
+        for (id, current, next) in activity {
+            try? db.run(
+                "UPDATE assistants SET current_task = ?, next_task = ? WHERE id = ? AND current_task = ''",
+                [current, next, id]
+            )
+        }
     }
 
     // MARK: - Assistants
 
     public func assistants() throws -> [Assistant] {
         try db.query("""
-        SELECT id, role_key, name, symbol, tagline, trust_level, enabled, sort_order
+        SELECT id, role_key, name, symbol, tagline, trust_level, enabled, sort_order,
+               current_task, next_task, last_active_at, auto_days, auto_start, auto_end, auto_cadence
         FROM assistants ORDER BY sort_order ASC
         """) { row in
             Assistant(
@@ -135,16 +165,43 @@ public final class Store {
                 tagline: row.string(4),
                 trustLevel: TrustLevel(rawValue: row.string(5)) ?? .assist,
                 enabled: row.bool(6),
-                sortOrder: row.int(7)
+                sortOrder: row.int(7),
+                currentTask: row.string(8),
+                nextTask: row.string(9),
+                lastActiveAt: row.optionalDouble(10).map(Date.init(timeIntervalSince1970:)),
+                autoDays: row.string(11),
+                autoStart: row.string(12),
+                autoEnd: row.string(13),
+                autoCadence: row.string(14)
             )
         }
     }
 
     public func updateAssistant(_ assistant: Assistant) throws {
         try db.run("""
-        UPDATE assistants SET name = ?, trust_level = ?, enabled = ?
+        UPDATE assistants SET name = ?, trust_level = ?, enabled = ?,
+               current_task = ?, next_task = ?,
+               auto_days = ?, auto_start = ?, auto_end = ?, auto_cadence = ?
         WHERE id = ?
-        """, [assistant.name, assistant.trustLevel.rawValue, assistant.enabled, assistant.id])
+        """, [
+            assistant.name, assistant.trustLevel.rawValue, assistant.enabled,
+            assistant.currentTask, assistant.nextTask,
+            assistant.autoDays, assistant.autoStart, assistant.autoEnd, assistant.autoCadence,
+            assistant.id
+        ])
+    }
+
+    // MARK: - Team preference
+
+    public func teamConfigured() -> Bool {
+        (try? db.scalar("SELECT COUNT(*) FROM settings WHERE key = 'team_configured' AND value = '1'")) == 1
+    }
+
+    public func setTeamConfigured(_ value: Bool) throws {
+        try db.run("""
+        INSERT INTO settings (key, value) VALUES ('team_configured', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        """, [value ? "1" : "0"])
     }
 
     // MARK: - Contacts
