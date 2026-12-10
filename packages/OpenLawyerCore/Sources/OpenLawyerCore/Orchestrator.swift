@@ -18,7 +18,7 @@ public final class Orchestrator {
                                        symbol: "sparkles", tagline: "接指令 · 分派 · 汇总")
         }
 
-        if contains(text, ["选题", "文案", "视频", "抖音", "发布", "评论", "内容", "成片", "热点"]) {
+        if contains(text, ["选题", "文案", "视频", "抖音", "发布", "评论", "内容", "成片", "热点", "讲", "降薪", "调岗", "短视频"]) {
             return find("content") ?? fallback()
         }
         if contains(text, ["资讯", "新闻", "案例", "新规", "法规", "行业", "判决"]) {

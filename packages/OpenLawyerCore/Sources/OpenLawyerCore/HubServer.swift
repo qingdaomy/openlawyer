@@ -1,0 +1,398 @@
+import Foundation
+import Network
+
+public extension Notification.Name {
+    static let openLawyerDataChanged = Notification.Name("OpenLawyerDataChanged")
+}
+
+public struct HubInfo: Codable, Sendable {
+    public let url: String
+    public let token: String
+    public let port: UInt16
+
+    public init(url: String, token: String, port: UInt16) {
+        self.url = url
+        self.token = token
+        self.port = port
+    }
+}
+
+public struct BootstrapPayload: Codable, Sendable {
+    public var assistants: [Assistant]
+    public var contacts: [Contact]
+    public var approvals: [Approval]
+    public var brief: Brief?
+    public var messages: [ChatMessage]
+    public var settings: AppSettings
+
+    public init(
+        assistants: [Assistant],
+        contacts: [Contact],
+        approvals: [Approval],
+        brief: Brief?,
+        messages: [ChatMessage],
+        settings: AppSettings
+    ) {
+        self.assistants = assistants
+        self.contacts = contacts
+        self.approvals = approvals
+        self.brief = brief
+        self.messages = messages
+        self.settings = settings
+    }
+}
+
+public struct ChatRequest: Codable, Sendable {
+    public let text: String
+    public let messageId: String?
+    public init(text: String, messageId: String? = nil) {
+        self.text = text
+        self.messageId = messageId
+    }
+}
+
+public struct ChatResponse: Codable, Sendable {
+    public let assistantId: String
+    public let text: String
+    public let messageId: String
+    public init(assistantId: String, text: String, messageId: String) {
+        self.assistantId = assistantId
+        self.text = text
+        self.messageId = messageId
+    }
+}
+
+public struct DecisionRequest: Codable, Sendable {
+    public let status: String
+    public init(status: String) { self.status = status }
+}
+
+public struct RecipeRunRequest: Codable, Sendable {
+    public let inputs: [String: String]
+    public init(inputs: [String: String]) { self.inputs = inputs }
+}
+
+public struct RecipeRunResponse: Codable, Sendable {
+    public let output: String
+    public let model: String
+    public init(output: String, model: String) {
+        self.output = output
+        self.model = model
+    }
+}
+
+public struct APIError: Codable, Sendable {
+    public let error: String
+    public init(error: String) { self.error = error }
+}
+
+// MARK: - Server
+
+public final class HubServer {
+    public static let shared = HubServer()
+
+    private let queue = DispatchQueue(label: "com.openlawyer.hub")
+    private var listener: NWListener?
+    private var store: Store?
+    private var orchestrator: Orchestrator?
+    private var info: HubInfo?
+
+    public private(set) var isRunning = false
+    public private(set) var lastError: String?
+
+    private init() {}
+
+    @discardableResult
+    public func start(store: Store, port: UInt16 = 8787) throws -> HubInfo {
+        if isRunning, let info { return info }
+
+        self.store = store
+        self.orchestrator = Orchestrator(store: store)
+
+        let token = Keychain.get("hub_token") ?? UUID().uuidString
+        Keychain.set(token, for: "hub_token")
+
+        let parameters = NWParameters.tcp
+        parameters.allowLocalEndpointReuse = true
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+            throw NSError(domain: "OpenLawyer", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "端口不合法"])
+        }
+
+        let listener = try NWListener(using: parameters, on: nwPort)
+        listener.newConnectionHandler = { [weak self] connection in
+            self?.accept(connection)
+        }
+        listener.stateUpdateHandler = { [weak self] state in
+            if case .failed(let error) = state {
+                self?.lastError = error.localizedDescription
+                self?.isRunning = false
+            }
+        }
+        listener.start(queue: queue)
+
+        self.listener = listener
+        self.isRunning = true
+
+        #if os(macOS)
+        let host = (Host.current().localizedName ?? "localhost")
+            .replacingOccurrences(of: " ", with: "-")
+        #else
+        let host = "localhost"
+        #endif
+        let url = "http://\(host).local:\(port)"
+        let hubInfo = HubInfo(url: url, token: token, port: port)
+        self.info = hubInfo
+        return hubInfo
+    }
+
+    public func stop() {
+        listener?.cancel()
+        listener = nil
+        isRunning = false
+    }
+
+    // MARK: Connection
+
+    private func accept(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        receive(connection, buffer: Data())
+    }
+
+    private func receive(_ connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1_048_576) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            var accumulated = buffer
+            if let data { accumulated.append(data) }
+
+            if let request = HTTPRequest.parse(accumulated) {
+                self.route(request, on: connection)
+                return
+            }
+            if isComplete || error != nil {
+                connection.cancel()
+                return
+            }
+            if accumulated.count > 2_000_000 {
+                connection.cancel()
+                return
+            }
+            self.receive(connection, buffer: accumulated)
+        }
+    }
+
+    // MARK: Routing
+
+    private func route(_ request: HTTPRequest, on connection: NWConnection) {
+        guard let store, let orchestrator else {
+            respondError(connection, status: 503, message: "服务未就绪")
+            return
+        }
+
+        if request.method == "GET", request.path == "/api/health" {
+            respondJSON(connection, status: 200, value: ["ok": true, "name": "OpenLawyer"])
+            return
+        }
+
+        guard authorized(request) else {
+            respondError(connection, status: 401, message: "配对令牌无效")
+            return
+        }
+
+        switch (request.method, request.path) {
+        case ("GET", "/api/bootstrap"):
+            let settings = (try? store.loadSettings()) ?? .default
+            var safeSettings = settings
+            safeSettings.apiKey = ""
+            let brief = BriefBuilder.build(store: store, settings: settings)
+            let payload = BootstrapPayload(
+                assistants: (try? store.assistants()) ?? [],
+                contacts: (try? store.contacts()) ?? [],
+                approvals: (try? store.approvals()) ?? [],
+                brief: brief,
+                messages: (try? store.messages()) ?? [],
+                settings: safeSettings
+            )
+            respondEncodable(connection, status: 200, value: payload)
+
+        case ("GET", "/api/messages"):
+            respondEncodable(connection, status: 200,
+                             value: ["messages": (try? store.messages()) ?? []])
+
+        case ("POST", "/api/messages"):
+            guard let body = try? JSONDecoder().decode(ChatRequest.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            let userMessage = ChatMessage(id: body.messageId ?? UUID().uuidString, role: "user", text: body.text)
+            try? store.appendMessage(userMessage)
+
+            Task {
+                let (assistant, reply) = await orchestrator.respond(to: body.text)
+                let replyMessage = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply)
+                try? store.appendMessage(replyMessage)
+                NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                self.respondEncodable(connection, status: 200,
+                                      value: ChatResponse(assistantId: assistant.id, text: reply, messageId: replyMessage.id))
+            }
+
+        case ("POST", "/api/contacts"):
+            guard let contact = try? JSONDecoder().decode(Contact.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            do {
+                try store.addContact(contact)
+                NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                respondEncodable(connection, status: 200, value: contact)
+            } catch {
+                respondError(connection, status: 500, message: error.localizedDescription)
+            }
+
+        case ("GET", "/api/brief"):
+            let settings = (try? store.loadSettings()) ?? .default
+            let brief = BriefBuilder.build(store: store, settings: settings)
+            respondEncodable(connection, status: 200, value: brief)
+
+        default:
+            if request.method == "POST",
+               request.path.hasPrefix("/api/approvals/"),
+               request.path.hasSuffix("/decide") {
+                let id = request.path
+                    .replacingOccurrences(of: "/api/approvals/", with: "")
+                    .replacingOccurrences(of: "/decide", with: "")
+                guard let body = try? JSONDecoder().decode(DecisionRequest.self, from: request.body) else {
+                    respondError(connection, status: 400, message: "请求格式错误")
+                    return
+                }
+                do {
+                    try store.decideApproval(id: id, status: body.status)
+                    NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                    respondJSON(connection, status: 200, value: ["ok": true])
+                } catch {
+                    respondError(connection, status: 500, message: error.localizedDescription)
+                }
+                return
+            }
+
+            if request.method == "POST",
+               request.path.hasPrefix("/api/recipes/"),
+               request.path.hasSuffix("/run") {
+                let id = request.path
+                    .replacingOccurrences(of: "/api/recipes/", with: "")
+                    .replacingOccurrences(of: "/run", with: "")
+                guard let body = try? JSONDecoder().decode(RecipeRunRequest.self, from: request.body),
+                      let recipe = (try? store.recipes())?.first(where: { $0.id == id }) else {
+                    respondError(connection, status: 404, message: "配方不存在")
+                    return
+                }
+                Task {
+                    let (output, model) = await orchestrator.generate(recipe: recipe, inputs: body.inputs)
+                    let run = GenerationRun(
+                        recipeId: recipe.id,
+                        recipeName: recipe.name,
+                        inputs: body.inputs,
+                        output: output,
+                        model: model,
+                        status: "done"
+                    )
+                    try? store.addRun(run)
+                    NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                    self.respondEncodable(connection, status: 200,
+                                          value: RecipeRunResponse(output: output, model: model))
+                }
+                return
+            }
+
+            respondError(connection, status: 404, message: "接口不存在")
+        }
+    }
+
+    private func authorized(_ request: HTTPRequest) -> Bool {
+        guard let token = info?.token else { return false }
+        return request.headers["authorization"] == "Bearer \(token)"
+    }
+
+    // MARK: Responses
+
+    private func respondJSON(_ connection: NWConnection, status: Int, value: [String: Any]) {
+        let body = (try? JSONSerialization.data(withJSONObject: value)) ?? Data("{}".utf8)
+        respond(connection, status: status, body: body)
+    }
+
+    private func respondEncodable<T: Encodable>(_ connection: NWConnection, status: Int, value: T) {
+        let body = (try? JSONEncoder().encode(value)) ?? Data("{}".utf8)
+        respond(connection, status: status, body: body)
+    }
+
+    private func respondError(_ connection: NWConnection, status: Int, message: String) {
+        respondEncodable(connection, status: status, value: APIError(error: message))
+    }
+
+    private func respond(_ connection: NWConnection, status: Int, body: Data) {
+        let reason: String
+        switch status {
+        case 200: reason = "OK"
+        case 400: reason = "Bad Request"
+        case 401: reason = "Unauthorized"
+        case 404: reason = "Not Found"
+        case 500: reason = "Internal Server Error"
+        case 503: reason = "Service Unavailable"
+        default: reason = "OK"
+        }
+
+        var head = "HTTP/1.1 \(status) \(reason)\r\n"
+        head += "Content-Type: application/json; charset=utf-8\r\n"
+        head += "Content-Length: \(body.count)\r\n"
+        head += "Connection: close\r\n"
+        head += "Access-Control-Allow-Origin: *\r\n"
+        head += "Access-Control-Allow-Headers: Authorization, Content-Type\r\n"
+        head += "\r\n"
+
+        var payload = Data(head.utf8)
+        payload.append(body)
+
+        connection.send(content: payload, completion: .contentProcessed { _ in
+            connection.cancel()
+        })
+    }
+}
+
+// MARK: - HTTP parsing
+
+struct HTTPRequest {
+    let method: String
+    let path: String
+    let headers: [String: String]
+    let body: Data
+
+    static func parse(_ data: Data) -> HTTPRequest? {
+        guard let separator = data.range(of: Data("\r\n\r\n".utf8)) else { return nil }
+        let headerData = data[..<separator.lowerBound]
+        guard let headerString = String(data: headerData, encoding: .utf8) else { return nil }
+
+        let lines = headerString.components(separatedBy: "\r\n")
+        guard let requestLine = lines.first else { return nil }
+        let parts = requestLine.split(separator: " ")
+        guard parts.count >= 2 else { return nil }
+
+        let method = String(parts[0]).uppercased()
+        let rawPath = String(parts[1])
+        let path = rawPath.split(separator: "?").first.map(String.init) ?? rawPath
+
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            guard let index = line.firstIndex(of: ":") else { continue }
+            let key = line[..<index].trimmingCharacters(in: .whitespaces).lowercased()
+            let value = line[line.index(after: index)...].trimmingCharacters(in: .whitespaces)
+            headers[key] = value
+        }
+
+        let length = Int(headers["content-length"] ?? "0") ?? 0
+        let start = separator.upperBound
+        guard data.count - start >= length else { return nil }
+        let body = data.subdata(in: start..<(start + length))
+
+        return HTTPRequest(method: method, path: path, headers: headers, body: body)
+    }
+}

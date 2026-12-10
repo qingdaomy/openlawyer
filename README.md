@@ -87,6 +87,17 @@ echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties
 
 APK 输出：`app/build/outputs/apk/debug/app-debug.apk`。
 
+## 连接手机与 Mac
+
+macOS 端启动后会自动开启 Hub 服务（端口 8787）：
+
+1. Mac：设置 → Hub 服务，确认「运行中」
+2. iOS：设置 → 连接 Hub，填入 Hub 地址与配对令牌，点「连接」
+3. 连接成功后，手机读取的是 Mac 上的同一份数据；聊天、审批、新增客户都写回 Mac
+
+配对令牌保存在系统钥匙串。Hub 只监听本机网络，不经过第三方服务器。
+手机与 Mac 需在同一 Tailscale 网络或同一局域网。
+
 ## 配置模型
 
 设置 → 模型：

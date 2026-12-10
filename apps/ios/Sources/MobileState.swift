@@ -23,6 +23,11 @@ final class MobileState: ObservableObject {
     @Published var selectedAssistantID: String?
     @Published var modelTestResult = ""
 
+    @Published var hubURL: String = UserDefaults.standard.string(forKey: "hubURL") ?? ""
+    @Published var hubToken: String = UserDefaults.standard.string(forKey: "hubToken") ?? ""
+    @Published var hubConnected = false
+    @Published var hubStatus = "未连接"
+
     let store: Store
     let orchestrator: Orchestrator
 
@@ -38,6 +43,9 @@ final class MobileState: ObservableObject {
         reload()
         if brief == nil {
             brief = BriefBuilder.build(store: loaded, settings: settings)
+        }
+        if !hubURL.isEmpty && !hubToken.isEmpty {
+            connectHub()
         }
     }
 
@@ -57,11 +65,39 @@ final class MobileState: ObservableObject {
     func send(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isThinking else { return }
+        isThinking = true
+
+        if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
+            let messageId = UUID().uuidString
+            messages.append(ChatMessage(id: messageId, role: "user", text: trimmed))
+
+            Task {
+                do {
+                    let response = try await client.send(text: trimmed, messageId: messageId)
+                    self.messages.append(ChatMessage(
+                        id: response.messageId,
+                        role: "assistant",
+                        assistantId: response.assistantId,
+                        text: response.text
+                    ))
+                    self.isThinking = false
+                } catch {
+                    self.isThinking = false
+                    self.hubConnected = false
+                    self.hubStatus = "连接中断：\(error.localizedDescription)"
+                    self.messages.append(ChatMessage(
+                        role: "assistant",
+                        assistantId: "chief",
+                        text: "Hub 连接中断，消息没有送达。请检查 Mac 是否在线后重连。"
+                    ))
+                }
+            }
+            return
+        }
 
         let user = ChatMessage(role: "user", text: trimmed)
         messages.append(user)
         try? store.appendMessage(user)
-        isThinking = true
 
         Task {
             let (assistant, reply) = await orchestrator.respond(to: trimmed)
@@ -73,12 +109,40 @@ final class MobileState: ObservableObject {
     }
 
     func decide(_ approval: Approval, status: String) {
+        approvals.removeAll { $0.id == approval.id }
+
+        if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
+            Task {
+                do {
+                    try await client.decide(approvalId: approval.id, status: status)
+                    await self.refreshFromHub()
+                    self.show(ToastText: status == "approved" ? "已批准" : "已驳回")
+                } catch {
+                    self.hubStatus = "操作失败：\(error.localizedDescription)"
+                }
+            }
+            return
+        }
+
         try? store.decideApproval(id: approval.id, status: status)
         reload()
         show(ToastText: status == "approved" ? "已批准" : "已驳回")
     }
 
     func addContact(_ contact: Contact) {
+        if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
+            Task {
+                do {
+                    try await client.addContact(contact)
+                    await self.refreshFromHub()
+                    self.show(ToastText: "客户已添加")
+                } catch {
+                    self.hubStatus = "添加失败：\(error.localizedDescription)"
+                }
+            }
+            return
+        }
+
         try? store.addContact(contact)
         reload()
         show(ToastText: "客户已添加")
@@ -122,8 +186,59 @@ final class MobileState: ObservableObject {
         }
     }
 
-    private func show(ToastText message: String) {
-        toast = message
+    // MARK: - Hub
+
+    func connectHub() {
+        guard let client = HubClient(baseURL: hubURL, token: hubToken) else {
+            hubStatus = "地址格式不正确"
+            return
+        }
+        hubStatus = "连接中…"
+        Task {
+            do {
+                let payload = try await client.bootstrap()
+                self.apply(payload)
+                UserDefaults.standard.set(self.hubURL, forKey: "hubURL")
+                UserDefaults.standard.set(self.hubToken, forKey: "hubToken")
+                self.hubConnected = true
+                self.hubStatus = "已连接 · \(payload.assistants.count) 位助理"
+                self.show(ToastText: "已连接 Hub")
+            } catch {
+                self.hubConnected = false
+                self.hubStatus = "连接失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func disconnectHub() {
+        hubConnected = false
+        hubStatus = "未连接"
+        reload()
+    }
+
+    func refreshFromHub() async {
+        guard let client = HubClient(baseURL: hubURL, token: hubToken) else { return }
+        do {
+            let payload = try await client.bootstrap()
+            apply(payload)
+        } catch {
+            hubStatus = "同步失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func apply(_ payload: BootstrapPayload) {
+        assistants = payload.assistants
+        contacts = payload.contacts
+        approvals = payload.approvals
+        brief = payload.brief
+        messages = payload.messages
+        settings.lawyerName = payload.settings.lawyerName
+        settings.firmName = payload.settings.firmName
+        settings.autoPublish = payload.settings.autoPublish
+        settings.dailyIntelLimit = payload.settings.dailyIntelLimit
+    }
+
+    private func show(ToastText message: String) {        toast = message
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             if self.toast == message { self.toast = nil }

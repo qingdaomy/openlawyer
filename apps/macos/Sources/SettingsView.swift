@@ -13,6 +13,7 @@ struct SettingsView: View {
                 profileCard
                 modelCard
                 automationCard
+                hubCard
                 dataCard
                 aboutCard
 
@@ -95,6 +96,69 @@ struct SettingsView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)
+            }
+        }
+    }
+
+    private var hubCard: some View {
+        settingsCard(title: "Hub 服务", symbol: "antenna.radiowaves.left.and.right") {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(app.hubRunning ? Theme.green : Theme.muted)
+                        .frame(width: 6, height: 6)
+                    Text(app.hubRunning ? "运行中 · 端口 8787" : "已停止")
+                        .font(.mono(10))
+                        .foregroundStyle(app.hubRunning ? Theme.green : Theme.muted)
+                    Spacer()
+                    Button(app.hubRunning ? "停止" : "启动") {
+                        app.hubRunning ? app.stopHub() : app.startHub()
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                }
+
+                if app.hubRunning {
+                    HStack(alignment: .top, spacing: 14) {
+                        if let qr = app.hubQR {
+                            Image(nsImage: qr)
+                                .interpolation(.none)
+                                .resizable()
+                                .frame(width: 128, height: 128)
+                                .padding(8)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(.white))
+                        }
+
+                        VStack(alignment: .leading, spacing: 9) {
+                            LabeledInput(label: "Hub 地址", text: $app.hubURL,
+                                         placeholder: "http://your-mac.local:8787")
+                            HStack(spacing: 8) {
+                                Button("更新二维码") { app.updateHubURL() }
+                                    .buttonStyle(GhostButtonStyle())
+                                Button("复制令牌") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(app.hubToken, forType: .string)
+                                    app.showToast("配对令牌已复制")
+                                }
+                                .buttonStyle(GhostButtonStyle())
+                            }
+                            Text("令牌 \(app.hubToken.prefix(10))… · 手机在设置里填入地址与令牌即可连接")
+                                .font(.mono(9))
+                                .foregroundStyle(Theme.muted)
+                                .lineLimit(2)
+                        }
+                    }
+
+                    Text("手机与 Mac 需在同一 Tailscale 网络或同一局域网。Hub 只监听本机网络，不经过我们的服务器。")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.muted)
+                        .lineSpacing(3)
+                }
+
+                if let error = app.hubError {
+                    Text(error)
+                        .font(.mono(9))
+                        .foregroundStyle(Theme.red)
+                }
             }
         }
     }

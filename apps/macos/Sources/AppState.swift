@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import CoreImage
 import OpenLawyerCore
 
 enum AppSection: String, CaseIterable, Identifiable {
@@ -66,6 +68,12 @@ final class AppState: ObservableObject {
     @Published var showAddRecipe = false
     @Published var runRecipe: Recipe?
 
+    @Published var hubRunning = false
+    @Published var hubURL = ""
+    @Published var hubToken = ""
+    @Published var hubQR: NSImage?
+    @Published var hubError: String?
+
     let store: Store
     let orchestrator: Orchestrator
     let dbPath: String
@@ -87,6 +95,67 @@ final class AppState: ObservableObject {
         if brief == nil {
             brief = BriefBuilder.build(store: loadedStore, settings: settings)
         }
+
+        startHub()
+
+        NotificationCenter.default.addObserver(
+            forName: .openLawyerDataChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.reload()
+        }
+    }
+
+    // MARK: - Hub
+
+    func startHub() {
+        do {
+            let info = try HubServer.shared.start(store: store)
+            hubToken = info.token
+            let saved = UserDefaults.standard.string(forKey: "hubURL") ?? ""
+            hubURL = saved.isEmpty ? info.url : saved
+            hubRunning = true
+            hubError = nil
+            refreshQRCode()
+        } catch {
+            hubRunning = false
+            hubError = error.localizedDescription
+        }
+    }
+
+    func stopHub() {
+        HubServer.shared.stop()
+        hubRunning = false
+        hubQR = nil
+        toast = "Hub 服务已停止"
+    }
+
+    func updateHubURL() {
+        let trimmed = hubURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        UserDefaults.standard.set(trimmed, forKey: "hubURL")
+        refreshQRCode()
+        toast = "Hub 地址已更新"
+    }
+
+    func refreshQRCode() {
+        guard !hubToken.isEmpty else { return }
+        let encodedURL = hubURL.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? hubURL
+        let payload = "openlawyer://pair?url=\(encodedURL)&token=\(hubToken)"
+        hubQR = Self.makeQRCode(payload)
+    }
+
+    static func makeQRCode(_ string: String) -> NSImage? {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(Data(string.utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        let representation = NSCIImageRep(ciImage: scaled)
+        let image = NSImage(size: representation.size)
+        image.addRepresentation(representation)
+        return image
     }
 
     // MARK: - Loading

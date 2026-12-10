@@ -36,6 +36,35 @@ struct MobileSettings: View {
                 }
                 .listRowBackground(MTheme.panel)
 
+                Section("连接 Hub") {
+                    TextField("Hub 地址", text: $state.hubURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    SecureField("配对令牌", text: $state.hubToken)
+
+                    HStack {
+                        Button(state.hubConnected ? "断开" : "连接") {
+                            state.hubConnected ? state.disconnectHub() : state.connectHub()
+                        }
+                        Spacer()
+                        Text(state.hubStatus)
+                            .font(.mono(9))
+                            .foregroundStyle(state.hubConnected ? MTheme.green : MTheme.muted)
+                    }
+
+                    if state.hubConnected {
+                        Button("从 Hub 重新同步") {
+                            Task { await state.refreshFromHub() }
+                        }
+                    }
+
+                    Text("在 Mac 的 设置 → Hub 服务 中查看地址与令牌。手机与 Mac 需在同一 Tailscale 网络或局域网。")
+                        .font(.system(size: 10))
+                        .foregroundStyle(MTheme.muted)
+                }
+                .listRowBackground(MTheme.panel)
+
                 Section("自动化") {
                     Toggle("新媒体发布通道", isOn: $state.settings.autoPublish)
                     Stepper(value: $state.settings.dailyIntelLimit, in: 1...20) {

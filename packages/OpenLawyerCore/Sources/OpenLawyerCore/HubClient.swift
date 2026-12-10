@@ -1,0 +1,94 @@
+import Foundation
+
+public enum HubError: Error, LocalizedError {
+    case invalidURL
+    case http(Int, String)
+    case decoding
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidURL: return "Hub 地址格式不正确"
+        case .http(let code, let message): return "Hub 返回 \(code)：\(message)"
+        case .decoding: return "Hub 响应解析失败"
+        }
+    }
+}
+
+public struct HubClient: Sendable {
+    public let baseURL: URL
+    public let token: String
+
+    public init?(baseURL: String, token: String) {
+        var trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasSuffix("/") { trimmed.removeLast() }
+        guard !trimmed.isEmpty, let url = URL(string: trimmed) else { return nil }
+        self.baseURL = url
+        self.token = token
+    }
+
+    public func bootstrap() async throws -> BootstrapPayload {
+        try await get("/api/bootstrap", as: BootstrapPayload.self)
+    }
+
+    public func send(text: String, messageId: String? = nil) async throws -> ChatResponse {
+        try await post("/api/messages", body: ChatRequest(text: text, messageId: messageId), as: ChatResponse.self)
+    }
+    public func decide(approvalId: String, status: String) async throws {
+        _ = try await post(
+            "/api/approvals/\(approvalId)/decide",
+            body: DecisionRequest(status: status),
+            as: EmptyResponse.self
+        )
+    }
+
+    public func addContact(_ contact: Contact) async throws {
+        _ = try await post("/api/contacts", body: contact, as: Contact.self)
+    }
+
+    public func runRecipe(id: String, inputs: [String: String]) async throws -> RecipeRunResponse {
+        try await post("/api/recipes/\(id)/run", body: RecipeRunRequest(inputs: inputs), as: RecipeRunResponse.self)
+    }
+
+    public func health() async throws -> Bool {
+        struct Health: Decodable { let ok: Bool }
+        let health = try await get("/api/health", as: Health.self)
+        return health.ok
+    }
+
+    // MARK: - Transport
+
+    private func get<T: Decodable>(_ path: String, as type: T.Type) async throws -> T {
+        try await request(path: path, method: "GET", body: nil, as: type)
+    }
+
+    private func post<B: Encodable, T: Decodable>(_ path: String, body: B, as type: T.Type) async throws -> T {
+        let data = try JSONEncoder().encode(body)
+        return try await request(path: path, method: "POST", body: data, as: type)
+    }
+
+    private func request<T: Decodable>(path: String, method: String, body: Data?, as type: T.Type) async throws -> T {
+        guard let url = URL(string: path, relativeTo: baseURL) else { throw HubError.invalidURL }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 120
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.httpBody = body
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw HubError.decoding }
+        guard (200..<300).contains(http.statusCode) else {
+            let message = String(data: data, encoding: .utf8) ?? ""
+            throw HubError.http(http.statusCode, message)
+        }
+        guard let decoded = try? JSONDecoder().decode(T.self, from: data) else {
+            throw HubError.decoding
+        }
+        return decoded
+    }
+}
+
+public struct EmptyResponse: Codable, Sendable {
+    public init() {}
+}

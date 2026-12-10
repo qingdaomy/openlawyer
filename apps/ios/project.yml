@@ -26,6 +26,9 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UIUserInterfaceStyle: Dark
+        NSLocalNetworkUsageDescription: "连接你本机的 OpenLawyer Hub，数据不经过第三方服务器。"
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.openlawyer.ios
