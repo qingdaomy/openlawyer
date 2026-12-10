@@ -19,7 +19,16 @@ struct ChatView: View {
 
         let text = last.text
 
-        if text.contains("可拍") {
+        if text.contains("替换") && text.contains("各出") {
+            return ["替换", "各出一条", "先不出这条"]
+        }
+        if text.contains("审片") && (text.contains("确认") || text.contains("通过")) {
+            return ["审片通过", "重做", "先不发布"]
+        }
+        if text.contains("发布") && (text.contains("确认") || text.contains("排发布")) {
+            return ["确认发布", "稍后发布", "先不发布"]
+        }
+        if text.contains("可拍") && !text.contains("收到") {
             return ["可拍", "再改一版", "先不拍"]
         }
         if let phrase = quotedReplyPhrase(in: text) {
