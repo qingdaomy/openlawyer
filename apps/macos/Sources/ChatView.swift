@@ -124,7 +124,7 @@ struct ChatView: View {
     @ViewBuilder
     private func messageRow(_ message: ChatMessage) -> some View {
         if message.role == "user" {
-            HStack {
+            HStack(spacing: 8) {
                 Spacer(minLength: 80)
                 Text(message.text)
                     .font(.system(size: 12.5))
@@ -141,6 +141,8 @@ struct ChatView: View {
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
                             .stroke(Theme.accent.opacity(0.22), lineWidth: 1)
                     )
+
+                lawyerAvatar
             }
         } else {
             HStack(alignment: .top, spacing: 10) {
@@ -187,6 +189,27 @@ struct ChatView: View {
                     }
                 }
                 Spacer(minLength: 60)
+            }
+        }
+    }
+
+    private var lawyerAvatar: some View {
+        Group {
+            if let avatar = ProfileStore.loadAvatar() {
+                Image(nsImage: avatar)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 26, height: 26)
+                    .clipShape(Circle())
+            } else {
+                Circle()
+                    .fill(Theme.panelAlt)
+                    .frame(width: 26, height: 26)
+                    .overlay(
+                        Image(systemName: "person")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.muted)
+                    )
             }
         }
     }
