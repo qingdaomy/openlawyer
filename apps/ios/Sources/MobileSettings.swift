@@ -9,8 +9,7 @@ struct MobileSettings: View {
     @State private var bindings: [String: SocialBinding] = SocialBindingStore.all()
 
     var body: some View {
-        NavigationStack {
-            Form {
+        Form {
                 Section("个人资料") {
                     TextField("称呼", text: $state.settings.lawyerName)
                     TextField("律所 / 团队", text: $state.settings.firmName)
@@ -157,12 +156,10 @@ struct MobileSettings: View {
                 }
             }
 
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("保存") { state.saveSettings() }
-                }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("保存") { state.saveSettings() }
             }
         }
     }
-
 }

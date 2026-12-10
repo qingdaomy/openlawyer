@@ -6,6 +6,7 @@ struct InspectorView: View {
     @EnvironmentObject var app: AppState
     @State private var showEmail = false
     @State private var showActivity = false
+    @State private var showProposal = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -37,6 +38,12 @@ struct InspectorView: View {
         .sheet(isPresented: $showActivity) {
             if let contact = app.selectedContact {
                 AddClientActivitySheet(contact: contact)
+                    .environmentObject(app)
+            }
+        }
+        .sheet(isPresented: $showProposal) {
+            if let contact = app.selectedContact {
+                ClientProposalSheet(contact: contact)
                     .environmentObject(app)
             }
         }
@@ -109,6 +116,9 @@ struct InspectorView: View {
                     Button("发送邮件") { showEmail = true }
                         .buttonStyle(PrimaryButtonStyle())
                         .disabled(contact.email.isEmpty)
+
+                    Button("方案") { showProposal = true }
+                        .buttonStyle(GhostButtonStyle())
 
                     Button("记录") { showActivity = true }
                         .buttonStyle(GhostButtonStyle())

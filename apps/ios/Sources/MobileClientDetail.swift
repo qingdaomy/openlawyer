@@ -27,6 +27,20 @@ struct MobileClientDetail: View {
             }
             .listRowBackground(MTheme.panel)
 
+            Section("快捷指令") {
+                Button {
+                    send("给客户\(contact.name)生成一份法律服务方案，先了解需求并给出服务目标、服务内容、交付物、响应机制、报价和下一步。")
+                } label: {
+                    Label("生成客户方案", systemImage: "doc.text.magnifyingglass")
+                }
+                Button {
+                    send("帮我跟进客户\(contact.name)：梳理最近沟通、待办事项和下一步回访建议。")
+                } label: {
+                    Label("跟进与回访", systemImage: "phone.arrow.up.right")
+                }
+            }
+            .listRowBackground(MTheme.panel)
+
             Section("服务日志") {
                 if loading && activities.isEmpty {
                     HStack {
@@ -99,6 +113,11 @@ struct MobileClientDetail: View {
         case "court": return "building.columns"
         default: return "note.text"
         }
+    }
+
+    private func send(_ text: String) {
+        state.send(text, contactId: contact.id)
+        state.tab = .chat
     }
 
     private func load() async {

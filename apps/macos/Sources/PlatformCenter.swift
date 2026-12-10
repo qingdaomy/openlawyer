@@ -1,0 +1,389 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+import OpenLawyerCore
+
+enum PlatformTarget: String, CaseIterable, Identifiable {
+    case douyin
+    case wechat
+    case xiaohongshu
+    case kuaishou
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .douyin: return "抖音"
+        case .wechat: return "视频号"
+        case .xiaohongshu: return "小红书"
+        case .kuaishou: return "快手"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .douyin: return "music.note"
+        case .wechat: return "play.rectangle"
+        case .xiaohongshu: return "book.closed"
+        case .kuaishou: return "bolt"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .douyin: return Theme.green
+        case .wechat: return Theme.green
+        case .xiaohongshu: return Theme.red
+        case .kuaishou: return Theme.amber
+        }
+    }
+
+    var creatorURL: String {
+        switch self {
+        case .douyin: return "https://creator.douyin.com/creator-micro/content/upload"
+        case .wechat: return "https://channels.weixin.qq.com/platform/post/create"
+        case .xiaohongshu: return "https://creator.xiaohongshu.com/publish/publish?source=official"
+        case .kuaishou: return "https://cp.kuaishou.com/article/publish/video"
+        }
+    }
+
+    var adapterKey: String? {
+        switch self {
+        case .wechat: return "wechat"
+        case .xiaohongshu: return "xiaohongshu"
+        case .kuaishou: return "kuaishou"
+        case .douyin: return nil
+        }
+    }
+}
+
+enum PlatformAdapter {
+    static func scriptURL() -> URL {
+        URL(fileURLWithPath: "/Users/Apple/Desktop/OpenLawyer/tools/publisher/multi-publish.mjs")
+    }
+
+    static func run(arguments: [String]) -> (code: Int32, output: String) {
+        guard let key = arguments.first else { return (1, "缺少平台参数") }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["node", scriptURL().path] + arguments
+        process.currentDirectoryURL = scriptURL().deletingLastPathComponent()
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (environment["PATH"] ?? "/usr/bin:/bin")
+        process.environment = environment
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do {
+            try process.run()
+            process.waitUntilExit()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            return (process.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+        } catch {
+            return (1, error.localizedDescription)
+        }
+    }
+
+    static func check(_ target: PlatformTarget) async -> String {
+        guard let key = target.adapterKey else { return "抖音请使用官方授权或浏览器接管登录" }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = run(arguments: ["--platform", key, "--check"])
+                continuation.resume(returning: result.output)
+            }
+        }
+    }
+
+    static func publish(
+        _ target: PlatformTarget,
+        video: String,
+        title: String,
+        desc: String,
+        confirm: Bool
+    ) async -> (ok: Bool, message: String) {
+        guard let key = target.adapterKey else {
+            return (false, "抖音请走现有发布通道")
+        }
+        var args = ["--platform", key]
+        if !video.isEmpty { args += ["--video", video] }
+        if !title.isEmpty { args += ["--title", title] }
+        if !desc.isEmpty { args += ["--desc", desc] }
+        if confirm { args.append("--confirm") }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = run(arguments: args)
+                let ok = result.code == 0
+                continuation.resume(returning: (ok, result.output))
+            }
+        }
+    }
+}
+
+struct PlatformBindSheet: View {
+    let target: PlatformTarget
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var status = ""
+    @State private var checking = false
+    @State private var manualHandle = ""
+    @State private var bound = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("绑定\(target.name)")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                    Text("与抖音一致：独立浏览器会话 + 人工确认发布")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                Button("关闭") { dismiss() }
+                    .buttonStyle(GhostButtonStyle())
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("步骤")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Text("1. 打开\(target.name)创作者中心，在 Edge 里完成扫码登录。\n2. 回到这里点「检测浏览器」，确认已进入创作者后台。\n3. 标记绑定后即可用于多平台发布草稿。")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Theme.secondary)
+                    .lineSpacing(4)
+
+                HStack(spacing: 8) {
+                    Button("打开创作者中心") {
+                        if let url = URL(string: target.creatorURL) {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(GhostButtonStyle())
+
+                    Button(checking ? "检测中…" : "检测浏览器") {
+                        checking = true
+                        Task {
+                            status = await PlatformAdapter.check(target)
+                            checking = false
+                        }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(checking)
+                }
+
+                if !status.isEmpty {
+                    ScrollView {
+                        Text(status)
+                            .font(.mono(9))
+                            .foregroundStyle(status.contains("login_required") ? Theme.amber : Theme.secondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 100)
+                    .padding(8)
+                    .background(Theme.panelAlt)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+            }
+            .panel(padding: 13)
+
+            if bound {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Theme.green)
+                    Text("已绑定 · 浏览器会话")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.green)
+                    Spacer()
+                    Button("解除绑定") {
+                        SocialBindingStore.remove(target.rawValue)
+                        bound = false
+                    }
+                    .buttonStyle(DangerButtonStyle())
+                }
+            } else {
+                HStack(spacing: 8) {
+                    TextField("账号昵称（用于记录）", text: $manualHandle)
+                        .textFieldStyle(.roundedBorder)
+                    Button("我已在浏览器登录，标记绑定") {
+                        SocialBindingStore.set(SocialBinding(
+                            platform: target.rawValue,
+                            handle: manualHandle.isEmpty ? "\(target.name)账号" : manualHandle
+                        ))
+                        bound = true
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                }
+            }
+
+            Text("说明：平台登录与验证必须由律师本人完成，OpenLawyer 不保存账号密码。正式发布前仍需人工确认。")
+                .font(.system(size: 9.5))
+                .foregroundStyle(Theme.muted)
+        }
+        .padding(20)
+        .frame(width: 640)
+        .background(Theme.bg)
+        .onAppear {
+            bound = SocialBindingStore.all()[target.rawValue] != nil
+        }
+    }
+}
+
+struct MultiPlatformPublishSheet: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var videoPath = ""
+    @State private var title = ""
+    @State private var desc = ""
+    @State private var selected: Set<PlatformTarget> = [.douyin]
+    @State private var status: [PlatformTarget: String] = [:]
+    @State private var running = false
+    @State private var showPicker = false
+
+    private var bindings: [String: SocialBinding] { SocialBindingStore.all() }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("多平台发布")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                    Text("同一份成片，分别填写各平台草稿，确认后再发布")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                Button("关闭") { dismiss() }
+                    .buttonStyle(GhostButtonStyle())
+            }
+
+            HStack(spacing: 8) {
+                TextField("成片路径", text: $videoPath)
+                    .textFieldStyle(.roundedBorder)
+                Button("选择视频") { showPicker = true }
+                    .buttonStyle(GhostButtonStyle())
+            }
+
+            TextField("标题", text: $title)
+                .textFieldStyle(.roundedBorder)
+            TextField("简介 / 话题", text: $desc, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(2...4)
+
+            HStack(spacing: 8) {
+                ForEach(PlatformTarget.allCases) { platform in
+                    Button {
+                        if selected.contains(platform) { selected.remove(platform) }
+                        else { selected.insert(platform) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: platform.symbol)
+                            Text(platform.name)
+                            if bindings[platform.rawValue] == nil {
+                                Text("未绑定")
+                                    .font(.mono(8))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(selected.contains(platform) ? platform.tint.opacity(0.18) : Theme.panel)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(selected.contains(platform) ? platform.tint.opacity(0.45) : Theme.border, lineWidth: 1)
+                        )
+                        .foregroundStyle(selected.contains(platform) ? Theme.text : Theme.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if !status.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(PlatformTarget.allCases.filter { status[$0] != nil }) { platform in
+                            HStack(alignment: .top, spacing: 7) {
+                                Text(platform.name)
+                                    .font(.mono(9))
+                                    .foregroundStyle(platform.tint)
+                                    .frame(width: 40, alignment: .leading)
+                                Text(status[platform] ?? "")
+                                    .font(.mono(8))
+                                    .foregroundStyle(Theme.secondary)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                    .padding(9)
+                }
+                .frame(maxHeight: 160)
+                .background(Theme.panelAlt)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            HStack {
+                Text("抖音走现有官方/浏览器通道；其他平台默认只填草稿并截图。")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Theme.muted)
+                Spacer()
+                Button("生成草稿") { run(confirm: false) }
+                    .buttonStyle(GhostButtonStyle())
+                    .disabled(running || selected.isEmpty)
+                Button("确认发布") { run(confirm: true) }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(running || selected.isEmpty || videoPath.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 720, height: 540)
+        .background(Theme.bg)
+        .onAppear {
+            if videoPath.isEmpty {
+                videoPath = app.messages.last(where: { $0.mediaKind == "video" })?.mediaPath ?? ""
+            }
+            if title.isEmpty {
+                title = "律师普法 · \(Date().formatted(date: .numeric, time: .omitted))"
+            }
+        }
+        .fileImporter(
+            isPresented: $showPicker,
+            allowedContentTypes: [.movie, .mpeg4Movie],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                videoPath = url.path
+            }
+        }
+    }
+
+    private func run(confirm: Bool) {
+        running = true
+        status = [:]
+        let targets = Array(selected)
+        Task {
+            for target in targets {
+                if target == .douyin {
+                    status[target] = "抖音请使用现有发布流程（官方 OAuth + 浏览器接管）。"
+                    continue
+                }
+                status[target] = confirm ? "正在发布…" : "正在填写草稿…"
+                let result = await PlatformAdapter.publish(
+                    target,
+                    video: videoPath,
+                    title: title,
+                    desc: desc,
+                    confirm: confirm
+                )
+                status[target] = result.message
+            }
+            running = false
+        }
+    }
+}

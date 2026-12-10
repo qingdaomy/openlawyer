@@ -1,0 +1,220 @@
+// 多平台发布适配器：抖音之外的视频号、小红书、快手。
+// 使用与抖音相同的 Edge + CDP 会话，不保存账号密码。
+//
+// 用法：
+//   node multi-publish.mjs --platform xiaohongshu --dry-run
+//   node multi-publish.mjs --platform wechat --check
+//   node multi-publish.mjs --platform kuaishou --video /path/a.mp4 --title "标题" --desc "描述"
+//   加 --confirm 才会点击最终发布；默认只填写并截图，等待律师确认。
+import { chromium } from 'playwright-core';
+import fs from 'fs';
+
+const configs = {
+  xiaohongshu: {
+    name: '小红书',
+    creator: 'https://creator.xiaohongshu.com/publish/publish?source=official',
+    match: 'creator.xiaohongshu.com',
+    titleSelectors: [
+      'input[placeholder*="填写标题"]',
+      'input[placeholder*="标题"]',
+      'textarea[placeholder*="标题"]'
+    ],
+    descSelectors: ['div[contenteditable="true"]', 'textarea[placeholder*="正文"]'],
+    publishNames: ['发布', '发布笔记'],
+    loginHints: ['扫码登录', '登录后发布', '手机号登录']
+  },
+  wechat: {
+    name: '视频号',
+    creator: 'https://channels.weixin.qq.com/platform/post/create',
+    match: 'channels.weixin.qq.com',
+    titleSelectors: ['input[placeholder*="描述"]', 'textarea[placeholder*="描述"]'],
+    descSelectors: ['div[contenteditable="true"]', 'textarea[placeholder*="描述"]'],
+    publishNames: ['发表', '发布'],
+    loginHints: ['微信扫码登录', '扫码登录']
+  },
+  kuaishou: {
+    name: '快手',
+    creator: 'https://cp.kuaishou.com/article/publish/video',
+    match: 'cp.kuaishou.com',
+    titleSelectors: ['input[placeholder*="标题"]'],
+    descSelectors: ['div[contenteditable="true"]', 'textarea[placeholder*="描述"]'],
+    publishNames: ['发布', '立即发布'],
+    loginHints: ['扫码登录', '登录']
+  }
+};
+
+function parseArgs(argv) {
+  const out = { confirm: false, dryRun: false, check: false };
+  for (let i = 0; i < argv.length; i++) {
+    const key = argv[i];
+    if (key === '--confirm') out.confirm = true;
+    else if (key === '--dry-run') out.dryRun = true;
+    else if (key === '--check') out.check = true;
+    else if (key.startsWith('--')) {
+      out[key.slice(2)] = argv[i + 1];
+      i++;
+    }
+  }
+  return out;
+}
+
+const args = parseArgs(process.argv.slice(2));
+const platform = configs[args.platform];
+if (!platform) {
+  console.error(JSON.stringify({ ok: false, error: 'unknown platform', platforms: Object.keys(configs) }));
+  process.exit(2);
+}
+
+if (args.dryRun) {
+  console.log(JSON.stringify({
+    ok: true,
+    platform: args.platform,
+    name: platform.name,
+    creator: platform.creator,
+    hasVideo: Boolean(args.video),
+    confirm: args.confirm
+  }, null, 2));
+  process.exit(0);
+}
+
+if (args.video && !fs.existsSync(args.video)) {
+  console.error(JSON.stringify({ ok: false, error: `video not found: ${args.video}` }));
+  process.exit(2);
+}
+
+let browser;
+try {
+  browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
+} catch (error) {
+  console.error(JSON.stringify({ ok: false, error: 'CDP unavailable', detail: String(error) }));
+  process.exit(3);
+}
+
+const contexts = browser.contexts();
+const context = contexts[0];
+if (!context) {
+  console.error(JSON.stringify({ ok: false, error: 'no browser context' }));
+  process.exit(3);
+}
+
+let page = context.pages().find(p => p.url().includes(platform.match));
+if (!page) {
+  page = await context.newPage();
+  await page.goto(platform.creator, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+}
+await page.bringToFront();
+await page.waitForTimeout(1500);
+
+const pageText = await page.locator('body').innerText().catch(() => '');
+const url = page.url();
+const looksLoggedOut =
+  url.includes('/login') ||
+  url.includes('login.html') ||
+  platform.loginHints.some(hint => pageText.includes(hint)) ||
+  pageText.includes('扫码登录');
+
+if (args.check) {
+  console.log(JSON.stringify({
+    ok: true,
+    platform: args.platform,
+    name: platform.name,
+    url,
+    title: await page.title().catch(() => ''),
+    pageFound: true,
+    looksLoggedOut
+  }, null, 2));
+  process.exit(0);
+}
+
+if (looksLoggedOut) {
+  console.error(JSON.stringify({
+    ok: false,
+    error: 'login_required',
+    platform: args.platform,
+    hint: '请在打开的浏览器中完成扫码/登录后重试',
+    url
+  }));
+  process.exit(4);
+}
+
+async function firstVisible(selectors) {
+  for (const selector of selectors) {
+    const locator = page.locator(selector).first();
+    if (await locator.count().catch(() => 0)) {
+      if (await locator.isVisible().catch(() => false)) return locator;
+    }
+  }
+  return null;
+}
+
+// 上传视频
+if (args.video) {
+  const fileInput = page.locator('input[type="file"]').first();
+  if (await fileInput.count().catch(() => 0)) {
+    await fileInput.setInputFiles(args.video);
+    console.log(JSON.stringify({ step: 'uploaded', platform: args.platform }));
+  } else {
+    console.error(JSON.stringify({ ok: false, error: 'file_input_not_found', url: page.url() }));
+    process.exit(5);
+  }
+  await page.waitForTimeout(8000);
+}
+
+const title = args.title || '';
+const desc = args.desc || '';
+const titleInput = await firstVisible(platform.titleSelectors);
+if (titleInput && title) {
+  await titleInput.fill(title).catch(async () => {
+    await titleInput.click();
+    await page.keyboard.type(title, { delay: 8 });
+  });
+  console.log(JSON.stringify({ step: 'title_filled' }));
+}
+
+const descInput = await firstVisible(platform.descSelectors);
+if (descInput && desc) {
+  await descInput.click().catch(() => {});
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A').catch(() => {});
+  await page.keyboard.type(desc, { delay: 5 });
+  console.log(JSON.stringify({ step: 'description_filled' }));
+}
+
+const screenshot = `/tmp/openlawyer-${args.platform}-${Date.now()}.png`;
+await page.screenshot({ path: screenshot, fullPage: true }).catch(() => {});
+console.log(JSON.stringify({ step: 'screenshot', path: screenshot }));
+
+if (!args.confirm) {
+  console.log(JSON.stringify({
+    ok: true,
+    mode: 'draft_only',
+    platform: args.platform,
+    message: '已填写并截图，等待律师确认后加 --confirm 发布'
+  }));
+  process.exit(0);
+}
+
+let published = false;
+for (const name of platform.publishNames) {
+  const button = page.getByRole('button', { name, exact: true }).first();
+  if (await button.count().catch(() => 0)) {
+    await button.click().catch(() => {});
+    published = true;
+    break;
+  }
+}
+if (!published) {
+  console.error(JSON.stringify({ ok: false, error: 'publish_button_not_found', url: page.url() }));
+  process.exit(6);
+}
+
+await page.waitForTimeout(2500);
+for (const text of ['确认发布', '确定', '继续发布', '发表']) {
+  const button = page.getByText(text, { exact: true }).first();
+  if (await button.count().catch(() => 0)) {
+    await button.click({ timeout: 1500 }).catch(() => {});
+  }
+}
+await page.waitForTimeout(6000);
+await page.screenshot({ path: `/tmp/openlawyer-${args.platform}-published.png`, fullPage: true }).catch(() => {});
+console.log(JSON.stringify({ ok: true, mode: 'published', platform: args.platform, url: page.url() }));
+process.exit(0);

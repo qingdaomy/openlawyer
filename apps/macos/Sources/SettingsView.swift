@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var practiceAreas = PracticeAreaStore.load()
     @State private var avatar = ProfileStore.loadAvatar()
     @State private var showDouyin = false
+    @State private var platformToBind: PlatformTarget?
     @State private var bindings: [String: SocialBinding] = SocialBindingStore.all()
     @State private var emailAccount = EmailAccountStore.load() ?? EmailAccount()
     @State private var emailStatus = ""
@@ -46,6 +47,11 @@ struct SettingsView: View {
             DouyinBindSheet(existing: bindings["douyin"]) {
                 bindings = SocialBindingStore.all()
             }
+        }
+        .sheet(item: $platformToBind) { platform in
+            PlatformBindSheet(target: platform)
+                .environmentObject(app)
+                .onDisappear { bindings = SocialBindingStore.all() }
         }
     }
 
@@ -233,14 +239,20 @@ struct SettingsView: View {
                     ) { showDouyin = true }
 
                     PlatformTile(name: "视频号", symbol: "play.rectangle", tint: Theme.green,
-                                 bound: false, enabled: false) {}
+                                 bound: bindings["wechat"] != nil, enabled: true) {
+                        platformToBind = .wechat
+                    }
                     PlatformTile(name: "小红书", symbol: "book.closed", tint: Theme.red,
-                                 bound: false, enabled: false) {}
+                                 bound: bindings["xiaohongshu"] != nil, enabled: true) {
+                        platformToBind = .xiaohongshu
+                    }
                     PlatformTile(name: "快手", symbol: "bolt", tint: Theme.amber,
-                                 bound: false, enabled: false) {}
+                                 bound: bindings["kuaishou"] != nil, enabled: true) {
+                        platformToBind = .kuaishou
+                    }
                 }
 
-                Text("每个平台独立绑定。已绑定显示品牌色，未绑定为灰色；其余平台将在后续版本开放。")
+                Text("每个平台独立绑定。登录和验证由律师本人在浏览器完成；正式发布仍需人工确认。")
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)

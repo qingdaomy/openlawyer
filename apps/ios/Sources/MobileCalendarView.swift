@@ -57,7 +57,6 @@ struct MobileCalendarView: View {
         .background(MTheme.bg)
         .navigationTitle("日历")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button("今天") {

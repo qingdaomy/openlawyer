@@ -3,6 +3,9 @@ import OpenLawyerCore
 
 struct ContentHubViewContent: View {
     @EnvironmentObject var app: AppState
+    @State private var platformToBind: PlatformTarget?
+    @State private var showMultiPublish = false
+    @State private var bindings: [String: SocialBinding] = SocialBindingStore.all()
 
     private let steps: [(time: String, title: String, state: String, tint: Color)] = [
         ("07:30", "抓取热点与法规动态", "已完成", Theme.green),
@@ -36,43 +39,63 @@ struct ContentHubViewContent: View {
 
     private var platformRow: some View {
         HStack(spacing: 10) {
-            platformCard(name: "抖音", symbol: "music.note", tint: Theme.green, status: "已连接")
-            platformCard(name: "视频号", symbol: "play.rectangle", tint: Theme.muted, status: "待接入")
-            platformCard(name: "小红书", symbol: "book.closed", tint: Theme.muted, status: "待接入")
-            platformCard(name: "快手", symbol: "bolt", tint: Theme.muted, status: "待接入")
+            ForEach(PlatformTarget.allCases) { platform in
+                platformCard(platform)
+            }
+            Button("多平台发布") { showMultiPublish = true }
+                .buttonStyle(GhostButtonStyle())
+        }
+        .sheet(item: $platformToBind) { platform in
+            PlatformBindSheet(target: platform)
+                .environmentObject(app)
+                .onDisappear { bindings = SocialBindingStore.all() }
+        }
+        .sheet(isPresented: $showMultiPublish) {
+            MultiPlatformPublishSheet()
+                .environmentObject(app)
         }
     }
 
-    private func platformCard(name: String, symbol: String, tint: Color, status: String) -> some View {
-        HStack(spacing: 9) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(tint.opacity(0.12))
-                .frame(width: 32, height: 32)
-                .overlay(
-                    Image(systemName: symbol)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(tint)
-                )
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Theme.text)
-                Text(status)
-                    .font(.mono(8))
-                    .foregroundStyle(status == "已连接" ? Theme.green : Theme.muted)
+    private func platformCard(_ platform: PlatformTarget) -> some View {
+        let bound = bindings[platform.rawValue] != nil
+        return Button {
+            if platform == .douyin {
+                app.section = .settings
+            } else {
+                platformToBind = platform
             }
-            Spacer(minLength: 4)
+        } label: {
+            HStack(spacing: 9) {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(platform.tint.opacity(bound ? 0.16 : 0.08))
+                    .frame(width: 32, height: 32)
+                    .overlay(
+                        Image(systemName: platform.symbol)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(bound ? platform.tint : Theme.muted)
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(platform.name)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text(bound ? "已绑定" : "待绑定")
+                        .font(.mono(8))
+                        .foregroundStyle(bound ? platform.tint : Theme.muted)
+                }
+                Spacer(minLength: 4)
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Theme.panel)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(bound ? platform.tint.opacity(0.3) : Theme.border, lineWidth: 1)
+            )
         }
-        .padding(9)
-        .frame(maxWidth: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Theme.panel)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Theme.border, lineWidth: 1)
-        )
+        .buttonStyle(.plain)
     }
 
     private var publishedSection: some View {
@@ -185,10 +208,11 @@ struct ContentHubViewContent: View {
             }
 
             VStack(alignment: .leading, spacing: 7) {
-                accountRow("平台", "抖音")
-                accountRow("今日剩余", "3 条")
-                accountRow("会话有效期", "43 天")
-                accountRow("后端", "自动选择")
+                accountRow("平台", "\(bindings.count) / 4 已绑定")
+                accountRow("抖音", bindings["douyin"] == nil ? "未绑定" : "已绑定")
+                accountRow("视频号", bindings["wechat"] == nil ? "未绑定" : "已绑定")
+                accountRow("小红书", bindings["xiaohongshu"] == nil ? "未绑定" : "已绑定")
+                accountRow("快手", bindings["kuaishou"] == nil ? "未绑定" : "已绑定")
             }
 
             Text("发布前会先给你预览。账号受限时会自动暂停并提醒，不会静默重试。")

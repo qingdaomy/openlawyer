@@ -31,13 +31,16 @@ struct MobileRootView: View {
                     .tabItem { Label("客户", systemImage: "person.2") }
                     .tag(MobileTab.clients)
 
-                MobileContracts()
-                    .tabItem { Label("合同", systemImage: "doc.text") }
-                    .tag(MobileTab.contracts)
+                NavigationStack {
+                    MobileCalendarView()
+                        .environmentObject(state)
+                }
+                .tabItem { Label("日历", systemImage: "calendar") }
+                .tag(MobileTab.calendar)
 
-                MobileSettings()
-                    .tabItem { Label("设置", systemImage: "gearshape") }
-                    .tag(MobileTab.settings)
+                MobileMe()
+                    .tabItem { Label("我的", systemImage: "person.crop.circle") }
+                    .tag(MobileTab.me)
             }
             .tint(MTheme.accent)
 

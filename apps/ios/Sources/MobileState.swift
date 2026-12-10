@@ -5,8 +5,8 @@ enum MobileTab: Hashable {
     case dashboard
     case chat
     case clients
-    case contracts
-    case settings
+    case calendar
+    case me
 }
 
 @MainActor
@@ -112,7 +112,7 @@ final class MobileState: ObservableObject {
         show(ToastText: "团队设置已保存")
     }
 
-    func send(_ text: String, imageData: Data? = nil) {
+    func send(_ text: String, imageData: Data? = nil, contactId: String? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || imageData != nil, !isThinking else { return }
         isThinking = true
@@ -135,7 +135,8 @@ final class MobileState: ObservableObject {
                         imageBase64: base64,
                         mimeType: mime,
                         assistantId: thread == "group" ? nil : thread,
-                        threadId: thread
+                        threadId: thread,
+                        contactId: contactId
                     )
                     self.messages.append(ChatMessage(
                         id: response.messageId,
@@ -256,7 +257,41 @@ final class MobileState: ObservableObject {
 
     func saveSettings() {
         try? store.saveSettings(settings)
-        show(ToastText: "设置已保存")
+        guard let client = hubClient else {
+            show(ToastText: "设置已保存")
+            return
+        }
+        let snapshot = settings
+        Task {
+            do {
+                let saved = try await client.saveSettings(snapshot)
+                await MainActor.run {
+                    self.settings.lawyerName = saved.lawyerName
+                    self.settings.firmName = saved.firmName
+                    show(ToastText: "设置已同步到 Mac")
+                }
+            } catch {
+                await MainActor.run { show(ToastText: "本机已保存，Mac 同步失败") }
+            }
+        }
+    }
+
+    func renameAssistant(_ assistant: Assistant, name: String) {
+        var updated = assistant
+        updated.name = name
+        try? store.updateAssistant(updated)
+        if let index = assistants.firstIndex(where: { $0.id == assistant.id }) {
+            assistants[index] = updated
+        }
+        guard let client = hubClient else { return }
+        Task {
+            do {
+                _ = try await client.updateAssistant(updated)
+                await MainActor.run { show(ToastText: "助理名字已同步") }
+            } catch {
+                await MainActor.run { show(ToastText: "本机已改名，Mac 同步失败") }
+            }
+        }
     }
 
     func testModel() {

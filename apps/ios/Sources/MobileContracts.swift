@@ -17,9 +17,8 @@ struct MobileContracts: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
                     if !state.hubConnected {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("未连接 Mac Hub")
@@ -76,9 +75,8 @@ struct MobileContracts: View {
             .navigationTitle("合同")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索合同配方")
-            .refreshable { await state.loadContracts() }
-            .onAppear { Task { await state.loadContracts() } }
-        }
+        .refreshable { await state.loadContracts() }
+        .onAppear { Task { await state.loadContracts() } }
         .sheet(item: $active) { template in
             MobileContractDetail(template: template)
                 .environmentObject(state)

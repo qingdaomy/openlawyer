@@ -489,6 +489,39 @@ public final class HubServer {
                                       value: ChatResponse(assistantId: assistant.id, text: reply, messageId: replyMessage.id))
             }
 
+        case ("POST", "/api/assistants/update"):
+            guard let assistant = try? JSONDecoder().decode(Assistant.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            do {
+                try store.updateAssistant(assistant)
+                NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                respondEncodable(connection, status: 200, value: assistant)
+            } catch {
+                respondError(connection, status: 500, message: error.localizedDescription)
+            }
+
+        case ("POST", "/api/settings"):
+            guard var incoming = try? JSONDecoder().decode(AppSettings.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            var current = (try? store.loadSettings()) ?? .default
+            if incoming.apiKey.isEmpty {
+                incoming.apiKey = current.apiKey
+            }
+            if incoming.baseURL.isEmpty { incoming.baseURL = current.baseURL }
+            if incoming.model.isEmpty { incoming.model = current.model }
+            do {
+                try store.saveSettings(incoming)
+                current = incoming
+                NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                respondEncodable(connection, status: 200, value: current)
+            } catch {
+                respondError(connection, status: 500, message: error.localizedDescription)
+            }
+
         case ("POST", "/api/contacts"):
             guard let contact = try? JSONDecoder().decode(Contact.self, from: request.body) else {
                 respondError(connection, status: 400, message: "请求格式错误")

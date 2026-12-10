@@ -88,6 +88,14 @@ public struct HubClient: Sendable {
         return data
     }
 
+    public func updateAssistant(_ assistant: Assistant) async throws -> Assistant {
+        try await post("/api/assistants/update", body: assistant, as: Assistant.self)
+    }
+
+    public func saveSettings(_ settings: AppSettings) async throws -> AppSettings {
+        try await post("/api/settings", body: settings, as: AppSettings.self)
+    }
+
     public func activities(contactId: String) async throws -> [ClientActivity] {
         guard var components = URLComponents(
             url: baseURL.appendingPathComponent("api/activities"),
