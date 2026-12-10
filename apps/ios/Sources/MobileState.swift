@@ -3,7 +3,6 @@ import OpenLawyerCore
 
 enum MobileTab: Hashable {
     case dashboard
-    case team
     case chat
     case clients
     case settings
@@ -15,6 +14,7 @@ final class MobileState: ObservableObject {
     @Published var assistants: [Assistant] = []
     @Published var contacts: [Contact] = []
     @Published var approvals: [Approval] = []
+    @Published var events: [WorkEvent] = []
     @Published var brief: Brief?
     @Published var messages: [ChatMessage] = []
     @Published var settings: AppSettings = .default
@@ -54,6 +54,7 @@ final class MobileState: ObservableObject {
         assistants = (try? store.assistants()) ?? []
         contacts = (try? store.contacts()) ?? []
         approvals = (try? store.approvals()) ?? []
+        events = (try? store.events()) ?? []
         messages = (try? store.messages()) ?? []
         settings = (try? store.loadSettings()) ?? .default
         teamConfigured = (try? store.teamConfigured()) ?? false
@@ -247,6 +248,7 @@ final class MobileState: ObservableObject {
         assistants = payload.assistants
         contacts = payload.contacts
         approvals = payload.approvals
+        events = payload.events
         brief = payload.brief
         messages = payload.messages
         settings.lawyerName = payload.settings.lawyerName

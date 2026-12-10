@@ -21,6 +21,7 @@ public struct BootstrapPayload: Codable, Sendable {
     public var assistants: [Assistant]
     public var contacts: [Contact]
     public var approvals: [Approval]
+    public var events: [WorkEvent]
     public var brief: Brief?
     public var messages: [ChatMessage]
     public var settings: AppSettings
@@ -29,6 +30,7 @@ public struct BootstrapPayload: Codable, Sendable {
         assistants: [Assistant],
         contacts: [Contact],
         approvals: [Approval],
+        events: [WorkEvent],
         brief: Brief?,
         messages: [ChatMessage],
         settings: AppSettings
@@ -36,6 +38,7 @@ public struct BootstrapPayload: Codable, Sendable {
         self.assistants = assistants
         self.contacts = contacts
         self.approvals = approvals
+        self.events = events
         self.brief = brief
         self.messages = messages
         self.settings = settings
@@ -208,6 +211,7 @@ public final class HubServer {
                 assistants: (try? store.assistants()) ?? [],
                 contacts: (try? store.contacts()) ?? [],
                 approvals: (try? store.approvals()) ?? [],
+                events: (try? store.events()) ?? [],
                 brief: brief,
                 messages: (try? store.messages()) ?? [],
                 settings: safeSettings

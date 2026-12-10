@@ -1,85 +1,79 @@
 import SwiftUI
+import UIKit
 import OpenLawyerCore
 
 struct MobileChat: View {
+    let assistant: Assistant
     @EnvironmentObject var state: MobileState
     @State private var input = ""
 
-    private let quickPrompts = [
-        "把张总的材料发过去",
-        "今天讲调岗降薪",
-        "约李娜周四面谈"
-    ]
-
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if let work = state.lastWork {
-                    lastWorkStrip(work)
-                }
+        VStack(spacing: 0) {
+            statusStrip
 
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 14) {
-                            ForEach(state.messages) { message in
-                                row(message)
-                            }
-                            if state.isThinking {
-                                HStack(spacing: 7) {
-                                    ProgressView().controlSize(.small)
-                                    Text("助理正在处理…")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(MTheme.secondary)
-                                }
-                            }
-                            Color.clear.frame(height: 1).id("bottom")
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ForEach(state.messages) { message in
+                            row(message)
                         }
-                        .padding(14)
+                        if state.isThinking {
+                            HStack(spacing: 7) {
+                                ProgressView().controlSize(.small)
+                                Text("\(assistant.name) 正在处理…")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(MTheme.secondary)
+                            }
+                        }
+                        Color.clear.frame(height: 1).id("bottom")
                     }
-                    .onChange(of: state.messages.count) { _, _ in
-                        withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
-                    }
-                    .onChange(of: state.isThinking) { _, _ in
-                        withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
-                    }
-                    .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
+                    .padding(14)
                 }
-
-                composer
+                .onChange(of: state.messages.count) { _, _ in
+                    withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+                .onChange(of: state.isThinking) { _, _ in
+                    withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+                .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
             }
-            .background(MTheme.bg)
-            .navigationTitle("对话")
-            .navigationBarTitleDisplayMode(.inline)
+
+            composer
         }
+        .background(MTheme.bg)
+        .navigationTitle(assistant.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { state.selectedAssistantID = assistant.id }
     }
 
-    private func lastWorkStrip(_ work: (assistant: Assistant?, message: ChatMessage)) -> some View {
+    private var statusStrip: some View {
         HStack(alignment: .top, spacing: 8) {
-            if let assistant = work.assistant {
-                MAvatar(assistant: assistant, size: 22)
-            }
+            MAvatar(assistant: assistant, size: 22)
             VStack(alignment: .leading, spacing: 2) {
-                Text("上一步 · \(work.assistant?.name ?? "助理")")
+                Text("正在做 · \(assistant.currentTask.isEmpty ? "待命中" : assistant.currentTask)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(MTheme.text)
+                    .lineLimit(1)
+                Text("接下来：\(assistant.nextTask.isEmpty ? "等待你的指令" : assistant.nextTask)")
                     .font(.mono(9))
                     .foregroundStyle(MTheme.muted)
-                Text(work.message.text.replacingOccurrences(of: "\n", with: " "))
-                    .font(.system(size: 11))
-                    .foregroundStyle(MTheme.secondary)
-                    .lineLimit(2)
+                    .lineLimit(1)
             }
-            Spacer(minLength: 6)
-            Text(work.message.createdAt.formatted(date: .omitted, time: .shortened))
-                .font(.mono(9))
-                .foregroundStyle(MTheme.muted)
-                .padding(.top, 6)
+            Spacer(minLength: 4)
+            if assistant.trustLevel == .auto {
+                Text("自动")
+                    .font(.mono(8))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(MTheme.green.opacity(0.14)))
+                    .foregroundStyle(MTheme.green)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(MTheme.panel)
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(MTheme.border)
-                .frame(height: 1)
+            Rectangle().fill(MTheme.border).frame(height: 1)
         }
     }
 
@@ -98,14 +92,24 @@ struct MobileChat: View {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(MTheme.accent.opacity(0.17))
                     )
+                    .contextMenu {
+                        Button {
+                            UIPasteboard.general.string = message.text
+                        } label: {
+                            Label("复制", systemImage: "doc.on.doc")
+                        }
+                        ShareLink(item: message.text) {
+                            Label("分享", systemImage: "square.and.arrow.up")
+                        }
+                    }
             }
         } else {
             HStack(alignment: .top, spacing: 8) {
-                if let assistant = assistant(for: message) {
-                    MAvatar(assistant: assistant, size: 24)
+                if let author = state.assistants.first(where: { $0.id == message.assistantId }) {
+                    MAvatar(assistant: author, size: 24)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(assistant(for: message)?.name ?? "助理")
+                    Text(state.assistants.first(where: { $0.id == message.assistantId })?.name ?? "助理")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(MTheme.secondary)
                     Text(message.text)
@@ -122,22 +126,48 @@ struct MobileChat: View {
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .stroke(MTheme.border, lineWidth: 1)
                         )
+                        .contextMenu {
+                            Button {
+                                UIPasteboard.general.string = message.text
+                            } label: {
+                                Label("复制", systemImage: "doc.on.doc")
+                            }
+                            ShareLink(item: message.text) {
+                                Label("分享", systemImage: "square.and.arrow.up")
+                            }
+                        }
                 }
                 Spacer(minLength: 30)
             }
         }
     }
 
-    private func assistant(for message: ChatMessage) -> Assistant? {
-        guard let id = message.assistantId else { return nil }
-        return state.assistants.first { $0.id == id }
+    private var quickReplies: [String] {
+        let last = state.messages.last(where: { $0.role == "assistant" })?.text ?? ""
+        if last.contains("审批") || last.contains("预览") || last.contains("确认") {
+            return ["先预览", "批准", "驳回"]
+        }
+        switch assistant.roleKey {
+        case "content":
+            return ["换一个选题", "直接出文案", "再给 3 个"]
+        case "client":
+            return ["看客户详情", "先预览", "发跟进消息"]
+        case "document":
+            return ["直接出稿", "换成律师函", "检查法条"]
+        case "schedule":
+            return ["排到明天", "加一个提醒", "看本周"]
+        case "intel":
+            return ["转成选题", "继续跟踪", "只看官方的"]
+        default:
+            return ["先做第一步", "帮我拆解", "看今日待办"]
+        }
     }
 
     private var composer: some View {
         VStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
-                    ForEach(quickPrompts, id: \.self) { prompt in
+                    ForEach(quickReplies, id: \.self) { prompt in
                         Button(prompt) { state.send(prompt) }
                             .font(.system(size: 11))
                             .foregroundStyle(MTheme.secondary)
@@ -152,7 +182,7 @@ struct MobileChat: View {
             }
 
             HStack(spacing: 8) {
-                TextField("告诉助理你要做什么…", text: $input, axis: .vertical)
+                TextField("告诉\(assistant.name)你要做什么…", text: $input, axis: .vertical)
                     .lineLimit(1...4)
                     .font(.system(size: 12.5))
                     .foregroundStyle(MTheme.text)

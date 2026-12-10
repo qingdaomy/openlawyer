@@ -8,6 +8,7 @@ public enum SeedData {
         try seedRecipes(store)
         try seedApprovals(store)
         try seedMessages(store)
+        try seedEvents(store)
     }
 
     private static func seedAssistants(_ store: Store) throws {
@@ -174,6 +175,44 @@ public enum SeedData {
         ]
         for approval in approvals {
             try store.addApproval(approval)
+        }
+    }
+
+    public static func seedEvents(_ store: Store) throws {
+        let existing = try store.db.scalar("SELECT COUNT(*) FROM events")
+        guard existing == 0 else { return }
+
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+
+        func at(_ hour: Int, _ minute: Int, dayOffset: Int = 0) -> Date {
+            let day = calendar.date(byAdding: .day, value: dayOffset, to: today) ?? today
+            return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
+        }
+
+        let events: [WorkEvent] = [
+            WorkEvent(title: "客户面谈 · 张伟", detail: "劳动仲裁材料与诉求确认", kind: "client",
+                      assistantId: "client", start: at(9, 30), end: at(10, 30)),
+            WorkEvent(title: "内容选题确认", detail: "3 个候选，选 1 个进入文案", kind: "content",
+                      assistantId: "content", start: at(10, 0), end: at(10, 30)),
+            WorkEvent(title: "律师函出稿 · 张伟", detail: "按「律师函 · 催收」配方生成", kind: "document",
+                      assistantId: "document", start: at(11, 0), end: at(12, 0)),
+            WorkEvent(title: "合同审查 · 陈氏餐饮", detail: "租赁合同，重点关注解约与押金", kind: "document",
+                      assistantId: "document", start: at(14, 0), end: at(16, 0)),
+            WorkEvent(title: "视频审片", detail: "调岗降薪主题，确认后 12:30 发布", kind: "content",
+                      assistantId: "content", start: at(16, 30), end: at(17, 0)),
+            WorkEvent(title: "日终总结", detail: "未完成事项顺延与明日预排", kind: "schedule",
+                      assistantId: "schedule", start: at(18, 30), end: at(19, 0)),
+            WorkEvent(title: "李娜面谈", detail: "离婚财产分割咨询", kind: "client",
+                      assistantId: "client", start: at(10, 0, dayOffset: 1), end: at(11, 0, dayOffset: 1)),
+            WorkEvent(title: "仲裁开庭准备", detail: "证据清单与代理意见复核", kind: "client",
+                      assistantId: "client", start: at(14, 0, dayOffset: 2), end: at(16, 0, dayOffset: 2)),
+            WorkEvent(title: "法规更新检索", detail: "劳动争议司法解释跟踪", kind: "intel",
+                      assistantId: "intel", start: at(8, 0, dayOffset: 3), end: at(8, 30, dayOffset: 3))
+        ]
+
+        for event in events {
+            try store.addEvent(event)
         }
     }
 

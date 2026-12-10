@@ -24,11 +24,7 @@ struct MobileRootView: View {
                     .tag(MobileTab.dashboard)
 
                 MobileTeam()
-                    .tabItem { Label("团队", systemImage: "person.3") }
-                    .tag(MobileTab.team)
-
-                MobileChat()
-                    .tabItem { Label("对话", systemImage: "bubble.left.and.bubble.right") }
+                    .tabItem { Label("对话", systemImage: "person.3") }
                     .tag(MobileTab.chat)
 
                 MobileClients()

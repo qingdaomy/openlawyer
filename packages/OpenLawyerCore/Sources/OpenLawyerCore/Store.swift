@@ -11,6 +11,7 @@ public final class Store {
         if try db.scalar("SELECT COUNT(*) FROM assistants") == 0 {
             try SeedData.apply(to: self)
         }
+        try SeedData.seedEvents(self)
     }
 
     public static func defaultPath() throws -> String {
@@ -116,6 +117,16 @@ public final class Store {
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS events (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL DEFAULT 'schedule',
+            assistant_id TEXT NOT NULL DEFAULT '',
+            start REAL NOT NULL,
+            end REAL NOT NULL
         );
         """)
 
@@ -330,6 +341,32 @@ public final class Store {
             run.id, run.recipeId, run.recipeName, Self.encode(run.inputs),
             run.output, run.model, run.status, run.createdAt
         ])
+    }
+
+    // MARK: - Events
+
+    public func events() throws -> [WorkEvent] {
+        try db.query("""
+        SELECT id, title, detail, kind, assistant_id, start, end
+        FROM events ORDER BY start ASC
+        """) { row in
+            WorkEvent(
+                id: row.string(0),
+                title: row.string(1),
+                detail: row.string(2),
+                kind: row.string(3),
+                assistantId: row.string(4),
+                start: row.date(5),
+                end: row.date(6)
+            )
+        }
+    }
+
+    public func addEvent(_ event: WorkEvent) throws {
+        try db.run("""
+        INSERT INTO events (id, title, detail, kind, assistant_id, start, end)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, [event.id, event.title, event.detail, event.kind, event.assistantId, event.start, event.end])
     }
 
     // MARK: - Approvals

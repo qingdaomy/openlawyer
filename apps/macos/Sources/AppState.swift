@@ -47,6 +47,7 @@ final class AppState: ObservableObject {
     @Published var documents: [KnowledgeDocument] = []
     @Published var recipes: [Recipe] = []
     @Published var approvals: [Approval] = []
+    @Published var events: [WorkEvent] = []
     @Published var runs: [GenerationRun] = []
     @Published var messages: [ChatMessage] = []
     @Published var settings: AppSettings = .default
@@ -167,6 +168,7 @@ final class AppState: ObservableObject {
         documents = (try? store.documents()) ?? []
         recipes = (try? store.recipes()) ?? []
         approvals = (try? store.approvals()) ?? []
+        events = (try? store.events()) ?? []
         runs = (try? store.runs()) ?? []
         messages = (try? store.messages()) ?? []
         settings = (try? store.loadSettings()) ?? .default

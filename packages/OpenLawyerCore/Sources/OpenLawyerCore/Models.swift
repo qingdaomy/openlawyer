@@ -232,6 +232,34 @@ public struct GenerationRun: Identifiable, Codable, Sendable {
 
 // MARK: - Work
 
+public struct WorkEvent: Identifiable, Codable, Hashable, Sendable {
+    public var id: String
+    public var title: String
+    public var detail: String
+    public var kind: String
+    public var assistantId: String
+    public var start: Date
+    public var end: Date
+
+    public init(
+        id: String = UUID().uuidString,
+        title: String,
+        detail: String = "",
+        kind: String = "schedule",
+        assistantId: String = "schedule",
+        start: Date,
+        end: Date
+    ) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.kind = kind
+        self.assistantId = assistantId
+        self.start = start
+        self.end = end
+    }
+}
+
 public struct Approval: Identifiable, Codable, Hashable, Sendable {
     public var id: String
     public var title: String

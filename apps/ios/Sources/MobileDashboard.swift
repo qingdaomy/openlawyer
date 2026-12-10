@@ -4,6 +4,8 @@ import OpenLawyerCore
 struct MobileDashboard: View {
     @EnvironmentObject var state: MobileState
     @State private var selectedApproval: Approval?
+    @State private var selectedDay = Date()
+    @State private var showTimeline = false
 
     var body: some View {
         NavigationStack {
@@ -21,6 +23,8 @@ struct MobileDashboard: View {
                         MStat(value: "\(state.settings.dailyIntelLimit)", label: "资讯上限",
                               symbol: "antenna.radiowaves.left.and.right", tint: MTheme.red)
                     }
+
+                    calendarCard
 
                     if let brief = state.brief {
                         ForEach(brief.sections) { section in
@@ -43,6 +47,9 @@ struct MobileDashboard: View {
                 ApprovalDetailSheet(approval: approval)
                     .environmentObject(state)
             }
+            .sheet(isPresented: $showTimeline) {
+                WorkTimelineView(events: state.events)
+            }
         }
     }
 
@@ -53,6 +60,80 @@ struct MobileDashboard: View {
             state.brief = BriefBuilder.build(store: state.store, settings: state.settings)
         }
         state.toast = "已刷新"
+    }
+
+    private var calendarCard: some View {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+        let dayEvents = state.events
+            .filter { calendar.isDate($0.start, inSameDayAs: selectedDay) }
+            .sorted { $0.start < $1.start }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("工作安排")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(MTheme.text)
+                Spacer()
+                Button("时间轴") { showTimeline = true }
+                    .font(.system(size: 11))
+                    .foregroundStyle(MTheme.accent)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(days, id: \.self) { day in
+                        let selected = calendar.isDate(day, inSameDayAs: selectedDay)
+                        Button { selectedDay = day } label: {
+                            VStack(spacing: 3) {
+                                Text(day.formatted(.dateTime.weekday(.narrow)))
+                                    .font(.mono(9))
+                                Text(day.formatted(.dateTime.day()))
+                                    .font(.system(size: 15, weight: .semibold))
+                            }
+                            .frame(width: 38, height: 48)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(selected ? MTheme.accent : MTheme.panelAlt)
+                            )
+                            .foregroundStyle(selected ? Color(hex: 0x0B0D12) : MTheme.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if dayEvents.isEmpty {
+                Text("这一天没有安排")
+                    .font(.system(size: 11))
+                    .foregroundStyle(MTheme.muted)
+                    .padding(.vertical, 6)
+            } else {
+                ForEach(Array(dayEvents.prefix(3))) { event in
+                    HStack(spacing: 8) {
+                        Text(event.start.formatted(date: .omitted, time: .shortened))
+                            .font(.mono(9))
+                            .foregroundStyle(MTheme.muted)
+                            .frame(width: 42, alignment: .leading)
+                        Circle()
+                            .fill(eventTint(event.kind))
+                            .frame(width: 5, height: 5)
+                        Text(event.title)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(MTheme.text)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                }
+                if dayEvents.count > 3 {
+                    Text("还有 \(dayEvents.count - 3) 项 · 点时间轴查看全部")
+                        .font(.system(size: 10))
+                        .foregroundStyle(MTheme.muted)
+                }
+            }
+        }
+        .mCard(padding: 12)
     }
 
     private var approvalSection: some View {

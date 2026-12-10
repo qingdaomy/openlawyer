@@ -14,8 +14,15 @@ struct MobileTeam: View {
                     }
 
                     ForEach(state.assistants) { assistant in
-                        assistantCard(assistant)
+                        NavigationLink {
+                            MobileChat(assistant: assistant)
+                        } label: {
+                            assistantCard(assistant)
+                        }
+                        .buttonStyle(.plain)
                     }
+
+                    settingsEntry
 
                     boundaryNote
                 }
@@ -24,17 +31,8 @@ struct MobileTeam: View {
                 .padding(.bottom, 96)
             }
             .background(MTheme.bg)
-            .navigationTitle("团队")
+            .navigationTitle("对话")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showManage = true
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                    }
-                }
-            }
             .sheet(isPresented: $showManage) {
                 TeamManageSheet(assistants: state.assistants) { updated in
                     state.saveTeam(updated)
@@ -102,16 +100,10 @@ struct MobileTeam: View {
 
                 modeChip(assistant.trustLevel)
 
-                Button {
-                    state.selectedAssistantID = assistant.id
-                    state.tab = .chat
-                } label: {
-                    Image(systemName: "bubble.left")
-                        .font(.system(size: 11))
-                        .foregroundStyle(MTheme.accent)
-                        .padding(7)
-                        .background(Circle().fill(MTheme.accent.opacity(0.12)))
-                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(MTheme.muted)
+                    .padding(.top, 3)
             }
 
             HStack(alignment: .top, spacing: 8) {
@@ -175,6 +167,34 @@ struct MobileTeam: View {
                 Capsule().fill((level == .assist ? MTheme.accent : MTheme.green).opacity(0.14))
             )
             .foregroundStyle(level == .assist ? MTheme.accent : MTheme.green)
+    }
+
+    private var settingsEntry: some View {
+        Button {
+            showManage = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 11))
+                Text("助理设置")
+                    .font(.system(size: 11))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(MTheme.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(MTheme.panel)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(MTheme.border, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private var boundaryNote: some View {
