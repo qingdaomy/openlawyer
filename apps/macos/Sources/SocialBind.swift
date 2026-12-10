@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import OpenLawyerCore
 
 struct PlatformTile: View {
@@ -54,7 +55,9 @@ struct DouyinBindSheet: View {
     let onChange: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var handle: String = ""
+    @State private var qrImage: NSImage?
+    @State private var status = ""
+    @State private var working = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -63,7 +66,7 @@ struct DouyinBindSheet: View {
                     Text(existing == nil ? "绑定抖音" : "抖音已绑定")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Theme.text)
-                    Text("新媒体发布 · 独立账号")
+                    Text("新媒体发布 · 独立账号 · 本地 CLI")
                         .font(.system(size: 10))
                         .foregroundStyle(Theme.muted)
                 }
@@ -81,10 +84,10 @@ struct DouyinBindSheet: View {
                             endPoint: .bottomTrailing
                         )
                     )
-                    .frame(width: 72, height: 72)
+                    .frame(width: 64, height: 64)
                     .overlay(
                         Image(systemName: "music.note")
-                            .font(.system(size: 28, weight: .semibold))
+                            .font(.system(size: 26, weight: .semibold))
                             .foregroundStyle(.white)
                     )
 
@@ -97,7 +100,7 @@ struct DouyinBindSheet: View {
                             .font(.system(size: 11))
                             .foregroundStyle(Theme.green)
                     } else {
-                        Text("未绑定 · 点击绑定后可用于发布与评论管理")
+                        Text("扫码登录后即可用于发布与评论管理")
                             .font(.system(size: 11))
                             .foregroundStyle(Theme.secondary)
                     }
@@ -105,31 +108,26 @@ struct DouyinBindSheet: View {
                 Spacer()
             }
 
-            if existing == nil {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("接入抖音 CLI 后，这里会显示扫码登录二维码。当前为演示绑定，仅用于验证状态展示，不会真正发布内容。")
-                        .font(.system(size: 10))
-                        .foregroundStyle(Theme.muted)
-                        .lineSpacing(3)
+            if let existing {
+                Text("绑定时间：\(existing.boundAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.muted)
 
-                    LabeledInput(label: "账号昵称（可选）", text: $handle, placeholder: "例如：王律师说法")
-                }
+                Text("解绑只会移除本机的绑定标记，不会退出抖音账号；重新登录会生成新的扫码会话。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.muted)
+                    .lineSpacing(3)
 
                 HStack {
-                    Spacer()
-                    Button("演示绑定") {
-                        SocialBindingStore.set(SocialBinding(
-                            platform: "douyin",
-                            handle: handle.isEmpty ? "演示账号" : handle
-                        ))
+                    Button("重新登录") {
+                        SocialBindingStore.remove("douyin")
                         onChange()
-                        dismiss()
+                        start()
                     }
-                    .buttonStyle(PrimaryButtonStyle())
-                }
-            } else {
-                HStack {
+                    .buttonStyle(GhostButtonStyle())
+
                     Spacer()
+
                     Button("解绑") {
                         SocialBindingStore.remove("douyin")
                         onChange()
@@ -137,10 +135,71 @@ struct DouyinBindSheet: View {
                     }
                     .buttonStyle(DangerButtonStyle())
                 }
+            } else {
+                if let qrImage {
+                    HStack {
+                        Spacer()
+                        Image(nsImage: qrImage)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(width: 220, height: 220)
+                            .padding(12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(.white)
+                            )
+                        Spacer()
+                    }
+                }
+
+                Text(status.isEmpty ? "用抖音 App 扫描二维码。登录成功后会自动保存会话，并把抖音标记为已绑定。" : status)
+                    .font(.system(size: 11))
+                    .foregroundStyle(status.contains("失败") ? Theme.red : Theme.secondary)
+                    .lineSpacing(3)
+
+                HStack {
+                    if working {
+                        ProgressView().controlSize(.small)
+                    }
+                    Spacer()
+                    Button(qrImage == nil ? "生成登录二维码" : "重新生成二维码") {
+                        start()
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(working)
+                }
+
+                Text("CLI：\(DouyinCLI.rootURL()?.path ?? "未安装")")
+                    .font(.mono(8))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
             }
         }
         .padding(22)
-        .frame(width: 480)
+        .frame(width: 520)
         .background(Theme.bg)
+    }
+
+    private func start() {
+        guard !working else { return }
+        working = true
+        status = "正在生成二维码…"
+        qrImage = nil
+
+        Task {
+            do {
+                let url = try DouyinCLI.loginQR()
+                qrImage = NSImage(contentsOf: url)
+                status = "请用抖音 App 扫码，扫码后会自动完成登录"
+                let nickname = try await DouyinCLI.loginAndWait()
+                SocialBindingStore.set(SocialBinding(platform: "douyin", handle: nickname))
+                onChange()
+                dismiss()
+            } catch {
+                status = "登录失败：\(error.localizedDescription)"
+                working = false
+                qrImage = nil
+            }
+        }
     }
 }

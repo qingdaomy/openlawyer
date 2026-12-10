@@ -2,10 +2,12 @@ import Foundation
 
 public final class Store {
     public let db: Database
+    public let path: String
 
     // MARK: - Lifecycle
 
     public init(path: String) throws {
+        self.path = path
         db = try Database(path: path)
         try migrate()
         if try db.scalar("SELECT COUNT(*) FROM assistants") == 0 {
@@ -456,7 +458,7 @@ public final class Store {
         guard let raw = rows.first, var settings = Self.decode(AppSettings.self, from: raw) else {
             return .default
         }
-        settings.apiKey = Keychain.get("llm_api_key") ?? ""
+        settings.apiKey = LLMKeyStore.value()
         return settings
     }
 
@@ -468,11 +470,7 @@ public final class Store {
         ON CONFLICT(key) DO UPDATE SET value = excluded.value
         """, [Self.encode(stored)])
 
-        if settings.apiKey.isEmpty {
-            Keychain.delete("llm_api_key")
-        } else {
-            Keychain.set(settings.apiKey, for: "llm_api_key")
-        }
+        LLMKeyStore.set(settings.apiKey)
     }
 
     // MARK: - Stats

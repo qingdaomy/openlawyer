@@ -1,0 +1,125 @@
+import Foundation
+import AppKit
+
+enum DouyinCLIError: Error, LocalizedError {
+    case notInstalled
+    case timeout
+    case failed(String)
+    case notLoggedIn
+
+    var errorDescription: String? {
+        switch self {
+        case .notInstalled:
+            return "未找到抖音 CLI。请先运行 tools/install-douyin-cli.sh，或在设置中配置路径。"
+        case .timeout:
+            return "抖音 CLI 执行超时，请重试。"
+        case .failed(let message):
+            return message.isEmpty ? "抖音 CLI 执行失败。" : message
+        case .notLoggedIn:
+            return "扫码后仍未取得登录态，请重新生成二维码。"
+        }
+    }
+}
+
+enum DouyinCLI {
+    static func rootURL() -> URL? {
+        if let custom = UserDefaults.standard.string(forKey: "douyin_cli_path"),
+           !custom.isEmpty {
+            let url = URL(fileURLWithPath: custom)
+            if FileManager.default.fileExists(atPath: url.appendingPathComponent("bin/dy.js").path) {
+                return url
+            }
+        }
+
+        let candidates = [
+            FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/OpenLawyer/douyin-open-cli"),
+            URL(fileURLWithPath: "/Users/Apple/Desktop/OpenLawyer/tools/douyin-open-cli"),
+            FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Desktop/OpenLawyer/tools/douyin-open-cli")
+        ]
+        return candidates.first {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent("bin/dy.js").path)
+        }
+    }
+
+    static func homeURL() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let directory = base.appendingPathComponent("OpenLawyer/dy", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    static func qrURL() -> URL {
+        homeURL().appendingPathComponent("qr.png")
+    }
+
+    @discardableResult
+    static func run(_ arguments: [String], timeout: TimeInterval = 120) throws -> String {
+        guard let root = rootURL() else { throw DouyinCLIError.notInstalled }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["node", root.appendingPathComponent("bin/dy.js").path] + arguments
+        process.currentDirectoryURL = root
+
+        var environment = ProcessInfo.processInfo.environment
+        environment["DY_HOME"] = homeURL().path
+        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (environment["PATH"] ?? "/usr/bin:/bin")
+        process.environment = environment
+
+        let stdout = Pipe()
+        let stderr = Pipe()
+        process.standardOutput = stdout
+        process.standardError = stderr
+
+        let semaphore = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in semaphore.signal() }
+
+        try process.run()
+        if semaphore.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate()
+            throw DouyinCLIError.timeout
+        }
+
+        let output = String(data: stdout.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let errorOutput = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+
+        if process.terminationStatus != 0 {
+            throw DouyinCLIError.failed(errorOutput.isEmpty ? output : errorOutput)
+        }
+        return output
+    }
+
+    static func me() throws -> [String: Any]? {
+        let text = try run(["me"], timeout: 30)
+        guard let data = text.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let nickname = object["nickname"] as? String,
+              !nickname.isEmpty else {
+            return nil
+        }
+        return object
+    }
+
+    static func loginQR() throws -> URL {
+        _ = try run(["login", "qr"], timeout: 60)
+        let url = qrURL()
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw DouyinCLIError.failed("二维码没有生成，请检查抖音 CLI。")
+        }
+        return url
+    }
+
+    static func loginAndWait() async throws -> String {
+        try await Task.detached(priority: .userInitiated) {
+            _ = try run(["login", "poll"], timeout: 180)
+            guard let profile = try me(),
+                  let nickname = profile["nickname"] as? String else {
+                throw DouyinCLIError.notLoggedIn
+            }
+            return nickname
+        }.value
+    }
+}

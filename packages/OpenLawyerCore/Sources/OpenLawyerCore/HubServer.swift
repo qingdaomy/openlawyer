@@ -192,7 +192,14 @@ public final class HubServer {
         }
 
         if request.method == "GET", request.path == "/api/health" {
-            respondJSON(connection, status: 200, value: ["ok": true, "name": "OpenLawyer"])
+            let settings = (try? store.loadSettings()) ?? .default
+            respondJSON(connection, status: 200, value: [
+                "ok": true,
+                "name": "OpenLawyer",
+                "model": settings.model,
+                "hasKey": !settings.apiKey.isEmpty,
+                "db": store.path
+            ])
             return
         }
 

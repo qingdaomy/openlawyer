@@ -54,7 +54,6 @@ struct MobileDouyinBindSheet: View {
     let onChange: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var handle = ""
 
     var body: some View {
         NavigationStack {
@@ -107,22 +106,16 @@ struct MobileDouyinBindSheet: View {
                     .listRowBackground(MTheme.panel)
                 } else {
                     Section {
-                        TextField("账号昵称（可选）", text: $handle)
+                        Text("抖音 CLI 运行在 Mac 上，请在 Mac 端完成扫码绑定。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(MTheme.text)
+                        Text("Mac：设置 → 自动化 → 发布平台 → 抖音 → 生成登录二维码，用抖音 App 扫码。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(MTheme.secondary)
+                            .lineSpacing(3)
                     } footer: {
-                        Text("接入抖音 CLI 后，这里会显示扫码登录二维码。当前为演示绑定，仅用于验证状态展示，不会真正发布内容。")
+                        Text("手机端不能直接运行 CLI；绑定完成后由 Mac 统一管理，发布记录也会来自同一会话。")
                             .font(.system(size: 10))
-                    }
-                    .listRowBackground(MTheme.panel)
-
-                    Section {
-                        Button("演示绑定") {
-                            SocialBindingStore.set(SocialBinding(
-                                platform: "douyin",
-                                handle: handle.isEmpty ? "演示账号" : handle
-                            ))
-                            onChange()
-                            dismiss()
-                        }
                     }
                     .listRowBackground(MTheme.panel)
                 }

@@ -38,6 +38,7 @@ public final class LLMClient {
         request.timeoutInterval = 90
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(settings.apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("openlawyer-team", forHTTPHeaderField: "x-opencode-session")
 
         let payload: [String: Any] = [
             "model": settings.model,
