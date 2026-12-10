@@ -325,40 +325,38 @@ final class AppState: ObservableObject {
     func startProduction() {
         guard production == nil else { return }
         let eta = Date().addingTimeInterval(2 * 60)
-        production = ProductionState(title: "内容成片", stage: "准备脚本与配音", progress: 0.15, eta: eta)
-        updateContentTask("生成成片 15% · 预计 \(Self.timeString(eta))")
+        production = ProductionState(title: "内容成片", stage: "生成配音与画面", progress: 0.35, eta: eta)
+        updateContentTask("生成成片 · 预计 \(Self.timeString(eta))")
 
         let script = productionScript()
         let out = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Desktop/OpenLawyer-\(Int(Date().timeIntervalSince1970)).mp4")
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = [
-            "/Users/Apple/Desktop/OpenLawyer/tools/video/make_video.py",
-            "--title", "内容成片",
-            "--script", script,
-            "--out", out.path
-        ]
-        process.standardOutput = Pipe()
-        process.standardError = Pipe()
 
-        productionTimer?.invalidate()
-        productionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard var current = self?.production else { return }
-                current.progress = min(0.85, current.progress + 0.05)
-                current.stage = current.progress < 0.4 ? "生成配音" : "合成画面与字幕"
-                self?.production = current
-                self?.updateContentTask("生成成片 \(Int(current.progress * 100))% · 预计 \(Self.timeString(current.eta))")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            process.arguments = [
+                "/Users/Apple/Desktop/OpenLawyer/tools/video/make_video.py",
+                "--title", "内容成片",
+                "--script", script,
+                "--out", out.path
+            ]
+            process.standardOutput = Pipe()
+            process.standardError = Pipe()
+
+            var ok = false
+            do {
+                try process.run()
+                process.waitUntilExit()
+                ok = process.terminationStatus == 0 && FileManager.default.fileExists(atPath: out.path)
+            } catch {
+                ok = false
             }
-        }
 
-        process.terminationHandler = { [weak self] proc in
-            Task { @MainActor in
-                self?.productionTimer?.invalidate()
-                self?.production = nil
-                if proc.terminationStatus == 0, FileManager.default.fileExists(atPath: out.path) {
-                    self?.updateContentTask("成片已生成，等待审片")
+            DispatchQueue.main.async {
+                self.production = nil
+                if ok {
+                    self.updateContentTask("成片已生成，等待审片")
                     let message = ChatMessage(
                         role: "assistant",
                         assistantId: "content",
@@ -367,22 +365,14 @@ final class AppState: ObservableObject {
                         mediaKind: "video",
                         threadId: "group"
                     )
-                    self?.messages.append(message)
-                    try? self?.store.appendMessage(message)
-                    self?.showToast("成片已生成，等待审片")
+                    self.messages.append(message)
+                    try? self.store.appendMessage(message)
+                    self.showToast("成片已生成，等待审片")
                 } else {
-                    self?.updateContentTask("成片生成失败")
-                    self?.showToast("成片生成失败")
+                    self.updateContentTask("成片生成失败")
+                    self.showToast("成片生成失败")
                 }
             }
-        }
-
-        do {
-            try process.run()
-        } catch {
-            productionTimer?.invalidate()
-            production = nil
-            showToast("无法启动视频生成")
         }
     }
 
