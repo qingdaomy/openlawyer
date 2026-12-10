@@ -44,27 +44,107 @@ public final class Orchestrator {
 
     public func respond(
         to text: String,
+        history: [ChatMessage] = [],
         imageBase64: String? = nil,
-        mimeType: String = "image/jpeg"
+        mimeType: String = "image/jpeg",
+        preferredAssistantId: String? = nil
     ) async -> (Assistant, String) {
-        let assistant = assistant(for: text)
+        let fallback = assistant(for: text)
         let settings = (try? store.loadSettings()) ?? .default
+        guard !settings.apiKey.isEmpty else {
+            return (fallback, mockReply(for: fallback, text: text, note: nil))
+        }
 
-        if !settings.apiKey.isEmpty {
+        let context = history.suffix(12).map {
+            "\($0.role == "user" ? "律师" : "助理"): \($0.text)"
+        }.joined(separator: "\n")
+
+        let user = """
+        最近对话：
+        \(context.isEmpty ? "（无）" : context)
+
+        律师最新指令：\(text)
+        """
+
+        if let preferredAssistantId,
+           let preferred = (try? store.assistants())?.first(where: { $0.id == preferredAssistantId || $0.roleKey == preferredAssistantId }) {
             do {
                 let reply = try await llm.complete(
                     settings: settings,
-                    system: systemPrompt(for: assistant),
-                    user: text,
+                    system: systemPrompt(for: preferred),
+                    user: user,
                     imageBase64: imageBase64,
-                    mimeType: mimeType
+                    mimeType: mimeType,
+                    temperature: 0.4
                 )
-                return (assistant, reply)
+                return (preferred, reply)
             } catch {
-                return (assistant, mockReply(for: assistant, text: text, note: error.localizedDescription))
+                return (preferred, mockReply(for: preferred, text: text, note: error.localizedDescription))
             }
         }
-        return (assistant, mockReply(for: assistant, text: text, note: nil))
+
+        do {
+            let raw = try await llm.complete(
+                settings: settings,
+                system: routerPrompt(settings),
+                user: user,
+                imageBase64: imageBase64,
+                mimeType: mimeType,
+                temperature: 0.4
+            )
+            let parsed = parseRoute(raw, fallback: fallback)
+            let all = (try? store.assistants()) ?? []
+            let assistant = all.first { $0.roleKey == parsed.roleKey } ?? fallback
+            return (assistant, parsed.reply)
+        } catch {
+            return (fallback, mockReply(for: fallback, text: text, note: error.localizedDescription))
+        }
+    }
+
+    private func routerPrompt(_ settings: AppSettings) -> String {
+        let displayName = settings.lawyerName.hasSuffix("律师") ? settings.lawyerName : settings.lawyerName + "律师"
+        return """
+        你是 OpenLawyer 的总控路由器，服务 \(displayName)。
+
+        先判断律师最新指令属于哪位助理，第一行必须只输出：
+        ROLE:<key>
+        key 只能是 chief / content / client / document / schedule / intel。
+
+        第二行开始，以该助理身份用简体中文回复。规则：
+        - 选题、文案、视频、成片、发布、评论、抖音 → content
+        - 客户、名片、线索、跟进、交付、回访 → client
+        - 文书、合同、律师函、意见书、起草、审查、范本 → document
+        - 日程、预约、提醒、开会 → schedule
+        - 新闻、新规、案例、热点、行业 → intel
+        - 其他 → chief
+
+        必须结合“最近对话”理解“第 1 个”“继续”“确认”“这个”等指代。
+        内容助理制作视频必须分阶段：确认选题 → 确认文案 → 生成成片 → 审片 → 发布。
+        每一步只做当前一步并等待律师确认，不得跳步，不得在未确认的情况下发布。
+
+        如果律师只发了一张图片，或指令缺少“做什么、给谁、交付什么”等关键信息，无法判断工作内容：
+        以 chief 身份回复，称呼“\(displayName)”，提出 2 到 3 个具体澄清问题。
+        不要猜测，不要直接执行，不要编造客户或案件。
+        """
+    }
+
+    private func parseRoute(_ raw: String, fallback: Assistant) -> (roleKey: String, reply: String) {
+        let lines = raw.components(separatedBy: "\n")
+        guard let first = lines.first,
+              first.hasPrefix("ROLE:"),
+              lines.count > 1 else {
+            return (fallback.roleKey, raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+
+        let key = String(first.replacingOccurrences(of: "ROLE:", with: ""))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowed = ["chief", "content", "client", "document", "schedule", "intel"]
+        guard allowed.contains(key) else {
+            return (fallback.roleKey, lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+
+        let reply = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (key, reply.isEmpty ? raw : reply)
     }
 
     private func systemPrompt(for assistant: Assistant) -> String {
@@ -86,8 +166,10 @@ public final class Orchestrator {
 
         let contacts = (try? store.counts())?.contacts ?? 0
         let pending = (try? store.pendingApprovalCount()) ?? 0
+        let rawName = ((try? store.loadSettings()) ?? .default).lawyerName
+        let lawyerName = rawName.hasSuffix("律师") ? rawName : rawName + "律师"
         return """
-        你是 OpenLawyer 的 AI 助理「\(assistant.name)」，服务对象是一位中国执业律师。
+        你是 OpenLawyer 的 AI 助理「\(assistant.name)」，服务对象是\(lawyerName)。
         \(role)
 
         当前工作数据：客户 \(contacts) 位，待审批 \(pending) 条。

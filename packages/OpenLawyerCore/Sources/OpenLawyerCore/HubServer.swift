@@ -50,17 +50,20 @@ public struct ChatRequest: Codable, Sendable {
     public let messageId: String?
     public let imageBase64: String?
     public let mimeType: String?
+    public let assistantId: String?
 
     public init(
         text: String,
         messageId: String? = nil,
         imageBase64: String? = nil,
-        mimeType: String? = nil
+        mimeType: String? = nil,
+        assistantId: String? = nil
     ) {
         self.text = text
         self.messageId = messageId
         self.imageBase64 = imageBase64
         self.mimeType = mimeType
+        self.assistantId = assistantId
     }
 }
 
@@ -248,10 +251,14 @@ public final class HubServer {
             try? store.appendMessage(userMessage)
 
             Task {
+                let allMessages = (try? store.messages()) ?? []
+                let history = Array(allMessages.dropLast().suffix(12))
                 let (assistant, reply) = await orchestrator.respond(
                     to: body.text,
+                    history: history,
                     imageBase64: body.imageBase64,
-                    mimeType: body.mimeType ?? "image/jpeg"
+                    mimeType: body.mimeType ?? "image/jpeg",
+                    preferredAssistantId: body.assistantId
                 )
                 let replyMessage = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply)
                 try? store.appendMessage(replyMessage)

@@ -101,7 +101,8 @@ final class MobileState: ObservableObject {
                         text: prompt,
                         messageId: messageId,
                         imageBase64: base64,
-                        mimeType: mime
+                        mimeType: mime,
+                        assistantId: self.selectedAssistantID
                     )
                     self.messages.append(ChatMessage(
                         id: response.messageId,
@@ -132,7 +133,8 @@ final class MobileState: ObservableObject {
             let (assistant, reply) = await orchestrator.respond(
                 to: prompt,
                 imageBase64: base64,
-                mimeType: mime
+                mimeType: mime,
+                preferredAssistantId: self.selectedAssistantID
             )
             let message = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply)
             self.messages.append(message)

@@ -174,6 +174,23 @@ struct ChatView: View {
             .padding(.horizontal, 22)
 
             HStack(spacing: 10) {
+                Menu {
+                    ForEach(app.assistants) { assistant in
+                        Button("@\(assistant.name)") {
+                            if !input.isEmpty && !input.hasSuffix(" ") { input += " " }
+                            input += "@\(assistant.name) "
+                        }
+                    }
+                } label: {
+                    Image(systemName: "at")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Theme.panel))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+
                 TextField("告诉助理你要做什么…", text: $input, axis: .vertical)
                     .lineLimit(1...4)
                     .textFieldStyle(.plain)

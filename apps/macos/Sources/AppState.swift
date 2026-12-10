@@ -259,13 +259,36 @@ final class AppState: ObservableObject {
         isThinking = true
 
         Task {
-            let (assistant, reply) = await orchestrator.respond(to: trimmed)
+            let preferred = self.preferredAssistantId(in: trimmed)
+            let (assistant, reply) = await orchestrator.respond(
+                to: trimmed,
+                history: Array(self.messages.dropLast().suffix(12)),
+                preferredAssistantId: preferred
+            )
             let replyMessage = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply)
             self.messages.append(replyMessage)
             try? self.store.appendMessage(replyMessage)
             self.isThinking = false
             self.selectedAssistantID = assistant.id
         }
+    }
+
+    private func preferredAssistantId(in text: String) -> String? {
+        let labels = [
+            "chief": "总控", "content": "内容", "client": "客户",
+            "document": "文书", "schedule": "日程", "intel": "资讯"
+        ]
+
+        for assistant in assistants {
+            if text.contains("@\(assistant.name)") || text.contains(assistant.name) {
+                return assistant.id
+            }
+            let label = labels[assistant.roleKey] ?? ""
+            if !label.isEmpty, text.contains(label) {
+                return assistant.id
+            }
+        }
+        return nil
     }
 
     // MARK: - Assistants
