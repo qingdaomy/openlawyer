@@ -14,16 +14,22 @@ struct AddContactSheet: View {
     @State private var wechat = ""
     @State private var email = ""
     @State private var type = "个人客户"
-    @State private var tags = ""
     @State private var note = ""
     @State private var source = "手动录入"
     @State private var customSource = ""
+    @State private var selectedTags: Set<String> = []
 
     private let types = ["个人客户", "企业客户", "同行", "其他"]
     private let sources = ["手动录入", "电子名片扫码", "抖音内容", "转介绍", "线下活动", "公众号", "其他"]
+    private let tagOptions = [
+        "劳动纠纷", "合同纠纷", "婚姻家事", "刑事辩护", "公司法务",
+        "知识产权", "房产纠纷", "交通事故", "债权债务", "继承",
+        "行政诉讼", "仲裁", "企业顾问", "合规", "股权",
+        "工伤", "民间借贷", "建设工程", "侵权", "劳动争议"
+    ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             Text("新增客户")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Theme.text)
@@ -38,9 +44,11 @@ struct AddContactSheet: View {
                 LabeledInput(label: "微信", text: $wechat, placeholder: "微信号")
             }
 
-            HStack(spacing: 12) {
-                LabeledInput(label: "邮箱", text: $email, placeholder: "name@example.com")
+            LabeledInput(label: "邮箱", text: $email, placeholder: "name@example.com")
 
+            Divider().overlay(Theme.border)
+
+            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("客户类型")
                         .font(.system(size: 10.5))
@@ -51,9 +59,7 @@ struct AddContactSheet: View {
                     .labelsHidden()
                     .frame(maxWidth: .infinity)
                 }
-            }
 
-            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("客户来源")
                         .font(.system(size: 10.5))
@@ -64,14 +70,57 @@ struct AddContactSheet: View {
                     .labelsHidden()
                     .frame(maxWidth: .infinity)
                 }
-
-                if source == "其他" {
-                    LabeledInput(label: "自定义来源", text: $customSource, placeholder: "例如：老客户转介")
-                }
             }
 
-            LabeledInput(label: "标签（逗号分隔）", text: $tags, placeholder: "劳动纠纷, 仲裁, 重点客户")
-            LabeledTextEditor(label: "备注", text: $note, placeholder: "背景、诉求、下一步…", height: 80)
+            if source == "其他" {
+                LabeledInput(label: "自定义来源", text: $customSource, placeholder: "例如：老客户转介")
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("客户标签")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Theme.secondary)
+
+                ScrollView {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 78), spacing: 6, alignment: .leading)],
+                        alignment: .leading,
+                        spacing: 6
+                    ) {
+                        ForEach(tagOptions, id: \.self) { tag in
+                            Button {
+                                if selectedTags.contains(tag) {
+                                    selectedTags.remove(tag)
+                                } else {
+                                    selectedTags.insert(tag)
+                                }
+                            } label: {
+                                Text(tag)
+                                    .font(.system(size: 10))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(selectedTags.contains(tag) ? Theme.accent.opacity(0.18) : Theme.panelAlt)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .stroke(selectedTags.contains(tag) ? Theme.accent.opacity(0.4) : Theme.border, lineWidth: 1)
+                                    )
+                                    .foregroundStyle(selectedTags.contains(tag) ? Theme.accent : Theme.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: 96)
+
+                Text("点击添加，再点一次移除")
+                    .font(.system(size: 9))
+                    .foregroundStyle(Theme.muted)
+            }
+
+            LabeledTextEditor(label: "备注", text: $note, placeholder: "背景、诉求、下一步…", height: 72)
 
             HStack {
                 Spacer()
@@ -85,7 +134,7 @@ struct AddContactSheet: View {
                         wechat: wechat,
                         email: email,
                         type: type,
-                        tags: tags,
+                        tags: selectedTags.sorted().joined(separator: ","),
                         source: source == "其他"
                             ? (customSource.trimmingCharacters(in: .whitespaces).isEmpty ? "其他" : customSource)
                             : source,
@@ -98,7 +147,7 @@ struct AddContactSheet: View {
             }
         }
         .padding(22)
-        .frame(width: 560)
+        .frame(width: 600)
         .background(Theme.bg)
     }
 }

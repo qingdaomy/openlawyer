@@ -132,12 +132,12 @@ final class AppState: ObservableObject {
         HubServer.shared.stop()
         hubRunning = false
         hubQR = nil
-        toast = "Hub 服务已停止"
+        showToast("Hub 服务已停止")
     }
 
     func useTailscaleAddress() {
         guard let ip = tailscaleIPv4() else {
-            toast = "未检测到 Tailscale，请先打开 Tailscale 并登录"
+            showToast("未检测到 Tailscale，请先打开 Tailscale 并登录")
             return
         }
         hubURL = "http://\(ip):8787"
@@ -174,7 +174,7 @@ final class AppState: ObservableObject {
         guard !trimmed.isEmpty else { return }
         UserDefaults.standard.set(trimmed, forKey: "hubURL")
         refreshQRCode()
-        toast = "Hub 地址已更新"
+        showToast("Hub 地址已更新")
     }
 
     func refreshQRCode() {
@@ -230,7 +230,7 @@ final class AppState: ObservableObject {
 
     func refreshBrief() {
         brief = BriefBuilder.build(store: store, settings: settings)
-        toast = "简报已刷新"
+        showToast("简报已刷新")
     }
 
     // MARK: - Chat
@@ -264,7 +264,7 @@ final class AppState: ObservableObject {
         try? store.updateAssistant(updated)
         reload()
         selectedAssistantID = assistant.id
-        toast = "已重命名为「\(name)」"
+        showToast("已重命名为「\(name)」")
     }
 
     func setTrust(_ assistant: Assistant, _ level: TrustLevel) {
@@ -272,7 +272,7 @@ final class AppState: ObservableObject {
         updated.trustLevel = level
         try? store.updateAssistant(updated)
         reload()
-        toast = "\(assistant.name) · 信任级别：\(level.label)"
+        showToast("\(assistant.name) · 信任级别：\(level.label)")
     }
 
     func saveTeam(_ updated: [Assistant]) {
@@ -282,7 +282,7 @@ final class AppState: ObservableObject {
         try? store.setTeamConfigured(true)
         teamConfigured = true
         reload()
-        toast = "团队设置已保存"
+        showToast("团队设置已保存")
     }
 
     func toggle(_ assistant: Assistant) {
@@ -298,13 +298,13 @@ final class AppState: ObservableObject {
         try? store.addContact(contact)
         reload()
         selectedContactID = contact.id
-        toast = "客户已添加"
+        showToast("客户已添加")
     }
 
     func deleteContact(_ contact: Contact) {
         try? store.deleteContact(id: contact.id)
         reload()
-        toast = "客户已删除"
+        showToast("客户已删除")
     }
 
     // MARK: - Knowledge
@@ -312,19 +312,19 @@ final class AppState: ObservableObject {
     func addDocument(_ document: KnowledgeDocument) {
         try? store.addDocument(document)
         reload()
-        toast = "文档已入库"
+        showToast("文档已入库")
     }
 
     func deleteDocument(_ document: KnowledgeDocument) {
         try? store.deleteDocument(id: document.id)
         reload()
-        toast = "文档已删除"
+        showToast("文档已删除")
     }
 
     func addRecipe(_ recipe: Recipe) {
         try? store.addRecipe(recipe)
         reload()
-        toast = "配方已保存"
+        showToast("配方已保存")
     }
 
     func execute(recipe: Recipe, inputs: [String: String]) {
@@ -351,7 +351,7 @@ final class AppState: ObservableObject {
     func decide(_ approval: Approval, status: String) {
         try? store.decideApproval(id: approval.id, status: status)
         reload()
-        toast = status == "approved" ? "已批准：\(approval.title)" : "已驳回：\(approval.title)"
+        showToast(status == "approved" ? "已批准：\(approval.title)" : "已驳回：\(approval.title)")
     }
 
     // MARK: - Content
@@ -372,7 +372,7 @@ final class AppState: ObservableObject {
 
     func saveSettings() {
         try? store.saveSettings(settings)
-        toast = "设置已保存"
+        showToast("设置已保存")
     }
 
     func testModel() {
