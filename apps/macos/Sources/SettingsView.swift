@@ -34,6 +34,7 @@ struct SettingsView: View {
             }
             .padding(24)
         }
+        .onAppear { syncOfficialDouyin() }
         .sheet(isPresented: $showPairing) {
             PairingSheet()
                 .environmentObject(app)
@@ -328,6 +329,15 @@ struct SettingsView: View {
                 applyEmailProvider(value)
             }
         }
+    }
+
+    private func syncOfficialDouyin() {
+        let status = DouyinOfficialCLI.status()
+        guard status.loggedIn else { return }
+
+        let suffix = status.openID.map { " · \($0.suffix(6))" } ?? ""
+        SocialBindingStore.set(SocialBinding(platform: "douyin", handle: "官方授权\(suffix)"))
+        bindings = SocialBindingStore.all()
     }
 
     private func applyEmailProvider(_ address: String) {
