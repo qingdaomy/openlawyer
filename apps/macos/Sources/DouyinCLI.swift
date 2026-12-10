@@ -167,6 +167,9 @@ enum DouyinCLI {
                 if lastReason == "expired" {
                     throw DouyinCLIError.failed("二维码已过期，请重新生成。")
                 }
+                if lastReason == "risk_control" {
+                    throw DouyinCLIError.failed("抖音风控拦截（4031）：当前网络被判定存在安全风险，已阻止登录。\n请换用手机热点或其他网络后重试，或使用下方「导入 Cookie」。")
+                }
                 if lastReason != "timeout" {
                     throw DouyinCLIError.failed("登录失败：\(lastReason)")
                 }
