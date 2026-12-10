@@ -50,6 +50,8 @@ final class AppState: ObservableObject {
     @Published var approvals: [Approval] = []
     @Published var events: [WorkEvent] = []
     @Published var douyinMetrics: DouyinMetricsSummary?
+    @Published var production: ProductionState?
+    private var productionTimer: Timer?
     @Published var runs: [GenerationRun] = []
     @Published var messages: [ChatMessage] = []
     @Published var settings: AppSettings = .default
@@ -273,6 +275,10 @@ final class AppState: ObservableObject {
         try? store.appendMessage(userMessage)
         isThinking = true
 
+        if trimmed.contains("直接进成片") || trimmed == "可拍" {
+            startProduction()
+        }
+
         Task {
             let preferred = thread == "group" ? self.preferredAssistantId(in: prompt) : thread
             let history = Array(self.messages.filter { $0.threadId == thread }.dropLast().suffix(12))
@@ -307,6 +313,73 @@ final class AppState: ObservableObject {
             }
         }
         return nil
+    }
+
+    struct ProductionState {
+        var title: String
+        var stage: String
+        var progress: Double
+        var eta: Date
+    }
+
+    func startProduction() {
+        guard production == nil else { return }
+        let eta = Date().addingTimeInterval(8 * 60)
+        production = ProductionState(title: "内容成片", stage: "准备素材", progress: 0.05, eta: eta)
+        updateContentTask("生成成片 5% · 预计 \(Self.timeString(eta))")
+
+        productionTimer?.invalidate()
+        productionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.advanceProduction() }
+        }
+    }
+
+    private func advanceProduction() {
+        guard var current = production else {
+            productionTimer?.invalidate()
+            return
+        }
+        current.progress = min(1, current.progress + 0.1)
+        current.stage = current.progress < 0.3 ? "准备素材"
+            : current.progress < 0.7 ? "合成画面与字幕"
+            : current.progress < 1 ? "渲染导出" : "完成"
+        production = current
+
+        if current.progress >= 1 {
+            productionTimer?.invalidate()
+            production = nil
+            updateContentTask("成片已生成，等待审片")
+
+            let video = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Desktop/Transformer-30s.mp4").path
+            let message = ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: "成片已生成，请审片。确认通过后我再安排发布。",
+                mediaPath: FileManager.default.fileExists(atPath: video) ? video : nil,
+                mediaKind: FileManager.default.fileExists(atPath: video) ? "video" : nil,
+                threadId: "group"
+            )
+            messages.append(message)
+            try? store.appendMessage(message)
+            showToast("成片已生成，等待审片")
+            return
+        }
+
+        updateContentTask("生成成片 \(Int(current.progress * 100))% · 预计 \(Self.timeString(current.eta))")
+    }
+
+    private func updateContentTask(_ task: String) {
+        guard var content = assistants.first(where: { $0.roleKey == "content" }) else { return }
+        content.currentTask = task
+        try? store.updateAssistant(content)
+        if let index = assistants.firstIndex(where: { $0.id == content.id }) {
+            assistants[index] = content
+        }
+    }
+
+    static func timeString(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
     }
 
     // MARK: - Assistants

@@ -185,6 +185,10 @@ struct AssistantCard: View {
         }
         .panel(padding: 14)
         .cardHover()
+        .contentShape(Rectangle())
+        .onTapGesture {
+            app.selectedAssistantID = assistant.id
+        }
     }
 
     private func modeChip(_ level: TrustLevel) -> some View {

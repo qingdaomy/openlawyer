@@ -200,6 +200,9 @@ struct InspectorView: View {
                         .foregroundStyle(assistant.enabled ? Theme.green : Theme.muted)
                 }
 
+                detailRow("正在做", assistant.currentTask.isEmpty ? "待命中" : assistant.currentTask)
+                detailRow("接下来", assistant.nextTask.isEmpty ? "等待你的指令" : assistant.nextTask)
+
                 VStack(alignment: .leading, spacing: 6) {
                     Text("能力")
                         .font(.mono(9))

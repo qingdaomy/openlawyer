@@ -67,6 +67,10 @@ struct ChatView: View {
         VStack(spacing: 0) {
             header
             Divider().overlay(Theme.border)
+            if let production = app.production {
+                productionCard(production)
+                Divider().overlay(Theme.border)
+            }
             messageList
             composer
         }
@@ -100,6 +104,36 @@ struct ChatView: View {
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 14)
+    }
+
+    private func productionCard(_ production: AppState.ProductionState) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "film")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.amber)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(Theme.amber.opacity(0.14)))
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("内容助理正在制作成片")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                    Spacer()
+                    Text("预计 \(AppState.timeString(production.eta))")
+                        .font(.mono(9))
+                        .foregroundStyle(Theme.muted)
+                }
+                ProgressView(value: production.progress)
+                    .tint(Theme.amber)
+                Text(production.stage)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.secondary)
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 10)
+        .background(Theme.panel)
     }
 
     private var messageList: some View {
