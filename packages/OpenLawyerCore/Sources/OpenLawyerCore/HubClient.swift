@@ -32,8 +32,22 @@ public struct HubClient: Sendable {
         try await get("/api/bootstrap", as: BootstrapPayload.self)
     }
 
-    public func send(text: String, messageId: String? = nil) async throws -> ChatResponse {
-        try await post("/api/messages", body: ChatRequest(text: text, messageId: messageId), as: ChatResponse.self)
+    public func send(
+        text: String,
+        messageId: String? = nil,
+        imageBase64: String? = nil,
+        mimeType: String = "image/jpeg"
+    ) async throws -> ChatResponse {
+        try await post(
+            "/api/messages",
+            body: ChatRequest(
+                text: text,
+                messageId: messageId,
+                imageBase64: imageBase64,
+                mimeType: mimeType
+            ),
+            as: ChatResponse.self
+        )
     }
     public func decide(approvalId: String, status: String) async throws {
         _ = try await post(

@@ -25,6 +25,8 @@ public final class LLMClient {
         settings: AppSettings,
         system: String,
         user: String,
+        imageBase64: String? = nil,
+        mimeType: String = "image/jpeg",
         temperature: Double = 0.3
     ) async throws -> String {
         guard !settings.apiKey.isEmpty else { throw LLMError.notConfigured }
@@ -40,11 +42,21 @@ public final class LLMClient {
         request.setValue("Bearer \(settings.apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("openlawyer-team", forHTTPHeaderField: "x-opencode-session")
 
+        let userContent: Any
+        if let imageBase64, !imageBase64.isEmpty {
+            userContent = [
+                ["type": "text", "text": user],
+                ["type": "image_url", "image_url": ["url": "data:\(mimeType);base64,\(imageBase64)"]]
+            ]
+        } else {
+            userContent = user
+        }
+
         let payload: [String: Any] = [
             "model": settings.model,
             "messages": [
                 ["role": "system", "content": system],
-                ["role": "user", "content": user]
+                ["role": "user", "content": userContent]
             ],
             "temperature": temperature,
             "stream": false

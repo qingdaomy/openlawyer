@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 import OpenLawyerCore
 
 struct MobileChat: View {
@@ -7,6 +8,9 @@ struct MobileChat: View {
     @EnvironmentObject var state: MobileState
     @State private var input = ""
     @State private var selectedMessage: ChatMessage?
+    @State private var selectedImage: PhotosPickerItem?
+    @State private var imageData: Data?
+    @State private var imagePreview: UIImage?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -191,7 +195,42 @@ struct MobileChat: View {
                 .padding(.horizontal, 14)
             }
 
+            if let imagePreview {
+                HStack(spacing: 8) {
+                    Image(uiImage: imagePreview)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 64, height: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    Button("移除图片") {
+                        self.imageData = nil
+                        self.imagePreview = nil
+                        self.selectedImage = nil
+                    }
+                    .font(.system(size: 10))
+                    .foregroundStyle(MTheme.red)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+            }
+
             HStack(spacing: 8) {
+                PhotosPicker(selection: $selectedImage, matching: .images) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(MTheme.accent)
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(MTheme.panel))
+                }
+                .onChange(of: selectedImage) { _, item in
+                    Task {
+                        guard let data = try? await item?.loadTransferable(type: Data.self) else { return }
+                        let compressed = compressImage(data)
+                        self.imageData = compressed
+                        self.imagePreview = UIImage(data: compressed ?? data)
+                    }
+                }
+
                 TextField("告诉\(assistant.name)你要做什么…", text: $input, axis: .vertical)
                     .lineLimit(1...4)
                     .font(.system(size: 12.5))
@@ -209,8 +248,12 @@ struct MobileChat: View {
 
                 Button {
                     let text = input
+                    let image = imageData
                     input = ""
-                    state.send(text)
+                    imageData = nil
+                    imagePreview = nil
+                    selectedImage = nil
+                    state.send(text, imageData: image)
                 } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 12, weight: .bold))
@@ -218,8 +261,8 @@ struct MobileChat: View {
                         .frame(width: 34, height: 34)
                         .background(Circle().fill(MTheme.accent))
                 }
-                .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty || state.isThinking)
-                .opacity(input.trimmingCharacters(in: .whitespaces).isEmpty ? 0.45 : 1)
+                .disabled((input.trimmingCharacters(in: .whitespaces).isEmpty && imageData == nil) || state.isThinking)
+                .opacity((input.trimmingCharacters(in: .whitespaces).isEmpty && imageData == nil) ? 0.45 : 1)
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 8)
@@ -281,5 +324,16 @@ struct MessageDetailSheet: View {
                 }
             }
         }
+    }
+}
+
+
+private func compressImage(_ data: Data) -> Data? {
+    guard let image = UIImage(data: data) else { return nil }
+    let maxSide: CGFloat = 1280
+    let scale = min(1, maxSide / max(image.size.width, image.size.height))
+    let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+    return UIGraphicsImageRenderer(size: size).jpegData(withCompressionQuality: 0.7) { _ in
+        image.draw(in: CGRect(origin: .zero, size: size))
     }
 }

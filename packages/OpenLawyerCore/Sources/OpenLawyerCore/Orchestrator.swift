@@ -42,7 +42,11 @@ public final class Orchestrator {
 
     // MARK: - Chat
 
-    public func respond(to text: String) async -> (Assistant, String) {
+    public func respond(
+        to text: String,
+        imageBase64: String? = nil,
+        mimeType: String = "image/jpeg"
+    ) async -> (Assistant, String) {
         let assistant = assistant(for: text)
         let settings = (try? store.loadSettings()) ?? .default
 
@@ -51,7 +55,9 @@ public final class Orchestrator {
                 let reply = try await llm.complete(
                     settings: settings,
                     system: systemPrompt(for: assistant),
-                    user: text
+                    user: text,
+                    imageBase64: imageBase64,
+                    mimeType: mimeType
                 )
                 return (assistant, reply)
             } catch {

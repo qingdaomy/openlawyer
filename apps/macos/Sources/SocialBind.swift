@@ -60,6 +60,8 @@ struct DouyinBindSheet: View {
     @State private var working = false
     @State private var elapsed = 0
     @State private var statusTask: Task<Void, Never>?
+    @State private var cookie = ""
+    @State private var showCookie = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -185,6 +187,49 @@ struct DouyinBindSheet: View {
                         .buttonStyle(PrimaryButtonStyle())
                     }
                 }
+
+                DisclosureGroup("扫码不好用？导入 Cookie", isExpanded: $showCookie) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("在已登录抖音的浏览器中打开开发者工具 → Network → 任意请求 → 复制完整的 cookie 请求头，粘贴到这里。")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.muted)
+                            .lineSpacing(3)
+
+                        TextEditor(text: $cookie)
+                            .font(.mono(9))
+                            .frame(height: 70)
+                            .padding(6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Theme.bg)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .stroke(Theme.border, lineWidth: 1)
+                            )
+
+                        HStack {
+                            Spacer()
+                            Button("导入并验证") {
+                                Task {
+                                    do {
+                                        let nickname = try DouyinCLI.importCookie(cookie)
+                                        SocialBindingStore.set(SocialBinding(platform: "douyin", handle: nickname))
+                                        onChange()
+                                        dismiss()
+                                    } catch {
+                                        status = "导入失败：\(error.localizedDescription)"
+                                    }
+                                }
+                            }
+                            .buttonStyle(GhostButtonStyle())
+                            .disabled(cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                    .padding(.top, 6)
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.secondary)
 
                 Text("CLI：\(DouyinCLI.rootURL()?.path ?? "未安装")")
                     .font(.mono(8))

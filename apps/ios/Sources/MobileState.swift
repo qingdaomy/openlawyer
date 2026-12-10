@@ -81,18 +81,28 @@ final class MobileState: ObservableObject {
         show(ToastText: "团队设置已保存")
     }
 
-    func send(_ text: String) {
+    func send(_ text: String, imageData: Data? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isThinking else { return }
+        guard !trimmed.isEmpty || imageData != nil, !isThinking else { return }
         isThinking = true
+
+        let prompt = trimmed.isEmpty ? "请看这张图片" : trimmed
+        let display = imageData == nil ? prompt : "\(prompt) [图片]"
+        let base64 = imageData?.base64EncodedString()
+        let mime = "image/jpeg"
 
         if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
             let messageId = UUID().uuidString
-            messages.append(ChatMessage(id: messageId, role: "user", text: trimmed))
+            messages.append(ChatMessage(id: messageId, role: "user", text: display))
 
             Task {
                 do {
-                    let response = try await client.send(text: trimmed, messageId: messageId)
+                    let response = try await client.send(
+                        text: prompt,
+                        messageId: messageId,
+                        imageBase64: base64,
+                        mimeType: mime
+                    )
                     self.messages.append(ChatMessage(
                         id: response.messageId,
                         role: "assistant",
@@ -114,12 +124,16 @@ final class MobileState: ObservableObject {
             return
         }
 
-        let user = ChatMessage(role: "user", text: trimmed)
+        let user = ChatMessage(role: "user", text: display)
         messages.append(user)
         try? store.appendMessage(user)
 
         Task {
-            let (assistant, reply) = await orchestrator.respond(to: trimmed)
+            let (assistant, reply) = await orchestrator.respond(
+                to: prompt,
+                imageBase64: base64,
+                mimeType: mime
+            )
             let message = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply)
             self.messages.append(message)
             try? self.store.appendMessage(message)

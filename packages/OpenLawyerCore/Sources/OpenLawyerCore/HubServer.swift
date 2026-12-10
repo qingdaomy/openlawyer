@@ -48,9 +48,19 @@ public struct BootstrapPayload: Codable, Sendable {
 public struct ChatRequest: Codable, Sendable {
     public let text: String
     public let messageId: String?
-    public init(text: String, messageId: String? = nil) {
+    public let imageBase64: String?
+    public let mimeType: String?
+
+    public init(
+        text: String,
+        messageId: String? = nil,
+        imageBase64: String? = nil,
+        mimeType: String? = nil
+    ) {
         self.text = text
         self.messageId = messageId
+        self.imageBase64 = imageBase64
+        self.mimeType = mimeType
     }
 }
 
@@ -238,7 +248,11 @@ public final class HubServer {
             try? store.appendMessage(userMessage)
 
             Task {
-                let (assistant, reply) = await orchestrator.respond(to: body.text)
+                let (assistant, reply) = await orchestrator.respond(
+                    to: body.text,
+                    imageBase64: body.imageBase64,
+                    mimeType: body.mimeType ?? "image/jpeg"
+                )
                 let replyMessage = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply)
                 try? store.appendMessage(replyMessage)
                 NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)

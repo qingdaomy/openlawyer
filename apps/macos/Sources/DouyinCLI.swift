@@ -132,6 +132,23 @@ enum DouyinCLI {
         return url
     }
 
+    static func importCookie(_ cookie: String) throws -> String {
+        let trimmed = cookie.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw DouyinCLIError.failed("Cookie 为空。")
+        }
+
+        let file = homeURL().appendingPathComponent("cookie.txt")
+        try trimmed.write(to: file, atomically: true, encoding: .utf8)
+        _ = try run(["login", "import", file.path], timeout: 30)
+
+        guard let profile = try me(),
+              let nickname = profile["nickname"] as? String else {
+            throw DouyinCLIError.failed("Cookie 导入后仍未取得登录态，可能已过期或不是完整 Cookie。")
+        }
+        return nickname
+    }
+
     static func loginAndWait() async throws -> String {
         try await Task.detached(priority: .userInitiated) {
             var lastReason = "timeout"
