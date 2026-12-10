@@ -46,6 +46,7 @@ final class AppState: ObservableObject {
     @Published var assistants: [Assistant] = []
     @Published var contacts: [Contact] = []
     @Published var documents: [KnowledgeDocument] = []
+    @Published var contractTemplates: [ContractTemplate] = []
     @Published var recipes: [Recipe] = []
     @Published var approvals: [Approval] = []
     @Published var events: [WorkEvent] = []
@@ -97,6 +98,7 @@ final class AppState: ObservableObject {
         store = loadedStore
         orchestrator = Orchestrator(store: loadedStore)
         dbPath = path
+        contractTemplates = ContractTemplateLibrary.all()
         reload()
         if brief == nil {
             brief = BriefBuilder.build(store: loadedStore, settings: settings)
@@ -463,6 +465,51 @@ final class AppState: ObservableObject {
         try? store.deleteDocument(id: document.id)
         reload()
         showToast("文档已删除")
+    }
+
+    func exportPDF(title: String, body: String, reference: String = "") {
+        let options = ContractPDFExporter.Options(
+            title: title,
+            body: body,
+            lawyerName: settings.lawyerName,
+            firmName: settings.firmName,
+            reference: reference
+        )
+        guard let url = ContractPDFExporter.export(options) else {
+            showToast("PDF 导出失败")
+            return
+        }
+        NSWorkspace.shared.open(url)
+        showToast("PDF 已导出到桌面")
+    }
+
+    func saveContractTemplate(_ template: ContractTemplate) {
+        if let index = contractTemplates.firstIndex(where: { $0.id == template.id }) {
+            contractTemplates[index] = template
+        } else {
+            contractTemplates.append(template)
+        }
+        ContractTemplateLibrary.saveCustom(contractTemplates)
+        showToast("合同模板已保存")
+    }
+
+    func deleteContractTemplate(_ template: ContractTemplate) {
+        guard !template.builtin else {
+            showToast("内置模板不可删除")
+            return
+        }
+        contractTemplates.removeAll { $0.id == template.id }
+        ContractTemplateLibrary.saveCustom(contractTemplates)
+        showToast("模板已删除")
+    }
+
+    func learnContractTemplate(from document: KnowledgeDocument) {
+        showToast("正在提炼模板…")
+        Task {
+            let template = await ContractTemplateExtractor.extract(from: document, settings: settings)
+            self.saveContractTemplate(template)
+            self.showToast("已提炼模板：\(template.name)")
+        }
     }
 
     func addRecipe(_ recipe: Recipe) {

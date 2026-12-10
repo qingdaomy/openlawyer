@@ -4,6 +4,7 @@ import OpenLawyerCore
 
 private enum KnowledgeMode: String, CaseIterable, Identifiable {
     case documents = "文档"
+    case contracts = "合同"
     case recipes = "配方"
     case runs = "出稿记录"
     case laws = "法规"
@@ -47,6 +48,8 @@ struct KnowledgeView: View {
                 switch mode {
                 case .documents:
                     documentsSection
+                case .contracts:
+                    ContractStudioSection()
                 case .recipes:
                     recipesSection
                 case .runs:
@@ -79,6 +82,10 @@ struct KnowledgeView: View {
                                 Text(document.createdAt.formatted(date: .numeric, time: .omitted))
                                     .font(.mono(9))
                                     .foregroundStyle(Theme.muted)
+                                Button("PDF") {
+                                    app.exportPDF(title: document.title, body: document.body)
+                                }
+                                .buttonStyle(GhostButtonStyle())
                                 Button("删除") { app.deleteDocument(document) }
                                     .buttonStyle(DangerButtonStyle())
                             }

@@ -338,6 +338,10 @@ struct OutputSheet: View {
                     app.showToast("已复制到剪贴板")
                 }
                 .buttonStyle(GhostButtonStyle())
+                Button("导出 PDF") {
+                    app.exportPDF(title: app.lastOutputTitle, body: app.lastOutput)
+                }
+                .buttonStyle(GhostButtonStyle())
                 Button("关闭") { dismiss() }
                     .buttonStyle(PrimaryButtonStyle())
             }

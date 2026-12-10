@@ -226,6 +226,23 @@ struct ChatView: View {
                             RoundedRectangle(cornerRadius: 11, style: .continuous)
                                 .stroke(Theme.border, lineWidth: 1)
                         )
+                        .contextMenu {
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(message.text, forType: .string)
+                                app.showToast("已复制")
+                            } label: {
+                                Label("复制", systemImage: "doc.on.doc")
+                            }
+                            Button {
+                                app.exportPDF(
+                                    title: assistantFor(message)?.name == "小文" ? "法律文书" : "对话记录",
+                                    body: message.text
+                                )
+                            } label: {
+                                Label("导出 PDF", systemImage: "doc.richtext")
+                            }
+                        }
 
                     if let path = message.mediaPath {
                         if message.mediaKind == "image", let image = NSImage(contentsOfFile: path) {
