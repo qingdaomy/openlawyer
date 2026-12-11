@@ -152,6 +152,14 @@ public struct HubMetricStats: Codable, Sendable {
     public let digg_count: Int
     public let share_count: Int
     public let collect_count: Int
+
+    public init(play_count: Int, comment_count: Int, digg_count: Int, share_count: Int, collect_count: Int) {
+        self.play_count = play_count
+        self.comment_count = comment_count
+        self.digg_count = digg_count
+        self.share_count = share_count
+        self.collect_count = collect_count
+    }
 }
 
 public struct HubMetricItem: Codable, Sendable, Identifiable {
@@ -160,11 +168,23 @@ public struct HubMetricItem: Codable, Sendable, Identifiable {
     public let create_time: Double
     public let stats: HubMetricStats
     public var id: String { aweme_id }
+
+    public init(aweme_id: String, desc: String, create_time: Double, stats: HubMetricStats) {
+        self.aweme_id = aweme_id
+        self.desc = desc
+        self.create_time = create_time
+        self.stats = stats
+    }
 }
 
 public struct HubMetricSnapshot: Codable, Sendable {
     public let ts: Double
     public let items: [HubMetricItem]
+
+    public init(ts: Double, items: [HubMetricItem]) {
+        self.ts = ts
+        self.items = items
+    }
 }
 
 public struct HubMetricsFile: Codable, Sendable {

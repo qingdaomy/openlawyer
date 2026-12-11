@@ -133,8 +133,7 @@ final class AppState: ObservableObject {
 
         Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.douyinMetrics = DouyinMetricsStore.load()
-                self?.platformMetrics = SocialMetricsStore.load()
+                self?.reloadSocialMetrics()
             }
         }
 
@@ -156,8 +155,29 @@ final class AppState: ObservableObject {
     // MARK: - Hub
 
     func reloadSocialMetrics() {
-        platformMetrics = SocialMetricsStore.load()
-        douyinMetrics = DouyinMetricsStore.load()
+        var metrics = SocialMetricsStore.load()
+        let douyin = DouyinMetricsStore.load()
+        douyinMetrics = douyin
+        if let douyin {
+            metrics["douyin"] = HubMetricSnapshot(
+                ts: douyin.latest.ts,
+                items: douyin.latest.items.map { item in
+                    HubMetricItem(
+                        aweme_id: item.aweme_id,
+                        desc: item.desc,
+                        create_time: item.create_time,
+                        stats: HubMetricStats(
+                            play_count: item.stats.play_count,
+                            comment_count: item.stats.comment_count,
+                            digg_count: item.stats.digg_count,
+                            share_count: item.stats.share_count,
+                            collect_count: item.stats.collect_count
+                        )
+                    )
+                }
+            )
+        }
+        platformMetrics = metrics
     }
 
     func collectSocialMetrics() {
@@ -166,8 +186,7 @@ final class AppState: ObservableObject {
                 SocialMetricsCollector.collect()
             }.value
             await MainActor.run {
-                self.platformMetrics = SocialMetricsStore.load()
-                self.douyinMetrics = DouyinMetricsStore.load()
+                self.reloadSocialMetrics()
                 if ok { self.showToast("新媒体数据已更新") }
             }
         }
@@ -341,8 +360,7 @@ final class AppState: ObservableObject {
         recipes = (try? store.recipes()) ?? []
         approvals = (try? store.approvals()) ?? []
         events = (try? store.events()) ?? []
-        douyinMetrics = DouyinMetricsStore.load()
-        platformMetrics = SocialMetricsStore.load()
+        reloadSocialMetrics()
         runs = (try? store.runs()) ?? []
         let loadedMessages = (try? store.messages()) ?? []
         if didLoadMessages {
