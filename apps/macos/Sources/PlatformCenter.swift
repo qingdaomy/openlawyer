@@ -432,6 +432,13 @@ struct MultiPlatformPublishSheet: View {
                 status[target] = result.ok ? "已发布。\(result.message)" : result.message
             }
             running = false
+            let summary = targets.map { "\($0.name)：\(status[$0] ?? "")" }.joined(separator: "\n")
+            app.appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: "多平台发布已执行：\n\(summary)",
+                threadId: "content"
+            ))
         }
     }
 

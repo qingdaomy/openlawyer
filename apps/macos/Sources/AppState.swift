@@ -84,6 +84,9 @@ final class AppState: ObservableObject {
     @Published var hubError: String?
     @Published var platformSessions: [String: PlatformSession] = [:]
     @Published var platformChecking = false
+    @Published var unreadThreads: Set<String> = []
+    private var knownMessageIDs: Set<String> = []
+    private var didLoadMessages = false
 
     let store: Store
     let orchestrator: Orchestrator
@@ -336,7 +339,16 @@ final class AppState: ObservableObject {
         douyinMetrics = DouyinMetricsStore.load()
         platformMetrics = SocialMetricsStore.load()
         runs = (try? store.runs()) ?? []
-        messages = (try? store.messages()) ?? []
+        let loadedMessages = (try? store.messages()) ?? []
+        if didLoadMessages {
+            for message in loadedMessages
+            where !knownMessageIDs.contains(message.id) && message.role == "assistant" {
+                markUnread(message.threadId)
+            }
+        }
+        knownMessageIDs = Set(loadedMessages.map(\.id))
+        didLoadMessages = true
+        messages = loadedMessages
         settings = (try? store.loadSettings()) ?? .default
         teamConfigured = (try? store.teamConfigured()) ?? false
 
@@ -362,6 +374,19 @@ final class AppState: ObservableObject {
     func openChat(threadId: String) {
         chatThread = threadId
         section = .chat
+        unreadThreads.remove(threadId)
+    }
+
+    func markUnread(_ threadId: String) {
+        guard !(section == .chat && chatThread == threadId) else { return }
+        unreadThreads.insert(threadId)
+    }
+
+    func appendAssistantMessage(_ message: ChatMessage) {
+        messages.append(message)
+        knownMessageIDs.insert(message.id)
+        try? store.appendMessage(message)
+        markUnread(message.threadId)
     }
 
     var selectedContact: Contact? {
@@ -420,8 +445,7 @@ final class AppState: ObservableObject {
                 preferredAssistantId: preferred
             )
             let replyMessage = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply, threadId: thread)
-            self.messages.append(replyMessage)
-            try? self.store.appendMessage(replyMessage)
+            self.appendAssistantMessage(replyMessage)
             self.isThinking = false
             self.selectedAssistantID = assistant.id
         }
@@ -445,8 +469,7 @@ final class AppState: ObservableObject {
                     text: "已按配方《\(payload.template.name)》生成合同。右键这条消息可导出 PDF。\n\n\(text)",
                     threadId: thread
                 )
-                messages.append(reply)
-                try? store.appendMessage(reply)
+                appendAssistantMessage(reply)
                 if let assistant { selectedAssistantID = assistant.id }
                 isThinking = false
             } catch {
@@ -456,8 +479,7 @@ final class AppState: ObservableObject {
                     text: "配方已识别，但生成失败：\(error.localizedDescription)",
                     threadId: thread
                 )
-                messages.append(reply)
-                try? store.appendMessage(reply)
+                appendAssistantMessage(reply)
                 isThinking = false
                 showToast("合同生成失败")
             }
@@ -534,8 +556,7 @@ final class AppState: ObservableObject {
                         mediaKind: "video",
                         threadId: "group"
                     )
-                    self.messages.append(message)
-                    try? self.store.appendMessage(message)
+                    self.appendAssistantMessage(message)
                     self.showToast("成片已生成，等待审片")
                 } else {
                     self.updateContentTask("成片生成失败")
@@ -811,8 +832,7 @@ final class AppState: ObservableObject {
                 text: reply,
                 threadId: "group"
             )
-            self.messages.append(message)
-            try? self.store.appendMessage(message)
+            self.appendAssistantMessage(message)
             self.contentDraft = reply
             self.isThinking = false
 
@@ -858,8 +878,7 @@ final class AppState: ObservableObject {
             mediaKind: kind,
             threadId: "group"
         )
-        messages.append(message)
-        try? store.appendMessage(message)
+        appendAssistantMessage(message)
         openChat(threadId: "group")
     }
 

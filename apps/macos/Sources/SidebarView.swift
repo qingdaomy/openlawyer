@@ -97,6 +97,11 @@ struct SidebarView: View {
                         .font(.mono(9))
                         .foregroundStyle(Theme.muted)
                 }
+                if item == .chat, app.unreadThreads.contains("group") {
+                    Circle()
+                        .fill(Theme.red)
+                        .frame(width: 6, height: 6)
+                }
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
@@ -127,6 +132,11 @@ struct SidebarView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
+                if app.unreadThreads.contains(assistant.id) {
+                    Circle()
+                        .fill(Theme.red)
+                        .frame(width: 6, height: 6)
+                }
                 Circle()
                     .fill(assistant.enabled ? Theme.green : Theme.muted)
                     .frame(width: 5, height: 5)
