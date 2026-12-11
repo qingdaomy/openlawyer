@@ -41,6 +41,7 @@ struct ContentHubViewContent: View {
     }
 
     private var pipelineSteps: [(time: String, title: String, state: String, tint: Color)] {
+        let contentTask = app.assistants.first(where: { $0.roleKey == "content" })?.currentTask ?? ""
         let hasTask = lastContentMessage != nil || app.production != nil
         let hasScript = lastContentMessage.map {
             $0.text.contains("逐字稿") || $0.text.contains("文案") || $0.text.contains("分镜")
@@ -54,6 +55,9 @@ struct ContentHubViewContent: View {
         } else if hasVideo {
             videoState = "已完成"
             videoTint = Theme.green
+        } else if contentTask.contains("审片") || contentTask.contains("成片") {
+            videoState = "缺少成片"
+            videoTint = Theme.amber
         } else {
             videoState = "等待中"
             videoTint = Theme.muted
@@ -65,7 +69,8 @@ struct ContentHubViewContent: View {
             (time, "文案与分镜", hasScript ? "已完成" : (hasTask ? "处理中" : "未开始"),
              hasScript ? Theme.green : (hasTask ? Theme.amber : Theme.muted)),
             (time, "成片", videoState, videoTint),
-            (time, "审片", hasVideo ? "待你确认" : "等待中", hasVideo ? Theme.amber : Theme.muted),
+            (time, "审片", hasVideo ? "待你确认" : (contentTask.contains("审片") ? "待补发" : "等待中"),
+             hasVideo || contentTask.contains("审片") ? Theme.amber : Theme.muted),
             (time, "发布", hasVideo ? "等待确认发布" : "等待中", hasVideo ? Theme.amber : Theme.muted)
         ]
     }
@@ -351,6 +356,19 @@ struct ContentHubViewContent: View {
                         .foregroundStyle(step.tint)
                 }
                 .padding(.vertical, 3)
+            }
+
+            if lastVideoMessage == nil {
+                HStack {
+                    Text(app.production == nil ? "还没有成片，先用当前文案生成一版。" : "正在生成成片…")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.muted)
+                    Spacer()
+                    Button("生成成片") { app.startProduction() }
+                        .buttonStyle(GhostButtonStyle())
+                        .disabled(app.production != nil)
+                }
+                .padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
