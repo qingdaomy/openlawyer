@@ -430,6 +430,10 @@ final class AppState: ObservableObject {
         try? store.appendMessage(userMessage)
         isThinking = true
 
+        if handleContentDecision(trimmed, thread: thread) {
+            return
+        }
+
         if let recipe {
             answerWithRecipe(recipe, thread: thread)
             return
@@ -460,6 +464,83 @@ final class AppState: ObservableObject {
             self.isThinking = false
             self.selectedAssistantID = assistant.id
         }
+    }
+
+    private func handleContentDecision(_ text: String, thread: String) -> Bool {
+        let approval = pendingApprovals.first {
+            $0.title.contains("审片") || $0.title.contains("发布")
+        }
+        let lastAssistantText = messages.last(where: { $0.role == "assistant" })?.text ?? ""
+        let contentTask = assistants.first(where: { $0.roleKey == "content" })?.currentTask ?? ""
+        let inReview = approval != nil
+            || lastAssistantText.contains("请审片")
+            || contentTask.contains("审片")
+        guard text.contains("审片通过") || inReview else { return false }
+
+        if text.contains("审片通过") || text == "确认成片" {
+            if let approval {
+                try? store.decideApproval(id: approval.id, status: "approved")
+            }
+            updateContentTask("审片通过，待发布")
+            let publish = Approval(
+                title: "发布：内容成片",
+                detail: "审片已通过。请选择发布平台，生成草稿后再确认发布。",
+                kind: "publish"
+            )
+            try? store.addApproval(publish)
+            reload()
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: "审片已通过。已生成发布审批，请到内容页选择平台并先生成草稿。",
+                threadId: thread
+            ))
+            isThinking = false
+            return true
+        }
+
+        if text == "重做" || text.contains("重新做") {
+            updateContentTask("重新生成成片")
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: "收到，重新生成一版成片。",
+                threadId: thread
+            ))
+            isThinking = false
+            startProduction()
+            return true
+        }
+
+        if text.contains("先不发布") || text.contains("稍后发布") {
+            updateContentTask("已暂停发布")
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: "已暂停发布，成片保留在对话里，随时可以继续。",
+                threadId: thread
+            ))
+            isThinking = false
+            return true
+        }
+
+        if text.contains("确认发布") {
+            if let approval {
+                try? store.decideApproval(id: approval.id, status: "approved")
+            }
+            updateContentTask("已确认发布")
+            reload()
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: "发布已确认。请到内容页选择平台，先生成草稿，再点确认发布。",
+                threadId: thread
+            ))
+            isThinking = false
+            return true
+        }
+
+        return false
     }
 
     private func answerWithRecipe(_ payload: ContractRecipeCodec.Payload, thread: String) {
