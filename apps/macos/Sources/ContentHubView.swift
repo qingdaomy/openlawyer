@@ -1,10 +1,23 @@
 import SwiftUI
 import OpenLawyerCore
 
+private enum ContentSheet: Identifiable {
+    case bind(PlatformTarget)
+    case multiPublish
+    case douyin
+
+    var id: String {
+        switch self {
+        case .bind(let platform): return "bind-\(platform.rawValue)"
+        case .multiPublish: return "multi"
+        case .douyin: return "douyin"
+        }
+    }
+}
+
 struct ContentHubViewContent: View {
     @EnvironmentObject var app: AppState
-    @State private var platformToBind: PlatformTarget?
-    @State private var showMultiPublish = false
+    @State private var activeSheet: ContentSheet?
     @State private var bindings: [String: SocialBinding] = SocialBindingStore.all()
     @State private var dataPlatform: PlatformTarget = .douyin
 
@@ -46,17 +59,25 @@ struct ContentHubViewContent: View {
             ForEach(PlatformTarget.allCases) { platform in
                 platformCard(platform)
             }
-            Button("多平台发布") { showMultiPublish = true }
+            Button("多平台发布") { activeSheet = .multiPublish }
                 .buttonStyle(GhostButtonStyle())
         }
-        .sheet(item: $platformToBind) { platform in
-            PlatformBindSheet(target: platform)
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .bind(let platform):
+                PlatformBindSheet(target: platform)
+                    .environmentObject(app)
+                    .onDisappear { bindings = SocialBindingStore.all() }
+            case .multiPublish:
+                MultiPlatformPublishSheet()
+                    .environmentObject(app)
+            case .douyin:
+                DouyinBindSheet(existing: SocialBindingStore.all()["douyin"]) {
+                    bindings = SocialBindingStore.all()
+                    app.refreshPlatformSessions()
+                }
                 .environmentObject(app)
-                .onDisappear { bindings = SocialBindingStore.all() }
-        }
-        .sheet(isPresented: $showMultiPublish) {
-            MultiPlatformPublishSheet()
-                .environmentObject(app)
+            }
         }
     }
 
@@ -150,9 +171,9 @@ struct ContentHubViewContent: View {
         }()
         return Button {
             if platform == .douyin {
-                app.section = .settings
+                activeSheet = .douyin
             } else {
-                platformToBind = platform
+                activeSheet = .bind(platform)
             }
         } label: {
             HStack(spacing: 9) {
