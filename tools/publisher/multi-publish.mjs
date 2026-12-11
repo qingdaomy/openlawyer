@@ -45,8 +45,8 @@ const configs = {
     uploadURL: 'https://channels.weixin.qq.com/platform/post/create',
     uploadMatch: '/platform/post/create',
     match: 'channels.weixin.qq.com',
-    titleSelectors: ['input[placeholder*="描述"]', 'textarea[placeholder*="描述"]'],
-    descSelectors: ['div[contenteditable="true"]', 'textarea[placeholder*="描述"]'],
+    titleSelectors: ['input[placeholder*="短标题"]'],
+    descSelectors: ['div[data-placeholder="添加描述"]', 'div.input-editor'],
     publishNames: ['发表', '发布'],
     loginHints: ['微信扫码登录', '扫码登录'],
     sessionCookies: ['sessionid']
@@ -242,10 +242,12 @@ if (!loggedIn) {
 }
 
 async function firstVisible(selectors) {
-  for (const selector of selectors) {
-    const locator = page.locator(selector).first();
-    if (await locator.count().catch(() => 0)) {
-      if (await locator.isVisible().catch(() => false)) return locator;
+  for (const frame of page.frames()) {
+    for (const selector of selectors) {
+      const locator = frame.locator(selector).first();
+      if (await locator.count().catch(() => 0)) {
+        if (await locator.isVisible().catch(() => false)) return locator;
+      }
     }
   }
   return null;
@@ -297,15 +299,7 @@ if (!args.confirm) {
   process.exit(0);
 }
 
-let published = false;
-for (const name of platform.publishNames) {
-  const button = page.getByRole('button', { name, exact: true }).first();
-  if (await button.count().catch(() => 0)) {
-    await button.click().catch(() => {});
-    published = true;
-    break;
-  }
-}
+const published = await clickPublishButton();
 if (!published) {
   console.error(JSON.stringify({ ok: false, error: 'publish_button_not_found', url: page.url() }));
   process.exit(6);
@@ -313,9 +307,11 @@ if (!published) {
 
 await page.waitForTimeout(2500);
 for (const text of ['确认发布', '确定', '继续发布', '发表']) {
-  const button = page.getByText(text, { exact: true }).first();
-  if (await button.count().catch(() => 0)) {
-    await button.click({ timeout: 1500 }).catch(() => {});
+  for (const frame of page.frames()) {
+    const button = frame.getByText(text, { exact: true }).first();
+    if (await button.count().catch(() => 0)) {
+      await button.click({ timeout: 1500 }).catch(() => {});
+    }
   }
 }
 await page.waitForTimeout(6000);

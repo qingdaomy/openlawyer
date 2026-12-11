@@ -84,6 +84,7 @@ final class AppState: ObservableObject {
     @Published var hubError: String?
     @Published var platformSessions: [String: PlatformSession] = [:]
     @Published var platformChecking = false
+    @Published var contentPublishing = false
     @Published var unreadThreads: Set<String> = []
     private var knownMessageIDs: Set<String> = []
     private var didLoadMessages = false
@@ -552,19 +553,86 @@ final class AppState: ObservableObject {
             if let approval {
                 try? store.decideApproval(id: approval.id, status: "approved")
             }
-            updateContentTask("已确认发布")
+            updateContentTask("正在发布")
             reload()
             appendAssistantMessage(ChatMessage(
                 role: "assistant",
                 assistantId: "content",
-                text: "发布已确认。请到内容页选择平台，先生成草稿，再点确认发布。",
+                text: "发布已确认，正在上传到已登录平台并完成发布。完成后我会把结果发回这里。",
                 threadId: thread
             ))
             isThinking = false
+            publishLatestContent()
             return true
         }
 
         return false
+    }
+
+    private func latestContentTitle() -> String {
+        let candidates = messages.filter { $0.role == "assistant" && $0.assistantId == "content" }
+        for message in candidates.reversed() {
+            for line in message.text.components(separatedBy: .newlines) {
+                let clean = line.replacingOccurrences(of: "*", with: "")
+                    .trimmingCharacters(in: .whitespaces)
+                for prefix in ["推荐：", "标题：", "推荐标题："] where clean.hasPrefix(prefix) {
+                    let title = String(clean.dropFirst(prefix.count))
+                        .trimmingCharacters(in: .whitespaces)
+                    if !title.isEmpty { return String(title.prefix(30)) }
+                }
+            }
+        }
+        return "内容成片"
+    }
+
+    private func latestContentDescription() -> String {
+        let script = productionScript()
+        return String(script.prefix(160))
+    }
+
+    func publishLatestContent() {
+        guard !contentPublishing else { return }
+        guard let video = messages.last(where: {
+            $0.mediaKind == "video"
+                && $0.text.contains("请审片")
+                && FileManager.default.fileExists(atPath: $0.mediaPath ?? "")
+        }), let path = video.mediaPath else {
+            showToast("还没有可发布的成片")
+            return
+        }
+        contentPublishing = true
+        let title = latestContentTitle()
+        let desc = latestContentDescription()
+
+        Task {
+            var lines: [String] = []
+            for target in PlatformTarget.allCases {
+                let session = await PlatformSessionChecker.check(target)
+                guard session.loggedIn else {
+                    lines.append("\(target.name)：登录失效，未发布")
+                    continue
+                }
+                let result = await PlatformAdapter.publish(
+                    target,
+                    video: path,
+                    title: title,
+                    desc: desc,
+                    confirm: true
+                )
+                lines.append(result.ok ? "\(target.name)：已发布" : "\(target.name)：发布失败")
+            }
+            await MainActor.run {
+                self.contentPublishing = false
+                self.updateContentTask("发布结果已返回")
+                self.appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "多平台发布结果：\n" + lines.joined(separator: "\n"),
+                    threadId: "content"
+                ))
+                self.showToast("发布流程已执行")
+            }
+        }
     }
 
     private func answerWithRecipe(_ payload: ContractRecipeCodec.Payload, thread: String) {
