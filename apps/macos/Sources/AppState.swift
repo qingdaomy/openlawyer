@@ -469,9 +469,29 @@ final class AppState: ObservableObject {
             && ["文案", "口播", "逐字稿", "分镜"].contains { lastAssistant?.text.contains($0) == true }
         let wantsProduction = trimmed.contains("直接进成片")
             || trimmed == "可拍"
-            || (lastIsContentScript && ["批准", "确认这版", "确认文案", "开始制作", "出片"].contains { trimmed.contains($0) })
+            || (lastIsContentScript && [
+                "批准", "确认这版", "确认文案", "开始制作", "出片",
+                "对，立刻做", "立刻做", "开始做", "进入成片", "开始生成", "确认制作"
+            ].contains { trimmed.contains($0) })
         if wantsProduction {
             startProduction(script: latestProductionScript())
+            if production != nil {
+                appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "开始制作成片，完成后我第一时间发到这里，请你审片。",
+                    threadId: thread
+                ))
+            } else {
+                appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "没有找到可用文案，暂时不能出片。",
+                    threadId: thread
+                ))
+            }
+            isThinking = false
+            return
         }
 
         Task {
@@ -503,8 +523,23 @@ final class AppState: ObservableObject {
         guard text.contains("审片通过") || inReview else { return false }
 
         if text.contains("审片通过") || text == "确认成片" {
-            if let approval {
-                try? store.decideApproval(id: approval.id, status: "approved")
+            guard let video = latestReviewVideo() else {
+                updateContentTask("等待成片")
+                appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "当前还没有可审的成片，我先按最新文案生成，出片后再请你确认。",
+                    threadId: thread
+                ))
+                isThinking = false
+                startProduction(script: latestProductionScript())
+                return true
+            }
+            let review = pendingApprovals
+                .filter { $0.title.contains("审片") }
+                .max { $0.createdAt < $1.createdAt }
+            if let review, abs(review.createdAt.timeIntervalSince(video.createdAt)) < 300 {
+                try? store.decideApproval(id: review.id, status: "approved")
             }
             updateContentTask("审片通过，待发布")
             let publish = Approval(
@@ -550,6 +585,17 @@ final class AppState: ObservableObject {
         }
 
         if text.contains("确认发布") {
+            guard latestReviewVideo() != nil else {
+                updateContentTask("等待成片")
+                appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "还没有可发布的成片，不能进入发布环节。",
+                    threadId: thread
+                ))
+                isThinking = false
+                return true
+            }
             if let approval {
                 try? store.decideApproval(id: approval.id, status: "approved")
             }
@@ -567,6 +613,21 @@ final class AppState: ObservableObject {
         }
 
         return false
+    }
+
+    private func latestReviewVideo() -> ChatMessage? {
+        let scripts = messages.filter {
+            $0.role == "assistant"
+                && $0.assistantId == "content"
+                && ($0.text.contains("口播") || $0.text.contains("文案") || $0.text.contains("标题："))
+        }
+        guard let script = scripts.max(by: { $0.createdAt < $1.createdAt }) else { return nil }
+        return messages.last {
+            $0.mediaKind == "video"
+                && $0.text.contains("请审片")
+                && $0.createdAt >= script.createdAt
+                && FileManager.default.fileExists(atPath: $0.mediaPath ?? "")
+        }
     }
 
     private func latestContentTitle() -> String {
