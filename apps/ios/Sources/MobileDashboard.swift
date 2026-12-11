@@ -19,6 +19,14 @@ struct MobileDashboard: View {
         }.count
     }
 
+    private var briefSections: [BriefSection] {
+        let entryKinds: Set<String> = ["schedule", "approval", "lead"]
+        let entryTitles: Set<String> = ["今日日程", "待你审批", "客户与线索"]
+        return state.brief?.sections.filter {
+            !entryKinds.contains($0.kind) && !entryTitles.contains($0.title)
+        } ?? []
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -72,13 +80,13 @@ struct MobileDashboard: View {
                         .buttonStyle(.plain)
                     }
 
-                    if let brief = state.brief {
-                        Text("今日简报")
+                    if !briefSections.isEmpty {
+                        Text("资讯与进展")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(MTheme.text)
                             .padding(.top, 2)
 
-                        ForEach(brief.sections) { section in
+                        ForEach(briefSections) { section in
                             MSectionCard(section: section)
                                 .contentShape(Rectangle())
                         }
