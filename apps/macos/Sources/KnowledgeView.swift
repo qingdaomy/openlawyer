@@ -199,7 +199,7 @@ struct KnowledgeView: View {
                 }
             }
 
-            Text("数据来源：国家法律法规数据库 · 离线包 · 引用前请核对现行有效版本")
+            Text("数据来源：国家法律法规数据库 · 离线包")
                 .font(.system(size: 9))
                 .foregroundStyle(Theme.muted)
         }

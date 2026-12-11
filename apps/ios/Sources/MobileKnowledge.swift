@@ -112,7 +112,7 @@ struct MobileKnowledge: View {
                 }
 
                 if searched && !results.isEmpty {
-                    Text("来源：Mac 离线法规库 · 引用前请核对现行有效版本")
+                    Text("来源：Mac 离线法规库")
                         .font(.system(size: 9))
                         .foregroundStyle(MTheme.muted)
                 }

@@ -35,8 +35,6 @@ struct TeamView: View {
                         AssistantCard(assistant: assistant)
                     }
                 }
-
-                boundaryNote
             }
             .padding(24)
         }
@@ -81,27 +79,6 @@ struct TeamView: View {
         )
     }
 
-    private var boundaryNote: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.shield")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(Theme.amber)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(Theme.amber.opacity(0.12)))
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text("责任边界")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.text)
-                Text("助理负责事务性工作。出庭、签字盖章、最终法律意见、利益冲突判断，永远由律师本人完成。所有发送、发布、交付动作默认需要你确认。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.secondary)
-                    .lineSpacing(4)
-            }
-            Spacer()
-        }
-        .panel(padding: 14)
-    }
 }
 
 struct AssistantCard: View {

@@ -217,7 +217,7 @@ struct PlatformBindSheet: View {
                 }
             }
 
-            Text("说明：平台登录与验证必须由律师本人完成，OpenLawyer 不保存账号密码。正式发布前仍需人工确认。")
+            Text("平台登录与验证在浏览器完成，OpenLawyer 不保存账号密码。")
                 .font(.system(size: 9.5))
                 .foregroundStyle(Theme.muted)
         }

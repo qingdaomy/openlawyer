@@ -252,7 +252,7 @@ struct SettingsView: View {
                     }
                 }
 
-                Text("每个平台独立绑定。登录和验证由律师本人在浏览器完成；正式发布仍需人工确认。")
+                Text("每个平台独立绑定，登录在浏览器完成。")
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)
@@ -508,7 +508,7 @@ struct SettingsView: View {
                 Text("OpenLawyer v0.1.0 · Apache-2.0")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.text)
-                Text("六个助理：总控、内容、客户、文书、日程、资讯。出庭、签字、最终法律意见、利益冲突判断由律师本人完成。")
+                Text("六位助理协同处理日常事务。")
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)

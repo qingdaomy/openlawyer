@@ -32,8 +32,6 @@ struct MobileTeam: View {
                     }
 
                     settingsEntry
-
-                    boundaryNote
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -275,18 +273,6 @@ struct MobileTeam: View {
         .buttonStyle(.plain)
     }
 
-    private var boundaryNote: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.shield")
-                .font(.system(size: 12))
-                .foregroundStyle(MTheme.amber)
-            Text("出庭、签字、最终法律意见、利益冲突判断，永远由你本人完成。")
-                .font(.system(size: 10))
-                .foregroundStyle(MTheme.muted)
-                .lineSpacing(3)
-        }
-        .mCard(padding: 12)
-    }
 }
 
 struct TeamManageSheet: View {

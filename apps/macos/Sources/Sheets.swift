@@ -272,9 +272,6 @@ struct RunRecipeSheet: View {
                         }
                     }
 
-                    Text("生成后仍须由你核对事实、金额与法条时效。")
-                        .font(.system(size: 10))
-                        .foregroundStyle(Theme.muted)
                 }
             }
             .frame(maxHeight: 380)
@@ -327,9 +324,9 @@ struct OutputSheet: View {
                     Text(app.lastOutputTitle)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Theme.text)
-                    Text("请核对事实、金额与法条时效后使用")
+                    Text("可复制、导出 PDF 或发送给客户")
                         .font(.system(size: 10))
-                        .foregroundStyle(Theme.amber)
+                        .foregroundStyle(Theme.muted)
                 }
                 Spacer()
                 Button("复制全文") {
