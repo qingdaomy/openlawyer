@@ -5,7 +5,6 @@ enum MobileTab: Hashable {
     case dashboard
     case chat
     case clients
-    case calendar
     case me
 }
 

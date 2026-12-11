@@ -31,13 +31,6 @@ struct MobileRootView: View {
                     .tabItem { Label("客户", systemImage: "person.2") }
                     .tag(MobileTab.clients)
 
-                NavigationStack {
-                    MobileCalendarView()
-                        .environmentObject(state)
-                }
-                .tabItem { Label("日历", systemImage: "calendar") }
-                .tag(MobileTab.calendar)
-
                 MobileMe()
                     .tabItem { Label("我的", systemImage: "person.crop.circle") }
                     .tag(MobileTab.me)

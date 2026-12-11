@@ -5,31 +5,84 @@ struct MobileDashboard: View {
     @EnvironmentObject var state: MobileState
     @State private var selectedApproval: Approval?
 
+    private var nextEvent: WorkEvent? {
+        let now = Date()
+        return state.events
+            .filter { $0.end >= now }
+            .sorted { $0.start < $1.start }
+            .first
+    }
+
+    private var leadCount: Int {
+        state.contacts.filter {
+            $0.tags.contains("线索") || $0.source.contains("抖音") || $0.note.contains("线索")
+        }.count
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 10) {
-                        MStat(value: "\(state.pending.count)", label: "待你审批",
-                              symbol: "checkmark.shield", tint: MTheme.amber)
-                        MStat(value: "\(state.contacts.count)", label: "客户",
-                              symbol: "person.2", tint: MTheme.green)
-                    }
-                    HStack(spacing: 10) {
-                        MStat(value: "\(state.assistants.count)", label: "助理",
-                              symbol: "person.3", tint: MTheme.accent)
-                        MStat(value: "\(state.settings.dailyIntelLimit)", label: "资讯上限",
-                              symbol: "antenna.radiowaves.left.and.right", tint: MTheme.red)
+                    Text("今天先处理这三件事")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(MTheme.text)
+
+                    VStack(spacing: 9) {
+                        NavigationLink {
+                            MobileCalendarView()
+                                .environmentObject(state)
+                        } label: {
+                            DashboardEntryCard(
+                                symbol: "calendar",
+                                tint: MTheme.teal,
+                                title: "日程",
+                                detail: nextEvent.map {
+                                    "\($0.start.formatted(date: .omitted, time: .shortened)) · \($0.title)"
+                                } ?? "今天没有安排，点开查看完整日历",
+                                badge: "\(state.events.filter { Calendar.current.isDateInToday($0.start) }.count) 项"
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        NavigationLink {
+                            MobileApprovalsList()
+                                .environmentObject(state)
+                        } label: {
+                            DashboardEntryCard(
+                                symbol: "checkmark.shield",
+                                tint: MTheme.amber,
+                                title: "待审批",
+                                detail: state.pending.first?.title ?? "没有待审批事项",
+                                badge: "\(state.pending.count) 条"
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            state.tab = .clients
+                        } label: {
+                            DashboardEntryCard(
+                                symbol: "person.2",
+                                tint: MTheme.green,
+                                title: "客户与线索",
+                                detail: "\(state.contacts.count) 位客户 · \(leadCount) 条线索",
+                                badge: "查看"
+                            )
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     if let brief = state.brief {
+                        Text("今日简报")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(MTheme.text)
+                            .padding(.top, 2)
+
                         ForEach(brief.sections) { section in
                             MSectionCard(section: section)
                                 .contentShape(Rectangle())
                         }
                     }
-
-                    approvalSection
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -39,19 +92,6 @@ struct MobileDashboard: View {
             .refreshable { await refresh() }
             .navigationTitle("工作台")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        MobileCalendarView()
-                    } label: {
-                        Image(systemName: "calendar")
-                    }
-                }
-            }
-            .sheet(item: $selectedApproval) { approval in
-                ApprovalDetailSheet(approval: approval)
-                    .environmentObject(state)
-            }
         }
     }
 
@@ -64,65 +104,128 @@ struct MobileDashboard: View {
         state.toast = "已刷新"
     }
 
-    private var approvalSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("待你审批")
-                    .font(.system(size: 12, weight: .semibold))
+}
+
+struct DashboardEntryCard: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let detail: String
+    let badge: String
+
+    var body: some View {
+        HStack(spacing: 11) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(tint.opacity(0.13)))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(MTheme.text)
-                Text("\(state.pending.count)")
-                    .font(.mono(10))
-                    .foregroundStyle(MTheme.amber)
-                Spacer()
+                Text(detail)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(MTheme.secondary)
+                    .lineLimit(1)
             }
-            .padding(.top, 4)
 
-            if state.pending.isEmpty {
-                Text("没有待审批事项")
-                    .font(.system(size: 12))
-                    .foregroundStyle(MTheme.muted)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
-                    .mCard(padding: 12)
-            } else {
-                ForEach(state.pending) { approval in
-                    Button {
-                        selectedApproval = approval
-                    } label: {
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: kindSymbol(approval.kind))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(MTheme.amber)
-                                .frame(width: 24, height: 24)
-                                .background(Circle().fill(MTheme.amber.opacity(0.12)))
+            Spacer(minLength: 6)
 
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(approval.title)
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(MTheme.text)
-                                    .multilineTextAlignment(.leading)
-                                Text(approval.detail)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(MTheme.secondary)
-                                    .lineSpacing(3)
-                                    .multilineTextAlignment(.leading)
-                            }
+            Text(badge)
+                .font(.mono(9))
+                .foregroundStyle(tint)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(MTheme.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .mCard(padding: 13)
+        .contentShape(Rectangle())
+    }
+}
 
-                            Spacer(minLength: 4)
+struct MobileApprovalsList: View {
+    @EnvironmentObject var state: MobileState
+    @State private var selectedApproval: Approval?
 
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(MTheme.muted)
-                                .padding(.top, 4)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .mCard(padding: 12)
-                        .contentShape(Rectangle())
+    private var handled: [Approval] {
+        state.approvals.filter { !$0.isPending }.prefix(12).map { $0 }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if state.pending.isEmpty {
+                    Text("没有待审批事项")
+                        .font(.system(size: 12))
+                        .foregroundStyle(MTheme.muted)
+                        .frame(maxWidth: .infinity, minHeight: 120)
+                        .mCard()
+                } else {
+                    ForEach(state.pending) { approval in
+                        approvalRow(approval)
                     }
-                    .buttonStyle(.plain)
+                }
+
+                if !handled.isEmpty {
+                    Text("最近处理")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(MTheme.text)
+                        .padding(.top, 4)
+                    ForEach(handled) { approval in
+                        approvalRow(approval)
+                    }
                 }
             }
+            .padding(14)
         }
+        .background(MTheme.bg)
+        .navigationTitle("待审批")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable {
+            if state.hubConnected { await state.refreshFromHub() }
+        }
+        .sheet(item: $selectedApproval) { approval in
+            ApprovalDetailSheet(approval: approval)
+                .environmentObject(state)
+        }
+    }
+
+    private func approvalRow(_ approval: Approval) -> some View {
+        Button {
+            selectedApproval = approval
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: kindSymbol(approval.kind))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(approval.isPending ? MTheme.amber : MTheme.muted)
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill((approval.isPending ? MTheme.amber : MTheme.muted).opacity(0.12)))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(approval.title)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(MTheme.text)
+                        .multilineTextAlignment(.leading)
+                    Text(approval.detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(MTheme.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(MTheme.muted)
+                    .padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mCard(padding: 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func kindSymbol(_ kind: String) -> String {
