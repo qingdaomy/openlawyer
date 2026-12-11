@@ -5,6 +5,7 @@ struct MobileDashboard: View {
     @EnvironmentObject var state: MobileState
     @State private var selectedApproval: Approval?
     @State private var selectedSection: BriefSection?
+    @State private var showApprovals = false
 
     private var nextEvent: WorkEvent? {
         let now = Date()
@@ -63,9 +64,8 @@ struct MobileDashboard: View {
                         }
                         .buttonStyle(.plain)
 
-                        NavigationLink {
-                            MobileApprovalsList()
-                                .environmentObject(state)
+                        Button {
+                            showApprovals = true
                         } label: {
                             DashboardEntryCard(
                                 symbol: "checkmark.shield",
@@ -136,6 +136,12 @@ struct MobileDashboard: View {
                 BriefDetailSheet(section: section)
                     .environmentObject(state)
             }
+            .sheet(isPresented: $showApprovals) {
+                NavigationStack {
+                    MobileApprovalsList()
+                        .environmentObject(state)
+                }
+            }
         }
     }
 
@@ -194,6 +200,7 @@ struct MobileApprovalsList: View {
     @EnvironmentObject var state: MobileState
     @State private var selectedApproval: Approval?
     @State private var selectedSection: BriefSection?
+    @State private var showApprovals = false
 
     private var handled: [Approval] {
         state.approvals.filter { !$0.isPending }.prefix(12).map { $0 }

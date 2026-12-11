@@ -8,10 +8,10 @@ def run(args):
     subprocess.run(args, check=True)
 
 
-def tts(text, path):
+def tts(text, path, rate=55):
     aiff = path + ".aiff"
     wav = path + ".wav"
-    run(["say", "-v", VOICE, "-r", "55", "-o", aiff, text])
+    run(["say", "-v", VOICE, "-r", str(rate), "-o", aiff, text])
     run(["ffmpeg", "-y", "-v", "error", "-i", aiff, "-ar", "22050", "-ac", "1", wav])
     with wave.open(wav) as f:
         duration = f.getnframes() / f.getframerate()
@@ -44,6 +44,7 @@ def main():
     parser.add_argument("--title", required=True)
     parser.add_argument("--script", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--rate", type=int, default=55)
     args = parser.parse_args()
 
     tmp = tempfile.mkdtemp(prefix="openlawyer-video-")
@@ -53,19 +54,19 @@ def main():
 
     title_png = os.path.join(tmp, "title.png")
     make_slide(args.title, title_png, size=84, width=10)
-    slides = [(title_png, 1.8)]
+    slides = [(title_png, 1.6)]
     wavs = []
 
     for i, sentence in enumerate(sentences):
-        wav, duration = tts(sentence, os.path.join(tmp, f"s{i}"))
+        wav, duration = tts(sentence, os.path.join(tmp, f"s{i}"), rate=args.rate)
         png = os.path.join(tmp, f"s{i}.png")
         make_slide(sentence, png)
         slides.append((png, duration + 0.4))
         wavs.append((wav, duration))
 
     outro_png = os.path.join(tmp, "outro.png")
-    make_slide("OpenLawyer\n把重复劳动交出去", outro_png, size=64, width=12)
-    slides.append((outro_png, 1.4))
+    make_slide("关注我\n继续讲 AI 工程", outro_png, size=64, width=12)
+    slides.append((outro_png, 1.0))
 
     concat = os.path.join(tmp, "concat.txt")
     with open(concat, "w") as f:
@@ -79,13 +80,13 @@ def main():
         out.setnchannels(1)
         out.setsampwidth(2)
         out.setframerate(22050)
-        out.writeframes(b"\x00\x00" * int(1.8 * 22050))
+        out.writeframes(b"\x00\x00" * int(1.6 * 22050))
         for i, (wav, _) in enumerate(wavs):
             with wave.open(wav) as f:
                 out.writeframes(f.readframes(f.getnframes()))
             if i < len(wavs) - 1:
                 out.writeframes(silence)
-        out.writeframes(b"\x00\x00" * int(1.4 * 22050))
+        out.writeframes(b"\x00\x00" * int(1.0 * 22050))
 
     run([
         "ffmpeg", "-y", "-v", "error",

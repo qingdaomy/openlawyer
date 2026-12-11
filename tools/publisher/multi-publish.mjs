@@ -13,6 +13,7 @@ const configs = {
   douyin: {
     name: '抖音',
     creator: 'https://creator.douyin.com/creator-micro/content/upload',
+    uploadURL: 'https://creator.douyin.com/creator-micro/content/upload',
     match: 'creator.douyin.com',
     titleSelectors: ['input[placeholder*="填写作品标题"]', 'input[placeholder*="标题"]'],
     descSelectors: ['div[contenteditable="true"]', 'textarea[placeholder*="简介"]'],
@@ -112,7 +113,10 @@ if (!context) {
 }
 
 let page = context.pages().find(p => p.url().includes(platform.match));
-if (!page) {
+if (args.video && platform.uploadURL && (!page || !page.url().includes('/content/upload'))) {
+  page = await context.newPage();
+  await page.goto(platform.uploadURL, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+} else if (!page) {
   page = await context.newPage();
   await page.goto(platform.creator, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
 }
