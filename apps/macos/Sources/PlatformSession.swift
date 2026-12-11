@@ -1,7 +1,7 @@
 import Foundation
 import OpenLawyerCore
 
-struct PlatformSession {
+struct PlatformSession: Codable {
     let platform: PlatformTarget
     let loggedIn: Bool
     let reason: String
@@ -40,6 +40,8 @@ enum PlatformSessionChecker {
                     loggedIn = json["loggedIn"] as? Bool ?? false
                     reason = json["reason"] as? String ?? reason
                     url = json["url"] as? String ?? ""
+                } else if result.output.contains("CDP unavailable") {
+                    reason = "browser_unavailable"
                 }
                 continuation.resume(returning: PlatformSession(
                     platform: target,
@@ -53,10 +55,17 @@ enum PlatformSessionChecker {
     }
 
     static func checkAll() async -> [String: PlatformSession] {
-        var result: [String: PlatformSession] = [:]
-        for target in PlatformTarget.allCases {
-            result[target.rawValue] = await check(target)
+        await withTaskGroup(of: (String, PlatformSession).self) { group in
+            for target in PlatformTarget.allCases {
+                group.addTask {
+                    (target.rawValue, await check(target))
+                }
+            }
+            var result: [String: PlatformSession] = [:]
+            for await (key, session) in group {
+                result[key] = session
+            }
+            return result
         }
-        return result
     }
 }

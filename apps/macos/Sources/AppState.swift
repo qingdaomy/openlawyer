@@ -81,6 +81,7 @@ final class AppState: ObservableObject {
     @Published var hubQR: NSImage?
     @Published var hubError: String?
     @Published var platformSessions: [String: PlatformSession] = [:]
+    @Published var platformChecking = false
 
     let store: Store
     let orchestrator: Orchestrator
@@ -105,6 +106,10 @@ final class AppState: ObservableObject {
             brief = BriefBuilder.build(store: loadedStore, settings: settings)
         }
 
+        if let data = UserDefaults.standard.data(forKey: "openlawyer.platform_sessions"),
+           let saved = try? JSONDecoder().decode([String: PlatformSession].self, from: data) {
+            platformSessions = saved
+        }
         LegalKnowledge.ensureInstalled()
         installHubContractHandlers()
         startHub()
@@ -139,10 +144,16 @@ final class AppState: ObservableObject {
     // MARK: - Hub
 
     func refreshPlatformSessions() {
+        guard !platformChecking else { return }
+        platformChecking = true
         Task {
             let result = await PlatformSessionChecker.checkAll()
             await MainActor.run {
                 self.platformSessions = result
+                self.platformChecking = false
+                if let data = try? JSONEncoder().encode(result) {
+                    UserDefaults.standard.set(data, forKey: "openlawyer.platform_sessions")
+                }
                 for target in PlatformTarget.allCases {
                     guard let session = result[target.rawValue], session.loggedIn else { continue }
                     if SocialBindingStore.all()[target.rawValue] == nil {

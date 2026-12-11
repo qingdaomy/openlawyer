@@ -3,7 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 import OpenLawyerCore
 
-enum PlatformTarget: String, CaseIterable, Identifiable {
+enum PlatformTarget: String, CaseIterable, Identifiable, Codable {
     case douyin
     case wechat
     case xiaohongshu

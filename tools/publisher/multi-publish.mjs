@@ -106,7 +106,8 @@ if (!page) {
   await page.goto(platform.creator, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
 }
 await page.bringToFront();
-await page.waitForTimeout(1500);
+await page.waitForSelector('input[type="file"]', { timeout: 6000 }).catch(() => {});
+await page.waitForTimeout(800);
 
 const pageText = await page.locator('body').innerText().catch(() => '');
 const url = page.url();

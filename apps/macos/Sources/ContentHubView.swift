@@ -61,6 +61,11 @@ struct ContentHubViewContent: View {
             }
             Button("多平台发布") { activeSheet = .multiPublish }
                 .buttonStyle(GhostButtonStyle())
+            Button(app.platformChecking ? "检测中…" : "重新检测") {
+                app.refreshPlatformSessions()
+            }
+            .buttonStyle(GhostButtonStyle())
+            .disabled(app.platformChecking)
         }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
@@ -162,11 +167,19 @@ struct ContentHubViewContent: View {
         let bound = bindings[platform.rawValue] != nil
         let session = app.platformSessions[platform.rawValue]
         let statusText: String = {
-            if let session { return session.loggedIn ? "已登录" : "登录失效" }
+            if let session {
+                if session.loggedIn { return "已登录" }
+                if session.reason == "browser_unavailable" { return "浏览器未启动" }
+                if session.reason == "creator_ui_not_ready" { return "页面未就绪" }
+                return "登录失效"
+            }
             return bound ? "已绑定" : "待绑定"
         }()
         let statusTint: Color = {
-            if let session { return session.loggedIn ? Theme.green : Theme.amber }
+            if let session {
+                if session.loggedIn { return Theme.green }
+                return session.reason == "browser_unavailable" ? Theme.muted : Theme.amber
+            }
             return bound ? platform.tint : Theme.muted
         }()
         return Button {
