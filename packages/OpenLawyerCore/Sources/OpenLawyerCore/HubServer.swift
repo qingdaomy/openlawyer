@@ -191,6 +191,15 @@ public struct HubMetricsFile: Codable, Sendable {
     public let snapshots: [HubMetricSnapshot]
 }
 
+public struct ContentProduceRequest: Codable, Sendable {
+    public let title: String?
+    public let script: String?
+    public init(title: String? = nil, script: String? = nil) {
+        self.title = title
+        self.script = script
+    }
+}
+
 public struct LegalSearchRequest: Codable, Sendable {
     public let query: String
     public init(query: String) { self.query = query }
@@ -351,6 +360,7 @@ public final class HubServer {
     private var contractTemplates: [HubContractTemplate] = []
     public var contractPDFHandler: ((ContractPDFRequest) -> Data?)?
     public var legalSearchHandler: ((String) -> [LegalSearchResult])?
+    public var contentProduceHandler: ((ContentProduceRequest) -> Void)?
     public var contractSendHandler: ((ContractSendRequest) -> String?)?
 
     public private(set) var isRunning = false
@@ -504,6 +514,16 @@ public final class HubServer {
             let results = legalSearchHandler?(body.query) ?? []
             respondEncodable(connection, status: 200,
                              value: LegalSearchPayload(results: results))
+
+        case ("POST", "/api/content/produce"):
+            guard let body = try? JSONDecoder().decode(ContentProduceRequest.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            contentProduceHandler?(body)
+            respondJSON(connection, status: 200,
+                        value: ["ok": true, "message": "已开始生成"])
+            return
 
         case ("GET", "/api/metrics"):
             let file = NSHomeDirectory() + "/Library/Application Support/OpenLawyer/douyin-metrics.json"

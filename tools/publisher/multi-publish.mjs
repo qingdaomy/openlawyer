@@ -14,6 +14,7 @@ const configs = {
     name: '抖音',
     creator: 'https://creator.douyin.com/creator-micro/content/upload',
     uploadURL: 'https://creator.douyin.com/creator-micro/content/upload',
+    uploadMatch: '/content/upload',
     match: 'creator.douyin.com',
     titleSelectors: ['input[placeholder*="填写作品标题"]', 'input[placeholder*="标题"]'],
     descSelectors: ['div[contenteditable="true"]', 'textarea[placeholder*="简介"]'],
@@ -25,6 +26,8 @@ const configs = {
   xiaohongshu: {
     name: '小红书',
     creator: 'https://creator.xiaohongshu.com/publish/publish?source=official',
+    uploadURL: 'https://creator.xiaohongshu.com/publish/publish?source=official',
+    uploadMatch: '/publish/publish',
     match: 'creator.xiaohongshu.com',
     titleSelectors: [
       'input[placeholder*="填写标题"]',
@@ -39,6 +42,8 @@ const configs = {
   wechat: {
     name: '视频号',
     creator: 'https://channels.weixin.qq.com/platform/post/create',
+    uploadURL: 'https://channels.weixin.qq.com/platform/post/create',
+    uploadMatch: '/platform/post/create',
     match: 'channels.weixin.qq.com',
     titleSelectors: ['input[placeholder*="描述"]', 'textarea[placeholder*="描述"]'],
     descSelectors: ['div[contenteditable="true"]', 'textarea[placeholder*="描述"]'],
@@ -49,6 +54,8 @@ const configs = {
   kuaishou: {
     name: '快手',
     creator: 'https://cp.kuaishou.com/article/publish/video',
+    uploadURL: 'https://cp.kuaishou.com/article/publish/video',
+    uploadMatch: '/article/publish/video',
     match: 'cp.kuaishou.com',
     titleSelectors: ['input[placeholder*="标题"]'],
     descSelectors: ['div[contenteditable="true"]', 'textarea[placeholder*="描述"]'],
@@ -118,7 +125,7 @@ const dedicatedCheck = args.check;
 if (dedicatedCheck) {
   page = await context.newPage();
   await page.goto(platform.creator, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
-} else if (args.video && platform.uploadURL && (!page || !page.url().includes('/content/upload'))) {
+} else if (args.video && platform.uploadURL && (!page || !page.url().includes(platform.uploadMatch || platform.match))) {
   page = await context.newPage();
   await page.goto(platform.uploadURL, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
 } else if (!page) {

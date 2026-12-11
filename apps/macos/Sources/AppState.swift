@@ -217,6 +217,12 @@ final class AppState: ObservableObject {
     }
 
     private func installHubContractHandlers() {
+        HubServer.shared.contentProduceHandler = { request in
+            Task { @MainActor in
+                self.startProduction(script: request.script)
+            }
+        }
+
         HubServer.shared.legalSearchHandler = { query in
             LegalKnowledge.search(query, limit: 30).map { article in
                 LegalSearchResult(
@@ -633,14 +639,18 @@ final class AppState: ObservableObject {
         let eta = Date().addingTimeInterval(2 * 60)
         production = ProductionState(title: "内容成片", stage: "生成配音与画面", progress: 0.35, eta: eta)
         updateContentTask("生成成片 · 预计 \(Self.timeString(eta))")
-        let out = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Desktop/OpenLawyer-\(Int(Date().timeIntervalSince1970)).mp4")
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let videoDir = base.appendingPathComponent("OpenLawyer/videos", isDirectory: true)
+        try? FileManager.default.createDirectory(at: videoDir, withIntermediateDirectories: true)
+        let out = videoDir.appendingPathComponent("OpenLawyer-\(Int(Date().timeIntervalSince1970)).mp4")
 
         DispatchQueue.global(qos: .userInitiated).async {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
             process.arguments = [
-                "/Users/Apple/Desktop/OpenLawyer/tools/video/make_video.py",
+                FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Library/Application Support/OpenLawyer/tools/make_video.py").path,
                 "--title", "内容成片",
                 "--script", script,
                 "--out", out.path,
