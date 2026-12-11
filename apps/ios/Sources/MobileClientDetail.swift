@@ -84,6 +84,7 @@ struct MobileClientDetail: View {
         .scrollContentBackground(.hidden)
         .background(MTheme.bg)
         .navigationTitle(contact.name)
+        .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }

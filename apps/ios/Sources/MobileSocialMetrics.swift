@@ -68,6 +68,7 @@ struct MobileSocialMetrics: View {
         }
         .background(MTheme.bg)
         .navigationTitle("新媒体数据")
+        .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await state.loadMetrics() }
         .onAppear { Task { await state.loadMetrics() } }

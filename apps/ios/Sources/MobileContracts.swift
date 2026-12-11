@@ -73,6 +73,7 @@ struct MobileContracts: View {
             }
             .background(MTheme.bg)
             .navigationTitle("合同")
+        .toolbar(.hidden, for: .tabBar)
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索合同配方")
         .refreshable { await state.loadContracts() }

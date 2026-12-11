@@ -149,6 +149,7 @@ struct MobileSettings: View {
             .scrollContentBackground(.hidden)
             .background(MTheme.bg)
             .navigationTitle("设置")
+        .toolbar(.hidden, for: .tabBar)
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showScanner) {
                 QRScannerSheet { code in

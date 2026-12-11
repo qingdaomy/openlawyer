@@ -228,6 +228,7 @@ struct MobileApprovalsList: View {
         }
         .background(MTheme.bg)
         .navigationTitle("待审批")
+        .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
             if state.hubConnected { await state.refreshFromHub() }
