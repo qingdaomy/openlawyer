@@ -154,11 +154,15 @@ struct MSectionCard: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(MTheme.text)
                 Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(MTheme.muted)
             }
             Text(section.body)
                 .font(.system(size: 12))
                 .foregroundStyle(MTheme.secondary)
                 .lineSpacing(4)
+                .lineLimit(4)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .mCard(padding: 12)

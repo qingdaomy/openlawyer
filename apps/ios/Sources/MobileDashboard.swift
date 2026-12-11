@@ -4,6 +4,7 @@ import OpenLawyerCore
 struct MobileDashboard: View {
     @EnvironmentObject var state: MobileState
     @State private var selectedApproval: Approval?
+    @State private var selectedSection: BriefSection?
 
     private var nextEvent: WorkEvent? {
         let now = Date()
@@ -87,8 +88,12 @@ struct MobileDashboard: View {
                             .padding(.top, 2)
 
                         ForEach(briefSections) { section in
-                            MSectionCard(section: section)
-                                .contentShape(Rectangle())
+                            Button {
+                                selectedSection = section
+                            } label: {
+                                MSectionCard(section: section)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -100,6 +105,10 @@ struct MobileDashboard: View {
             .refreshable { await refresh() }
             .navigationTitle("工作台")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $selectedSection) { section in
+                BriefDetailSheet(section: section)
+                    .environmentObject(state)
+            }
         }
     }
 
@@ -157,6 +166,7 @@ struct DashboardEntryCard: View {
 struct MobileApprovalsList: View {
     @EnvironmentObject var state: MobileState
     @State private var selectedApproval: Approval?
+    @State private var selectedSection: BriefSection?
 
     private var handled: [Approval] {
         state.approvals.filter { !$0.isPending }.prefix(12).map { $0 }
@@ -345,5 +355,151 @@ struct ApprovalDetailSheet: View {
         case "message": return "消息"
         default: return "动作"
         }
+    }
+}
+
+
+struct BriefDetailSheet: View {
+    let section: BriefSection
+    @EnvironmentObject var state: MobileState
+    @Environment(\.dismiss) private var dismiss
+
+    private var tint: Color {
+        switch section.kind {
+        case "intel": return MTheme.red
+        case "content": return MTheme.accent
+        case "goal": return MTheme.purple
+        default: return MTheme.secondary
+        }
+    }
+
+    private var symbol: String {
+        switch section.kind {
+        case "intel": return "antenna.radiowaves.left.and.right"
+        case "content": return "play.rectangle"
+        case "goal": return "target"
+        default: return "doc.text"
+        }
+    }
+
+    private var lines: [String] {
+        section.body
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 10) {
+                        Image(systemName: symbol)
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(tint)
+                            .frame(width: 42, height: 42)
+                            .background(Circle().fill(tint.opacity(0.13)))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(section.title)
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(MTheme.text)
+                            Text(kindLabel)
+                                .font(.mono(9))
+                                .foregroundStyle(tint)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .mCard()
+
+                    VStack(alignment: .leading, spacing: 9) {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                            HStack(alignment: .top, spacing: 8) {
+                                Text("\(index + 1)")
+                                    .font(.mono(9))
+                                    .foregroundStyle(tint)
+                                    .frame(width: 18, alignment: .leading)
+                                Text(line)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(MTheme.secondary)
+                                    .lineSpacing(3)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            if index < lines.count - 1 {
+                                Divider().overlay(MTheme.border)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .mCard()
+
+                    Button {
+                        askAssistant()
+                    } label: {
+                        Label(actionTitle, systemImage: "paperplane")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(tint)
+
+                    Button {
+                        UIPasteboard.general.string = section.body
+                        state.show(ToastText: "已复制")
+                    } label: {
+                        Label("复制内容", systemImage: "doc.on.doc")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Text("详情来自每日简报。需要来源链接或进一步核实，可交给对应助理继续。")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(MTheme.muted)
+                }
+                .padding(14)
+            }
+            .background(MTheme.bg)
+            .navigationTitle("详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private var kindLabel: String {
+        switch section.kind {
+        case "intel": return "资讯 · 小讯"
+        case "content": return "内容 · 小媒"
+        case "goal": return "目标进度"
+        default: return section.kind
+        }
+    }
+
+    private var actionTitle: String {
+        switch section.kind {
+        case "intel": return "让小讯补全来源并核实"
+        case "content": return "继续推进今日内容"
+        case "goal": return "让小律分析目标差距"
+        default: return "交给助理继续"
+        }
+    }
+
+    private func askAssistant() {
+        let prompt: String
+        switch section.kind {
+        case "intel":
+            prompt = "请核实以下资讯的来源、发布时间和现行有效性，并补全可点击来源：\n\(section.body)"
+        case "content":
+            prompt = "请继续推进今日内容，当前进度：\n\(section.body)\n先给出下一步动作，等我确认。"
+        case "goal":
+            prompt = "请分析本月目标进度与差距，给出可执行的补足计划：\n\(section.body)"
+        default:
+            prompt = "请继续处理：\n\(section.body)"
+        }
+        state.send(prompt)
+        state.tab = .chat
+        dismiss()
     }
 }

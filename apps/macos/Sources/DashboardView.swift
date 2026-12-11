@@ -54,6 +54,12 @@ struct DashboardView: View {
                     ) {
                         ForEach(brief.sections) { section in
                             SectionCard(section: section)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    app.lastOutput = section.body
+                                    app.lastOutputTitle = section.title
+                                    app.showOutput = true
+                                }
                         }
                     }
                 }
