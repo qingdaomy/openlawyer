@@ -61,8 +61,6 @@ struct MobileSocialMetrics: View {
                 } else {
                     plannedContent
                 }
-
-                platformStatusSection
             }
             .padding(14)
         }
@@ -86,11 +84,6 @@ struct MobileSocialMetrics: View {
                         HStack(spacing: 5) {
                             Image(systemName: platform.symbol)
                             Text(platform.name)
-                            if platform.id != "douyin" {
-                                Text(isBound(platform.id) ? "待采集" : "待登录")
-                                    .font(.mono(7))
-                                    .opacity(0.75)
-                            }
                         }
                         .font(.system(size: 11, weight: .medium))
                         .padding(.horizontal, 10)
@@ -272,43 +265,6 @@ struct MobileSocialMetrics: View {
             Text(text)
                 .font(.system(size: 10.5))
                 .foregroundStyle(MTheme.secondary)
-        }
-    }
-
-    // MARK: - 平台状态
-
-    private var platformStatusSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("平台账号")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(MTheme.text)
-                .padding(.top, 2)
-
-            ForEach(platformsMeta) { platform in
-                Button {
-                    selected = platform.id
-                } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: platform.symbol)
-                            .font(.system(size: 12))
-                            .foregroundStyle(isBound(platform.id) ? platform.tint : MTheme.muted)
-                            .frame(width: 28, height: 28)
-                            .background(Circle().fill((isBound(platform.id) ? platform.tint : MTheme.muted).opacity(0.12)))
-                        Text(platform.name)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(MTheme.text)
-                        Spacer()
-                        Text(platform.id == "douyin" ? "数据已接入" : (isBound(platform.id) ? "发布已接 · 数据待接" : "待登录验证"))
-                            .font(.mono(9))
-                            .foregroundStyle(platform.id == "douyin" ? MTheme.green : (isBound(platform.id) ? MTheme.amber : MTheme.accent))
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(MTheme.muted)
-                    }
-                    .mCard(padding: 10)
-                }
-                .buttonStyle(.plain)
-            }
         }
     }
 
