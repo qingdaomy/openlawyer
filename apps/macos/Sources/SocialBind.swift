@@ -84,7 +84,7 @@ struct DouyinBindSheet: View {
                 Text("推荐：浏览器接管登录")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                Text("1. 打开创作者中心，在 Edge 里完成扫码/登录。\n2. 回到这里点「检测连接」，成功后自动接管。")
+                Text("1. 打开创作者中心，在 Edge 里完成扫码/登录。\n2. 回到这里点「检测登录」，成功后自动接管。")
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.secondary)
                     .lineSpacing(3)
@@ -96,7 +96,7 @@ struct DouyinBindSheet: View {
                     }
                     .buttonStyle(GhostButtonStyle())
 
-                    Button("检测连接") {
+                    Button("检测登录") {
                         detectBridge()
                     }
                     .buttonStyle(PrimaryButtonStyle())
@@ -295,6 +295,18 @@ struct DouyinBindSheet: View {
     private func detectBridge() {
         bridgeStatus = "正在检测…"
         Task {
+            let session = await PlatformSessionChecker.check(.douyin)
+            if session.loggedIn {
+                if SocialBindingStore.all()["douyin"] == nil {
+                    SocialBindingStore.set(SocialBinding(
+                        platform: "douyin",
+                        handle: "网页登录 · 浏览器会话"
+                    ))
+                }
+                bridgeStatus = "已检测到抖音登录"
+                onChange()
+                return
+            }
             if let account = await DouyinBridge.account() {
                 SocialBindingStore.set(SocialBinding(
                     platform: "douyin",
@@ -302,9 +314,12 @@ struct DouyinBindSheet: View {
                 ))
                 bridgeStatus = "已接管 · \(account.suffix(6))"
                 onChange()
-                dismiss()
+                return
+            }
+            if session.reason == "browser_unavailable" {
+                bridgeStatus = "未检测到浏览器。请先启动 Edge 并打开抖音创作者中心。"
             } else {
-                bridgeStatus = "未检测到登录。请确认 Edge 已登录抖音，并保持 douyin.com 打开。"
+                bridgeStatus = "未检测到登录。请在 Edge 的抖音创作者中心完成登录后重试。"
             }
         }
     }
