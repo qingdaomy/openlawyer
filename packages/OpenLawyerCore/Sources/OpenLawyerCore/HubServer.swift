@@ -195,22 +195,40 @@ public struct LegalSearchPayload: Codable, Sendable {
     public init(results: [LegalSearchResult]) { self.results = results }
 }
 
+public struct HubPlatformSession: Codable, Sendable {
+    public let platform: String
+    public let loggedIn: Bool
+    public let reason: String
+    public let url: String?
+    public let checkedAt: Date?
+    public init(platform: String, loggedIn: Bool, reason: String, url: String?, checkedAt: Date?) {
+        self.platform = platform
+        self.loggedIn = loggedIn
+        self.reason = reason
+        self.url = url
+        self.checkedAt = checkedAt
+    }
+}
+
 public struct SocialMetricsPayload: Codable, Sendable {
     public let latest: HubMetricSnapshot?
     public let previous: HubMetricSnapshot?
     public let platforms: [SocialBinding]
     /// 预留：后续视频号、小红书、快手的采集快照按平台 key 返回。
     public let byPlatform: [String: HubMetricSnapshot]?
+    public let sessions: [HubPlatformSession]?
     public init(
         latest: HubMetricSnapshot?,
         previous: HubMetricSnapshot?,
         platforms: [SocialBinding],
-        byPlatform: [String: HubMetricSnapshot]? = nil
+        byPlatform: [String: HubMetricSnapshot]? = nil,
+        sessions: [HubPlatformSession]? = nil
     ) {
         self.latest = latest
         self.previous = previous
         self.platforms = platforms
         self.byPlatform = byPlatform
+        self.sessions = sessions
     }
 }
 
@@ -472,12 +490,18 @@ public final class HubServer {
                let bindings = try? JSONDecoder().decode([String: SocialBinding].self, from: data) {
                 platforms = Array(bindings.values)
             }
+            var sessions: [HubPlatformSession] = []
+            if let data = UserDefaults.standard.data(forKey: "openlawyer.platform_sessions"),
+               let saved = try? JSONDecoder().decode([String: HubPlatformSession].self, from: data) {
+                sessions = Array(saved.values)
+            }
             respondEncodable(connection, status: 200,
                              value: SocialMetricsPayload(
                                 latest: latest,
                                 previous: previous,
                                 platforms: platforms,
-                                byPlatform: latest.map { ["douyin": $0] }
+                                byPlatform: latest.map { ["douyin": $0] },
+                                sessions: sessions
                              ))
 
         case ("GET", "/api/activities"):

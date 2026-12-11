@@ -41,6 +41,14 @@ struct MobileSocialMetrics: View {
         platforms.contains { $0.platform == selected }
     }
 
+    private var session: HubPlatformSession? {
+        state.socialMetrics?.sessions?.first { $0.platform == selected }
+    }
+
+    private var loggedIn: Bool {
+        session?.loggedIn ?? bound
+    }
+
     private var totalPlays: Int {
         snapshot?.items.reduce(0) { $0 + $1.stats.play_count } ?? 0
     }
@@ -172,12 +180,12 @@ struct MobileSocialMetrics: View {
                     Text(current.name)
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(MTheme.text)
-                    Text(bound ? "发布已接入 · 数据待采集" : "发布已接入 · 等待你登录验证")
+                    Text(statusSubtitle)
                         .font(.mono(9))
-                        .foregroundStyle(bound ? MTheme.amber : MTheme.accent)
+                        .foregroundStyle(loggedIn ? MTheme.green : MTheme.amber)
                 }
                 Spacer()
-                Text(bound ? "待采集" : "待登录")
+                Text(loggedIn ? "已登录" : "待检测")
                     .font(.mono(8))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
@@ -188,8 +196,8 @@ struct MobileSocialMetrics: View {
             .mCard()
 
             HStack(spacing: 10) {
-                capability("发布", bound ? "已接入 · 待首次发布验证" : "已接入 · 待登录验证", tint: bound ? MTheme.amber : MTheme.green)
-                capability("数据", "待接入", tint: MTheme.muted)
+                capability("发布", loggedIn ? "已登录 · 可发布" : "待登录", tint: loggedIn ? MTheme.green : MTheme.amber)
+                capability("数据", loggedIn ? "待采集" : "待接入", tint: loggedIn ? MTheme.amber : MTheme.muted)
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -217,13 +225,11 @@ struct MobileSocialMetrics: View {
             }
             .mCard()
 
-            if !bound {
-                Text("账号未登录，当前没有数据。")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(MTheme.amber)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .mCard(padding: 12)
-            }
+            Text(emptyDataText)
+                .font(.system(size: 10.5))
+                .foregroundStyle(loggedIn ? MTheme.secondary : MTheme.amber)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .mCard(padding: 12)
 
             Text("没有数据时显示 --，不使用演示数字填充。")
                 .font(.system(size: 9.5))
@@ -247,8 +253,21 @@ struct MobileSocialMetrics: View {
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
-    private func isBound(_ id: String) -> Bool {
-        platforms.contains { $0.platform == id }
+    private var statusSubtitle: String {
+        if !state.hubConnected { return "未连接 Mac · 无法同步登录状态" }
+        guard let session else { return "等待 Mac 完成登录检测" }
+        if session.loggedIn { return "已登录 · 发布已接入" }
+        if session.reason == "browser_unavailable" { return "浏览器未启动" }
+        if session.reason == "creator_ui_not_ready" { return "创作者页面未就绪" }
+        return "登录已失效"
+    }
+
+    private var emptyDataText: String {
+        if !state.hubConnected { return "未连接 Mac，暂时无法读取账号状态。" }
+        guard let session else { return "等待 Mac 完成登录检测。" }
+        if session.loggedIn { return "账号已登录，当前还没有采集到数据。" }
+        if session.reason == "browser_unavailable" { return "Mac 上的浏览器未启动。" }
+        return "账号未登录，当前没有数据。"
     }
 
     private func metric(_ label: String, _ value: Int) -> some View {
