@@ -112,7 +112,8 @@ struct AssistantCard: View {
                 modeChip(assistant.trustLevel)
 
                 Button {
-                    app.openChat(threadId: "group")
+                    app.selectedAssistantID = assistant.id
+                    app.openChat(threadId: assistant.id)
                 } label: {
                     Image(systemName: "bubble.left")
                         .font(.system(size: 11, weight: .medium))
@@ -165,6 +166,7 @@ struct AssistantCard: View {
         .contentShape(Rectangle())
         .onTapGesture {
             app.selectedAssistantID = assistant.id
+            app.openChat(threadId: assistant.id)
         }
     }
 

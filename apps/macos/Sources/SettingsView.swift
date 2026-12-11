@@ -15,6 +15,9 @@ struct SettingsView: View {
     @State private var showEmailAdvanced = false
     @State private var emailProviderName = ""
     @State private var emailProviderNote = ""
+    @State private var ttsVoice = TTSVoiceStore.voice
+    @State private var ttsRate = TTSVoiceStore.rate
+    @State private var ttsVoices = TTSVoiceStore.voices()
 
     var body: some View {
         ScrollView {
@@ -25,6 +28,7 @@ struct SettingsView: View {
                 practiceCard
                 modelCard
                 automationCard
+                ttsCard
                 hubCard
                 emailCard
                 dataCard
@@ -256,6 +260,59 @@ struct SettingsView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)
+            }
+        }
+    }
+
+    private var ttsCard: some View {
+        settingsCard(title: "视频配音", symbol: "waveform") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("选择本机系统语音和语速。试听只播放一句，不生成视频。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.muted)
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("音色")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Theme.secondary)
+                        Picker("", selection: $ttsVoice) {
+                            ForEach(ttsVoices, id: \.self) { voice in
+                                Text(voice).tag(voice)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 260)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("语速 \(ttsRate)")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Theme.secondary)
+                        Slider(value: Binding(
+                            get: { Double(ttsRate) },
+                            set: { ttsRate = Int($0) }
+                        ), in: 80...180, step: 5)
+                        .frame(width: 200)
+                    }
+
+                    Button("试听") {
+                        TTSVoiceStore.preview(voice: ttsVoice, rate: ttsRate)
+                    }
+                    .buttonStyle(GhostButtonStyle())
+
+                    Spacer()
+                }
+
+                Text("当前使用 macOS 本地 TTS，不上传文本。后续可接云端音色，见配音策略。")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Theme.muted)
+            }
+            .onChange(of: ttsVoice) { _, value in
+                TTSVoiceStore.save(voice: value, rate: ttsRate)
+            }
+            .onChange(of: ttsRate) { _, value in
+                TTSVoiceStore.save(voice: ttsVoice, rate: value)
             }
         }
     }

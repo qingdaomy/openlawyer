@@ -329,7 +329,7 @@ final class AppState: ObservableObject {
     var pendingApprovals: [Approval] { approvals.filter(\.isPending) }
 
     var threadMessages: [ChatMessage] {
-        messages.filter { $0.threadId == "group" }
+        messages.filter { $0.threadId == chatThread }
     }
 
     func openKnowledge(_ mode: String) {
@@ -338,7 +338,7 @@ final class AppState: ObservableObject {
     }
 
     func openChat(threadId: String) {
-        chatThread = "group"
+        chatThread = threadId
         section = .chat
     }
 
@@ -372,7 +372,7 @@ final class AppState: ObservableObject {
         }
         let base64 = imageData?.base64EncodedString()
 
-        let thread = "group"
+        let thread = chatThread
         let userMessage = ChatMessage(role: "user", text: display, threadId: thread)
         messages.append(userMessage)
         try? store.appendMessage(userMessage)
@@ -484,7 +484,9 @@ final class AppState: ObservableObject {
                 "/Users/Apple/Desktop/OpenLawyer/tools/video/make_video.py",
                 "--title", "内容成片",
                 "--script", script,
-                "--out", out.path
+                "--out", out.path,
+                "--voice", TTSVoiceStore.voice,
+                "--rate", "\(TTSVoiceStore.rate)"
             ]
             process.standardOutput = Pipe()
             process.standardError = Pipe()

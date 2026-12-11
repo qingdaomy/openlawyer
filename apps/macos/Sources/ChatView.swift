@@ -95,6 +95,10 @@ struct ChatView: View {
                     .foregroundStyle(Theme.muted)
             }
             Spacer()
+            if app.chatThread != "group" {
+                Button("群聊") { app.openChat(threadId: "group") }
+                    .buttonStyle(GhostButtonStyle())
+            }
             HStack(spacing: 6) {
                 ForEach(app.assistants.filter { $0.enabled }) { assistant in
                     Button {
@@ -374,7 +378,13 @@ struct ChatView: View {
                 .buttonStyle(.plain)
                 .help("添加图片")
 
-                TextField("输入 @小媒 可指定助理，或直接说需求…", text: $input, axis: .vertical)
+                TextField(
+                    app.chatThread == "group"
+                        ? "输入 @小媒 可指定助理，或直接说需求…"
+                        : "给 \(app.assistants.first { $0.id == app.chatThread }?.name ?? "助理") 发消息…",
+                    text: $input,
+                    axis: .vertical
+                )
                     .lineLimit(1...4)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))

@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 import argparse, os, re, subprocess, tempfile, wave
 
-VOICE = "Flo (中文（中国大陆）)"
+VOICE = "Tingting (中文（中国大陆）)"
 
 
 def run(args):
     subprocess.run(args, check=True)
 
 
-def tts(text, path, rate=55):
+def tts(text, path, rate=55, voice=VOICE):
     aiff = path + ".aiff"
     wav = path + ".wav"
-    run(["say", "-v", VOICE, "-r", str(rate), "-o", aiff, text])
+    run(["say", "-v", voice, "-r", str(rate), "-o", aiff, text])
     run(["ffmpeg", "-y", "-v", "error", "-i", aiff, "-ar", "22050", "-ac", "1", wav])
     with wave.open(wav) as f:
         duration = f.getnframes() / f.getframerate()
@@ -45,6 +45,7 @@ def main():
     parser.add_argument("--script", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--rate", type=int, default=55)
+    parser.add_argument("--voice", default=VOICE)
     args = parser.parse_args()
 
     tmp = tempfile.mkdtemp(prefix="openlawyer-video-")
@@ -58,7 +59,7 @@ def main():
     wavs = []
 
     for i, sentence in enumerate(sentences):
-        wav, duration = tts(sentence, os.path.join(tmp, f"s{i}"), rate=args.rate)
+        wav, duration = tts(sentence, os.path.join(tmp, f"s{i}"), rate=args.rate, voice=args.voice)
         png = os.path.join(tmp, f"s{i}.png")
         make_slide(sentence, png)
         slides.append((png, duration + 0.4))
