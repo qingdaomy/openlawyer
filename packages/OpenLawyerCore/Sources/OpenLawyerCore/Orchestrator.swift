@@ -89,9 +89,12 @@ public final class Orchestrator {
             "\($0.role == "user" ? "律师" : "助理"): \($0.text)"
         }.joined(separator: "\n")
 
+        let webContext = await webSearchContext(for: text)
         let user = """
         最近对话：
         \(context.isEmpty ? "（无）" : context)
+
+        \(webContext.isEmpty ? "" : "联网搜索结果：\n\(webContext)\n")
 
         律师最新指令：\(text)
         """
@@ -194,6 +197,52 @@ public final class Orchestrator {
         )
     }
 
+    private func webSearchContext(for text: String) async -> String {
+        let keywords = ["最新", "最近", "今天", "新闻", "案件", "案子", "判决", "刚发生", "新规", "美国", "华人厨师"]
+        guard keywords.contains(where: { text.contains($0) }) else { return "" }
+        let results = await WebSearch.search(webSearchQuery(for: text), limit: 5)
+        guard !results.isEmpty else { return "" }
+        return results.enumerated().map { index, item in
+            "\(index + 1). \(item.title)\n   \(item.snippet)\n   来源：\(item.url)"
+        }.joined(separator: "\n")
+    }
+
+    private func webSearchQuery(for text: String) -> String {
+        let patterns = [
+            "(?:厨师|男子|女子|华人|华裔|留学生|司机|医生|教师|工程师|老板|员工|老人|少年|女孩|男孩)([一-龥]{2,4}?)(?:的)?案(?:件|子)?",
+            ".*([一-龥]{2,3})的案(?:件|子)?",
+            "([一-龥]{2,4})(?:遇害|被杀|身亡)"
+        ]
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern),
+               let match = regex.firstMatch(
+                in: text,
+                range: NSRange(text.startIndex..<text.endIndex, in: text)
+               ),
+               let range = Range(match.range(at: 1), in: text) {
+                let name = String(text[range])
+                if !["这个", "那个", "该", "美国", "华人", "厨师"].contains(name) {
+                    return "\"\(name)\""
+                }
+            }
+        }
+        let stopWords = [
+            "以小媒身份", "小媒", "从律师专业角度", "律师专业角度", "写一条", "写一个",
+            "短视频", "口播文案", "口播", "文案", "不要过程说明", "不要多个版本",
+            "直接给成稿", "最近", "最新", "基于", "介绍", "帮我", "请"
+        ]
+        var query = text
+        for word in stopWords {
+            query = query.replacingOccurrences(of: word, with: " ")
+        }
+        query = query.replacingOccurrences(
+            of: "\\s+",
+            with: " ",
+            options: .regularExpression
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(query.prefix(80))
+    }
+
     private func routerPrompt(_ settings: AppSettings) -> String {
         let displayName = settings.lawyerName.hasSuffix("律师") ? settings.lawyerName : settings.lawyerName + "律师"
         return """
@@ -218,6 +267,11 @@ public final class Orchestrator {
         内容助理制作视频必须分阶段：确认选题 → 确认文案 → 生成成片 → 审片 →
         多平台发布计划 → 发布 → 数据与评论维护。每一步只做当前一步并等待律师确认，
         不得跳步，不得在未确认的情况下发布。
+        律师要文案时直接给可拍成稿，不要解释流程、不要列多个版本、不要堆免责声明。
+        如果有联网搜索结果，先给三条已核实事实，再写口播；事实不确定用【待核实】。
+        文案要放开写：前 3 秒必须有钩子，可以有冲突、反常识、故事和情绪，但事实必须能核实，
+        不编造案件细节，不承诺办案结果。最后给 3 个发布标题：一个推荐标题 + 两个备选，
+        每个不超过 20 字，标题要具体、有张力，不做虚假标题党。
 
         客户助理做客户方案时：先理解客户业务与需求，再输出服务目标、服务内容、
         交付物、响应机制、报价与下一步，不得承诺办案结果。
@@ -257,7 +311,17 @@ public final class Orchestrator {
         let role: String
         switch assistant.roleKey {
         case "content":
-            role = "你负责选题、口播文案、视频脚本、多平台发布与评论维护。内容必须符合律师执业推广规范：不得承诺办案结果，不得对未决案件作定性，不得泄露委托人信息，引用法条必须准确。发布到抖音、视频号、小红书、快手前都必须先给出预览并等待律师确认。"
+            role = """
+            你是一名很懂短视频的律师内容主编，负责选题、口播、标题和多平台发布。
+            你可以写得尖锐、有故事、有情绪，用冲突、反常识、具体人物和场景抓住前 3 秒；
+            但不得编造事实、不得承诺办案结果、不得对未决案件作定性、不得泄露委托人信息。
+            输出默认直接给可拍口播稿：一句强钩子标题 + 正文，60 秒约 180-220 字；
+            不写过程说明，不列多个方案，不写长篇免责声明。
+            正文后给 3 个发布标题：1 个推荐 + 2 个备选，每个不超过 20 字，具体、有张力、不虚假。
+            涉及最新案件时，先用三条已核实事实交代背景，再写口播；事实不确定用【待核实】。
+            必须严格区分案件中的受害者、证人、嫌疑人和被告人，不得擅自改变当事人诉讼地位。
+            发布到抖音、视频号、小红书、快手前必须先给预览并等待律师确认。
+            """
         case "client":
             role = "你负责客户名片、线索跟进、客户方案、交付与回访。客户方案要围绕客户业务写清服务目标、服务内容、交付物、响应机制和报价，不得承诺结果。所有对外发送的动作都必须先生成草稿并等待律师确认。"
         case "document":
