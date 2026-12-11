@@ -193,7 +193,7 @@ struct MobileSocialMetrics: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("计划展示的指标")
+                Text("数据指标")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(MTheme.text)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 92))], spacing: 8) {
@@ -217,23 +217,15 @@ struct MobileSocialMetrics: View {
             }
             .mCard()
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("接入流程")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(MTheme.text)
-                step(1, "在 Mac 设置 → 发布平台完成\(current.name)扫码登录")
-                step(2, "首次发布后校准作品列表与字段映射")
-                step(3, "Mac 每小时采集，手机通过 Hub 自动同步")
-                if !bound {
-                    Text("当前还没有绑定\(current.name)账号。")
-                        .font(.system(size: 10))
-                        .foregroundStyle(MTheme.amber)
-                        .padding(.top, 2)
-                }
+            if !bound {
+                Text("账号未登录，当前没有数据。")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(MTheme.amber)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .mCard(padding: 12)
             }
-            .mCard()
 
-            Text("这里不是假数据：没有采集到之前显示 --，不会用演示数字填充。")
+            Text("没有数据时显示 --，不使用演示数字填充。")
                 .font(.system(size: 9.5))
                 .foregroundStyle(MTheme.muted)
         }
@@ -253,19 +245,6 @@ struct MobileSocialMetrics: View {
         .padding(.vertical, 7)
         .background(MTheme.panel)
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-    }
-
-    private func step(_ index: Int, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 7) {
-            Text("\(index)")
-                .font(.mono(8))
-                .foregroundStyle(current.tint)
-                .frame(width: 16, height: 16)
-                .background(Circle().fill(current.tint.opacity(0.12)))
-            Text(text)
-                .font(.system(size: 10.5))
-                .foregroundStyle(MTheme.secondary)
-        }
     }
 
     private func isBound(_ id: String) -> Bool {

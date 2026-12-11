@@ -6,6 +6,7 @@ struct ContentHubViewContent: View {
     @State private var platformToBind: PlatformTarget?
     @State private var showMultiPublish = false
     @State private var bindings: [String: SocialBinding] = SocialBindingStore.all()
+    @State private var dataPlatform: PlatformTarget = .douyin
 
     private let steps: [(time: String, title: String, state: String, tint: Color)] = [
         ("07:30", "抓取热点与法规动态", "已完成", Theme.green),
@@ -24,6 +25,8 @@ struct ContentHubViewContent: View {
                 )
 
                 platformRow
+
+                dataSection
 
                 HStack(alignment: .top, spacing: 12) {
                     pipelineCard
@@ -54,6 +57,83 @@ struct ContentHubViewContent: View {
             MultiPlatformPublishSheet()
                 .environmentObject(app)
         }
+    }
+
+    private var dataSection: some View {
+        let metrics = app.douyinMetrics
+        let isDouyin = dataPlatform == .douyin
+        let collect = metrics?.latest.items.reduce(0) { $0 + $1.stats.collect_count } ?? 0
+        let share = metrics?.latest.items.reduce(0) { $0 + $1.stats.share_count } ?? 0
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("平台数据")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Text(isDouyin && metrics != nil ? "已采集" : "暂无数据")
+                    .font(.mono(8))
+                    .foregroundStyle(isDouyin && metrics != nil ? Theme.green : Theme.muted)
+                Spacer()
+                ForEach(PlatformTarget.allCases) { platform in
+                    Button {
+                        dataPlatform = platform
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: platform.symbol)
+                                .font(.system(size: 9))
+                            Text(platform.name)
+                                .font(.system(size: 10, weight: .medium))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(dataPlatform == platform ? platform.tint.opacity(0.16) : Theme.panelAlt)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(dataPlatform == platform ? platform.tint.opacity(0.4) : Theme.border, lineWidth: 1)
+                        )
+                        .foregroundStyle(dataPlatform == platform ? Theme.text : Theme.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 10) {
+                dataMetric("播放", isDouyin ? "\(metrics?.totalPlays ?? 0)" : "--", tint: Theme.accent)
+                dataMetric("评论", isDouyin ? "\(metrics?.totalComments ?? 0)" : "--", tint: Theme.teal)
+                dataMetric("点赞", isDouyin ? "\(metrics?.totalLikes ?? 0)" : "--", tint: Theme.red)
+                dataMetric("收藏", isDouyin ? "\(collect)" : "--", tint: Theme.purple)
+                dataMetric("分享", isDouyin ? "\(share)" : "--", tint: Theme.green)
+            }
+
+            if !isDouyin {
+                Text("\(dataPlatform.name)账号尚未采集到数据，登录并校准后自动显示，当前不做演示填充。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.muted)
+            }
+        }
+        .panel()
+    }
+
+    private func dataMetric(_ label: String, _ value: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label)
+                .font(.mono(8))
+                .foregroundStyle(Theme.muted)
+            Text(value)
+                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                .foregroundStyle(value == "--" ? Theme.muted : Theme.text)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Theme.panelAlt)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(tint.opacity(value == "--" ? 0.08 : 0.22), lineWidth: 1)
+        )
     }
 
     private func platformCard(_ platform: PlatformTarget) -> some View {
