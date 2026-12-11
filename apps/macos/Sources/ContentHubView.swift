@@ -38,6 +38,7 @@ struct ContentHubViewContent: View {
             }
             .padding(24)
         }
+        .onAppear { app.refreshPlatformSessions() }
     }
 
     private var platformRow: some View {
@@ -138,6 +139,15 @@ struct ContentHubViewContent: View {
 
     private func platformCard(_ platform: PlatformTarget) -> some View {
         let bound = bindings[platform.rawValue] != nil
+        let session = app.platformSessions[platform.rawValue]
+        let statusText: String = {
+            if let session { return session.loggedIn ? "已登录" : "登录失效" }
+            return bound ? "已绑定" : "待绑定"
+        }()
+        let statusTint: Color = {
+            if let session { return session.loggedIn ? Theme.green : Theme.amber }
+            return bound ? platform.tint : Theme.muted
+        }()
         return Button {
             if platform == .douyin {
                 app.section = .settings
@@ -158,9 +168,9 @@ struct ContentHubViewContent: View {
                     Text(platform.name)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Theme.text)
-                    Text(bound ? "已绑定" : "待绑定")
+                    Text(statusText)
                         .font(.mono(8))
-                        .foregroundStyle(bound ? platform.tint : Theme.muted)
+                        .foregroundStyle(statusTint)
                 }
                 Spacer(minLength: 4)
             }

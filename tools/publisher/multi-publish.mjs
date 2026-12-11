@@ -21,7 +21,8 @@ const configs = {
     ],
     descSelectors: ['div[contenteditable="true"]', 'textarea[placeholder*="正文"]'],
     publishNames: ['发布', '发布笔记'],
-    loginHints: ['扫码登录', '登录后发布', '手机号登录']
+    loginHints: ['扫码登录', '登录后发布', '手机号登录'],
+    sessionCookies: ['web_session']
   },
   wechat: {
     name: '视频号',
@@ -30,7 +31,8 @@ const configs = {
     titleSelectors: ['input[placeholder*="描述"]', 'textarea[placeholder*="描述"]'],
     descSelectors: ['div[contenteditable="true"]', 'textarea[placeholder*="描述"]'],
     publishNames: ['发表', '发布'],
-    loginHints: ['微信扫码登录', '扫码登录']
+    loginHints: ['微信扫码登录', '扫码登录'],
+    sessionCookies: ['sessionid']
   },
   kuaishou: {
     name: '快手',
@@ -39,7 +41,8 @@ const configs = {
     titleSelectors: ['input[placeholder*="标题"]'],
     descSelectors: ['div[contenteditable="true"]', 'textarea[placeholder*="描述"]'],
     publishNames: ['发布', '立即发布'],
-    loginHints: ['扫码登录', '登录']
+    loginHints: ['扫码登录', '登录'],
+    sessionCookies: ['kuaishou.web.cp.api_st', 'kuaishou.web.cp.api_ph']
   }
 };
 
@@ -112,6 +115,11 @@ const looksLoggedOut =
   url.includes('login.html') ||
   platform.loginHints.some(hint => pageText.includes(hint)) ||
   pageText.includes('扫码登录');
+const cookies = await context.cookies(url).catch(() => []);
+const hasSessionCookie = platform.sessionCookies.some(name => cookies.some(c => c.name === name));
+const fileInputCount = await page.locator('input[type="file"]').count().catch(() => 0);
+const hasCreatorUI = fileInputCount > 0;
+const loggedIn = !looksLoggedOut && hasCreatorUI && hasSessionCookie;
 
 if (args.check) {
   console.log(JSON.stringify({
@@ -121,15 +129,19 @@ if (args.check) {
     url,
     title: await page.title().catch(() => ''),
     pageFound: true,
-    looksLoggedOut
+    looksLoggedOut,
+    hasCreatorUI,
+    hasSessionCookie,
+    loggedIn,
+    reason: loggedIn ? 'ok' : (looksLoggedOut ? 'login_required' : 'creator_ui_not_ready')
   }, null, 2));
   process.exit(0);
 }
 
-if (looksLoggedOut) {
+if (!loggedIn) {
   console.error(JSON.stringify({
     ok: false,
-    error: 'login_required',
+    error: looksLoggedOut ? 'login_required' : 'creator_ui_not_ready',
     platform: args.platform,
     hint: '请在打开的浏览器中完成扫码/登录后重试',
     url

@@ -1,0 +1,62 @@
+import Foundation
+import OpenLawyerCore
+
+struct PlatformSession {
+    let platform: PlatformTarget
+    let loggedIn: Bool
+    let reason: String
+    let url: String
+    let checkedAt: Date
+}
+
+enum PlatformSessionChecker {
+    static func check(_ target: PlatformTarget) async -> PlatformSession {
+        if target == .douyin {
+            let status = DouyinOfficialCLI.status()
+            let hasBinding = SocialBindingStore.all()["douyin"] != nil
+            let loggedIn = status.loggedIn || hasBinding
+            return PlatformSession(
+                platform: target,
+                loggedIn: loggedIn,
+                reason: loggedIn ? "ok" : "login_required",
+                url: "creator.douyin.com",
+                checkedAt: Date()
+            )
+        }
+
+        guard let key = target.adapterKey else {
+            return PlatformSession(platform: target, loggedIn: false,
+                                   reason: "adapter_missing", url: "", checkedAt: Date())
+        }
+
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let result = PlatformAdapter.run(arguments: ["--platform", key, "--check"])
+                var loggedIn = false
+                var reason = result.code == 0 ? "ok" : "check_failed"
+                var url = ""
+                if let data = result.output.data(using: .utf8),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    loggedIn = json["loggedIn"] as? Bool ?? false
+                    reason = json["reason"] as? String ?? reason
+                    url = json["url"] as? String ?? ""
+                }
+                continuation.resume(returning: PlatformSession(
+                    platform: target,
+                    loggedIn: loggedIn,
+                    reason: reason,
+                    url: url,
+                    checkedAt: Date()
+                ))
+            }
+        }
+    }
+
+    static func checkAll() async -> [String: PlatformSession] {
+        var result: [String: PlatformSession] = [:]
+        for target in PlatformTarget.allCases {
+            result[target.rawValue] = await check(target)
+        }
+        return result
+    }
+}

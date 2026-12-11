@@ -80,6 +80,7 @@ final class AppState: ObservableObject {
     @Published var hubToken = ""
     @Published var hubQR: NSImage?
     @Published var hubError: String?
+    @Published var platformSessions: [String: PlatformSession] = [:]
 
     let store: Store
     let orchestrator: Orchestrator
@@ -107,6 +108,12 @@ final class AppState: ObservableObject {
         LegalKnowledge.ensureInstalled()
         installHubContractHandlers()
         startHub()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            self?.refreshPlatformSessions()
+        }
+        Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshPlatformSessions() }
+        }
 
         Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -130,6 +137,24 @@ final class AppState: ObservableObject {
     }
 
     // MARK: - Hub
+
+    func refreshPlatformSessions() {
+        Task {
+            let result = await PlatformSessionChecker.checkAll()
+            await MainActor.run {
+                self.platformSessions = result
+                for target in PlatformTarget.allCases {
+                    guard let session = result[target.rawValue], session.loggedIn else { continue }
+                    if SocialBindingStore.all()[target.rawValue] == nil {
+                        SocialBindingStore.set(SocialBinding(
+                            platform: target.rawValue,
+                            handle: "\(target.name)账号"
+                        ))
+                    }
+                }
+            }
+        }
+    }
 
     private func installHubContractHandlers() {
         HubServer.shared.legalSearchHandler = { query in
