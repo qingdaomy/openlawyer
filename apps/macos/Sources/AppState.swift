@@ -69,6 +69,7 @@ final class AppState: ObservableObject {
     @Published var lastOutput = ""
     @Published var lastOutputTitle = ""
     @Published var showOutput = false
+    @Published var knowledgeRequest: String?
     @Published var showAddContact = false
     @Published var showAddDocument = false
     @Published var showAddRecipe = false
@@ -329,6 +330,11 @@ final class AppState: ObservableObject {
 
     var threadMessages: [ChatMessage] {
         messages.filter { $0.threadId == "group" }
+    }
+
+    func openKnowledge(_ mode: String) {
+        knowledgeRequest = mode
+        section = .knowledge
     }
 
     func openChat(threadId: String) {

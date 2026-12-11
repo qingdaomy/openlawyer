@@ -4,6 +4,7 @@ import OpenLawyerCore
 struct DashboardView: View {
     @EnvironmentObject var app: AppState
     @State private var showCalendar = false
+    @State private var showApprovals = false
 
     var body: some View {
         ScrollView {
@@ -34,14 +35,29 @@ struct DashboardView: View {
                 }
 
                 HStack(spacing: 12) {
-                    StatCard(value: "\(app.pendingApprovals.count)", label: "待你审批",
-                             symbol: "checkmark.shield", tint: Theme.amber)
-                    StatCard(value: "\(app.contacts.count)", label: "客户",
-                             symbol: "person.2", tint: Theme.green)
-                    StatCard(value: "\(app.documents.count)", label: "知识文档",
-                             symbol: "doc.text", tint: Theme.purple)
-                    StatCard(value: "\(app.recipes.count)", label: "交付配方",
-                             symbol: "square.stack.3d.up", tint: Theme.accent)
+                    Button { showApprovals = true } label: {
+                        StatCard(value: "\(app.pendingApprovals.count)", label: "待你审批",
+                                 symbol: "checkmark.shield", tint: Theme.amber)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { app.section = .clients } label: {
+                        StatCard(value: "\(app.contacts.count)", label: "客户",
+                                 symbol: "person.2", tint: Theme.green)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { app.openKnowledge("文档") } label: {
+                        StatCard(value: "\(app.documents.count)", label: "知识文档",
+                                 symbol: "doc.text", tint: Theme.purple)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { app.openKnowledge("配方") } label: {
+                        StatCard(value: "\(app.recipes.count)", label: "交付配方",
+                                 symbol: "square.stack.3d.up", tint: Theme.accent)
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 douyinCard
@@ -71,6 +87,10 @@ struct DashboardView: View {
         }
         .sheet(isPresented: $showCalendar) {
             DesktopCalendarView()
+                .environmentObject(app)
+        }
+        .sheet(isPresented: $showApprovals) {
+            ApprovalsOverviewSheet()
                 .environmentObject(app)
         }
     }
@@ -258,5 +278,45 @@ struct ApprovalRow: View {
         case "message": return "bubble.left"
         default: return "checkmark.shield"
         }
+    }
+}
+
+
+struct ApprovalsOverviewSheet: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("待你审批")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                    Text("\(app.pendingApprovals.count) 条待处理")
+                        .font(.mono(9))
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                Button("关闭") { dismiss() }
+                    .buttonStyle(GhostButtonStyle())
+            }
+
+            ScrollView {
+                VStack(spacing: 8) {
+                    if app.pendingApprovals.isEmpty {
+                        EmptyHint(symbol: "checkmark.seal", title: "没有待审批事项",
+                                  detail: "需要你决定时，助理会把卡片放到这里")
+                    } else {
+                        ForEach(app.pendingApprovals) { approval in
+                            ApprovalRow(approval: approval)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 620, height: 520)
+        .background(Theme.bg)
     }
 }

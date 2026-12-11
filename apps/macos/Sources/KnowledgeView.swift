@@ -64,6 +64,8 @@ struct KnowledgeView: View {
             }
             .padding(24)
         }
+        .onAppear { applyKnowledgeRequest() }
+        .onChange(of: app.knowledgeRequest) { _, _ in applyKnowledgeRequest() }
         .sheet(isPresented: $showImportContracts) {
             ImportContractsSheet()
                 .environmentObject(app)
@@ -76,6 +78,13 @@ struct KnowledgeView: View {
             )
             .environmentObject(app)
         }
+    }
+
+    private func applyKnowledgeRequest() {
+        guard let raw = app.knowledgeRequest,
+              let requested = KnowledgeMode(rawValue: raw) else { return }
+        mode = requested
+        app.knowledgeRequest = nil
     }
 
     private var documentsSection: some View {
