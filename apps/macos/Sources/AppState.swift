@@ -435,7 +435,13 @@ final class AppState: ObservableObject {
             return
         }
 
-        if trimmed.contains("直接进成片") || trimmed == "可拍" {
+        let lastAssistant = messages.last(where: { $0.role == "assistant" })
+        let lastIsContentScript = lastAssistant?.assistantId == "content"
+            && ["文案", "口播", "逐字稿", "分镜"].contains { lastAssistant?.text.contains($0) == true }
+        let wantsProduction = trimmed.contains("直接进成片")
+            || trimmed == "可拍"
+            || (lastIsContentScript && ["批准", "确认这版", "确认文案", "开始制作", "出片"].contains { trimmed.contains($0) })
+        if wantsProduction {
             startProduction()
         }
 
@@ -553,16 +559,24 @@ final class AppState: ObservableObject {
                 self.production = nil
                 if ok {
                     self.updateContentTask("成片已生成，等待审片")
+                    let thread = self.chatThread == "content" ? "content" : "group"
                     let message = ChatMessage(
                         role: "assistant",
                         assistantId: "content",
                         text: "成片已生成，请审片。确认通过后我再安排发布。",
                         mediaPath: out.path,
                         mediaKind: "video",
-                        threadId: "group"
+                        threadId: thread
                     )
                     self.appendAssistantMessage(message)
-                    self.showToast("成片已生成，等待审片")
+                    let approval = Approval(
+                        title: "审片：内容成片",
+                        detail: "成片已生成，请确认画面、字幕和配音。文件：\(out.lastPathComponent)",
+                        kind: "publish"
+                    )
+                    try? self.store.addApproval(approval)
+                    self.approvals = (try? self.store.approvals()) ?? self.approvals
+                    self.showToast("成片已生成，已加入待审批")
                 } else {
                     self.updateContentTask("成片生成失败")
                     self.showToast("成片生成失败")
