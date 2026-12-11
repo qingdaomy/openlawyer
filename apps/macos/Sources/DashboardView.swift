@@ -64,7 +64,7 @@ struct DashboardView: View {
 
                 if let brief = app.brief {
                     LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 280), spacing: 12, alignment: .top)],
+                        columns: [GridItem(.adaptive(minimum: 330), spacing: 14, alignment: .top)],
                         alignment: .leading,
                         spacing: 12
                     ) {
@@ -99,10 +99,10 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text("抖音数据")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 Text("每小时更新")
-                    .font(.mono(9))
+                    .font(.mono(10))
                     .foregroundStyle(Theme.muted)
                 Spacer()
                 if let metrics = app.douyinMetrics {
@@ -130,17 +130,17 @@ struct DashboardView: View {
 
                 if let top = metrics.topVideo, !top.desc.isEmpty {
                     Text("最高播放作品：\(top.desc)")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(Theme.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                 } else {
                     Text("已发布作品 \(metrics.latest.items.count) 条")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(Theme.secondary)
                 }
             } else {
                 Text("还没有采集到数据。发布浏览器在线后，每小时自动更新。")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(Theme.muted)
             }
         }
@@ -150,11 +150,11 @@ struct DashboardView: View {
     private func metricBlock(_ label: String, _ value: String, delta: Int?) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(value)
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .font(.system(size: 26, weight: .semibold, design: .rounded))
                 .foregroundStyle(Theme.text)
             HStack(spacing: 5) {
                 Text(label)
-                    .font(.system(size: 10))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(Theme.secondary)
                 if let delta, delta != 0 {
                     Text(delta > 0 ? "+\(delta)" : "\(delta)")
@@ -169,10 +169,10 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text("待你审批")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 Text("\(app.pendingApprovals.count)")
-                    .font(.mono(10))
+                    .font(.mono(11))
                     .foregroundStyle(Theme.amber)
                 Spacer()
             }
@@ -193,11 +193,11 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("最近出稿")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 Spacer()
                 Button("去知识库") { app.section = .knowledge }
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.accent)
             }
@@ -210,10 +210,10 @@ struct DashboardView: View {
                     HStack(alignment: .top, spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(run.recipeName)
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(size: 13.5, weight: .medium))
                                 .foregroundStyle(Theme.text)
                             Text("\(run.model) · \(run.createdAt.formatted(date: .omitted, time: .shortened))")
-                                .font(.mono(9))
+                                .font(.mono(10))
                                 .foregroundStyle(Theme.muted)
                         }
                         Spacer()
@@ -246,12 +246,12 @@ struct ApprovalRow: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(approval.title)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(Theme.text)
                 Text(approval.detail)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(Theme.secondary)
-                    .lineSpacing(3)
+                    .lineSpacing(4)
             }
 
             Spacer(minLength: 8)

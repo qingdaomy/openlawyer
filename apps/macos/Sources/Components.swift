@@ -59,17 +59,17 @@ struct StatCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(tint)
             Text(value)
-                .font(.system(size: 24, weight: .semibold, design: .rounded))
+                .font(.system(size: 30, weight: .semibold, design: .rounded))
                 .foregroundStyle(Theme.text)
             Text(label)
-                .font(.system(size: 11))
+                .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(Theme.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .panel(padding: 14)
+        .panel(padding: 16)
     }
 }
 
@@ -104,21 +104,21 @@ struct SectionCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(tint)
                 Text(section.title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 Spacer(minLength: 0)
             }
             Text(section.body)
-                .font(.system(size: 12))
+                .font(.system(size: 13.5))
                 .foregroundStyle(Theme.secondary)
-                .lineSpacing(4)
+                .lineSpacing(5)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .panel(padding: 14)
+        .panel(padding: 16)
         .cardHover()
     }
 }
@@ -167,10 +167,10 @@ struct PageHeader: View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title)
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 Text(subtitle)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(Theme.secondary)
             }
             Spacer()
