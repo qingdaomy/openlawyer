@@ -155,6 +155,11 @@ final class AppState: ObservableObject {
 
     // MARK: - Hub
 
+    func reloadSocialMetrics() {
+        platformMetrics = SocialMetricsStore.load()
+        douyinMetrics = DouyinMetricsStore.load()
+    }
+
     func collectSocialMetrics() {
         Task {
             let ok = await Task.detached(priority: .utility) {

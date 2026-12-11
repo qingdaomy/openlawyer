@@ -10,6 +10,16 @@ struct PlatformTile: View {
     let enabled: Bool
     let action: () -> Void
 
+    private var logoAsset: String? {
+        switch name {
+        case "抖音": return "PlatformDouyin"
+        case "视频号": return "PlatformChannels"
+        case "小红书": return "PlatformXiaohongshu"
+        case "快手": return "PlatformKuaishou"
+        default: return nil
+        }
+    }
+
     var body: some View {
         Button(action: action) {
             VStack(spacing: 6) {
@@ -17,9 +27,20 @@ struct PlatformTile: View {
                     .fill(bound ? tint.opacity(0.16) : Theme.panelAlt)
                     .frame(width: 44, height: 44)
                     .overlay(
-                        Image(systemName: symbol)
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(bound ? tint : Theme.muted)
+                        Group {
+                            if let logoAsset {
+                                Image(logoAsset)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .scaledToFit()
+                                    .frame(width: 28, height: 28)
+                                    .opacity(bound ? 1 : 0.6)
+                            } else {
+                                Image(systemName: symbol)
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(bound ? tint : Theme.muted)
+                            }
+                        }
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 11, style: .continuous)

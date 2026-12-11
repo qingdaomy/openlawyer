@@ -90,7 +90,7 @@ struct MobileSocialMetrics: View {
                         selected = platform.id
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: platform.symbol)
+                            MobilePlatformLogo(platform: platform.id, size: 18)
                             Text(platform.name)
                         }
                         .font(.system(size: 11, weight: .medium))

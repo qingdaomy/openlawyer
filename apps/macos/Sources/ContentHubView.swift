@@ -21,13 +21,52 @@ struct ContentHubViewContent: View {
     @State private var bindings: [String: SocialBinding] = SocialBindingStore.all()
     @State private var dataPlatform: PlatformTarget = .douyin
 
-    private let steps: [(time: String, title: String, state: String, tint: Color)] = [
-        ("07:30", "抓取热点与法规动态", "已完成", Theme.green),
-        ("08:00", "选题确认", "待你确认", Theme.amber),
-        ("10:00", "文案与分镜", "等待中", Theme.muted),
-        ("12:00", "成片审片", "等待中", Theme.muted),
-        ("12:30", "定时发布", "等待中", Theme.muted)
-    ]
+    private var todayContentMessages: [ChatMessage] {
+        app.messages.filter {
+            Calendar.current.isDateInToday($0.createdAt)
+                && ($0.assistantId == "content" || $0.assistantId == app.assistants.first(where: { $0.roleKey == "content" })?.id)
+        }
+    }
+
+    private var lastContentMessage: ChatMessage? {
+        todayContentMessages.last
+    }
+
+    private var lastVideoMessage: ChatMessage? {
+        app.messages.last {
+            Calendar.current.isDateInToday($0.createdAt) && $0.mediaKind == "video"
+        }
+    }
+
+    private var pipelineSteps: [(time: String, title: String, state: String, tint: Color)] {
+        let hasTask = lastContentMessage != nil || app.production != nil
+        let hasScript = lastContentMessage.map {
+            $0.text.contains("逐字稿") || $0.text.contains("文案") || $0.text.contains("分镜")
+        } ?? false
+        let hasVideo = lastVideoMessage != nil
+        let videoState: String
+        let videoTint: Color
+        if app.production != nil {
+            videoState = "生成中"
+            videoTint = Theme.amber
+        } else if hasVideo {
+            videoState = "已完成"
+            videoTint = Theme.green
+        } else {
+            videoState = "等待中"
+            videoTint = Theme.muted
+        }
+        let time = lastContentMessage?.createdAt.formatted(date: .omitted, time: .shortened) ?? "--:--"
+
+        return [
+            (time, "选题", hasTask ? "已完成" : "未开始", hasTask ? Theme.green : Theme.muted),
+            (time, "文案与分镜", hasScript ? "已完成" : (hasTask ? "处理中" : "未开始"),
+             hasScript ? Theme.green : (hasTask ? Theme.amber : Theme.muted)),
+            (time, "成片", videoState, videoTint),
+            (time, "审片", hasVideo ? "待你确认" : "等待中", hasVideo ? Theme.amber : Theme.muted),
+            (time, "发布", hasVideo ? "等待确认发布" : "等待中", hasVideo ? Theme.amber : Theme.muted)
+        ]
+    }
 
     var body: some View {
         ScrollView {
@@ -51,7 +90,10 @@ struct ContentHubViewContent: View {
             }
             .padding(24)
         }
-        .onAppear { app.refreshPlatformSessions() }
+        .onAppear {
+            app.reloadSocialMetrics()
+            app.refreshPlatformSessions()
+        }
     }
 
     private var platformRow: some View {
@@ -103,13 +145,14 @@ struct ContentHubViewContent: View {
                     .font(.mono(8))
                     .foregroundStyle(snapshot == nil ? Theme.muted : Theme.green)
                 Spacer()
+                Button("刷新数据") { app.collectSocialMetrics() }
+                    .buttonStyle(GhostButtonStyle())
                 ForEach(PlatformTarget.allCases) { platform in
                     Button {
                         dataPlatform = platform
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: platform.symbol)
-                                .font(.system(size: 9))
+                            PlatformLogo(platform: platform, size: 12)
                             Text(platform.name)
                                 .font(.system(size: 10, weight: .medium))
                         }
@@ -192,14 +235,8 @@ struct ContentHubViewContent: View {
             }
         } label: {
             HStack(spacing: 9) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(platform.tint.opacity(bound ? 0.16 : 0.08))
-                    .frame(width: 32, height: 32)
-                    .overlay(
-                        Image(systemName: platform.symbol)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(bound ? platform.tint : Theme.muted)
-                    )
+                PlatformLogo(platform: platform, size: 30)
+                    .opacity(bound ? 1 : 0.55)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(platform.name)
                         .font(.system(size: 11, weight: .medium))
@@ -285,12 +322,12 @@ struct ContentHubViewContent: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 Spacer()
-                Text("7 月 12 日")
+                Text(Date().formatted(date: .abbreviated, time: .omitted))
                     .font(.mono(9))
                     .foregroundStyle(Theme.muted)
             }
 
-            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+            ForEach(Array(pipelineSteps.enumerated()), id: \.offset) { _, step in
                 HStack(spacing: 10) {
                     Text(step.time)
                         .font(.mono(10))

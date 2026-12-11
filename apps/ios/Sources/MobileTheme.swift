@@ -168,3 +168,35 @@ struct MSectionCard: View {
         .mCard(padding: 12)
     }
 }
+
+struct MobilePlatformLogo: View {
+    let platform: String
+    var size: CGFloat = 22
+
+    private var asset: String? {
+        switch platform {
+        case "douyin": return "PlatformDouyin"
+        case "wechat": return "PlatformChannels"
+        case "xiaohongshu": return "PlatformXiaohongshu"
+        case "kuaishou": return "PlatformKuaishou"
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let asset {
+                Image(asset)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+            } else {
+                Image(systemName: "play.rectangle")
+                    .resizable()
+                    .scaledToFit()
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+    }
+}

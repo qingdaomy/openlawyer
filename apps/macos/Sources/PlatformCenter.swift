@@ -57,6 +57,31 @@ enum PlatformTarget: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+extension PlatformTarget {
+    var logoAsset: String {
+        switch self {
+        case .douyin: return "PlatformDouyin"
+        case .wechat: return "PlatformChannels"
+        case .xiaohongshu: return "PlatformXiaohongshu"
+        case .kuaishou: return "PlatformKuaishou"
+        }
+    }
+}
+
+struct PlatformLogo: View {
+    let platform: PlatformTarget
+    var size: CGFloat = 24
+
+    var body: some View {
+        Image(platform.logoAsset)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+    }
+}
+
 enum PlatformAdapter {
     static func scriptURL() -> URL {
         URL(fileURLWithPath: "/Users/Apple/Desktop/OpenLawyer/tools/publisher/multi-publish.mjs")
@@ -294,7 +319,7 @@ struct MultiPlatformPublishSheet: View {
                         else { selected.insert(platform) }
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: platform.symbol)
+                            PlatformLogo(platform: platform, size: 14)
                             Text(platform.name)
                             if bindings[platform.rawValue] == nil {
                                 Text("未绑定")

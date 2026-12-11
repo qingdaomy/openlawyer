@@ -138,9 +138,8 @@ struct DashboardView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: platform.symbol)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(bound ? platform.tint : Theme.muted)
+                PlatformLogo(platform: platform, size: 18)
+                    .opacity(bound ? 1 : 0.55)
                 Text(platform.name)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Theme.text)
