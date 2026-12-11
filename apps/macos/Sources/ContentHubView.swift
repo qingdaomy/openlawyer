@@ -151,6 +151,11 @@ struct ContentHubViewContent: View {
                 Text(snapshot == nil ? "暂无数据" : "已采集")
                     .font(.mono(8))
                     .foregroundStyle(snapshot == nil ? Theme.muted : Theme.green)
+                if let snapshot {
+                    Text(Date(timeIntervalSince1970: snapshot.ts / 1000).formatted(date: .omitted, time: .shortened))
+                        .font(.mono(8))
+                        .foregroundStyle(Theme.muted)
+                }
                 Spacer()
                 Button("刷新数据") { app.collectSocialMetrics() }
                     .buttonStyle(GhostButtonStyle())

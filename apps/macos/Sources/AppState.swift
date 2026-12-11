@@ -446,7 +446,7 @@ final class AppState: ObservableObject {
             || trimmed == "可拍"
             || (lastIsContentScript && ["批准", "确认这版", "确认文案", "开始制作", "出片"].contains { trimmed.contains($0) })
         if wantsProduction {
-            startProduction()
+            startProduction(script: latestProductionScript())
         }
 
         Task {
@@ -603,13 +603,18 @@ final class AppState: ObservableObject {
         var eta: Date
     }
 
-    func startProduction() {
+    func startProduction(script providedScript: String? = nil) {
         guard production == nil else { return }
+        let script = (providedScript ?? productionScript())
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard script.count >= 8 else {
+            updateContentTask("缺少可用文案，未生成成片")
+            showToast("没有找到完整口播文案")
+            return
+        }
         let eta = Date().addingTimeInterval(2 * 60)
         production = ProductionState(title: "内容成片", stage: "生成配音与画面", progress: 0.35, eta: eta)
         updateContentTask("生成成片 · 预计 \(Self.timeString(eta))")
-
-        let script = productionScript()
         let out = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Desktop/OpenLawyer-\(Int(Date().timeIntervalSince1970)).mp4")
 
@@ -666,19 +671,40 @@ final class AppState: ObservableObject {
         }
     }
 
+    private func latestProductionScript() -> String {
+        let candidates = messages.filter {
+            $0.role == "assistant"
+                && $0.assistantId == "content"
+                && Calendar.current.isDateInToday($0.createdAt)
+        }
+        let withQuote = candidates.last {
+            $0.text.contains("“") && $0.text.contains("”")
+                && $0.text.count > 30
+                && ($0.text.contains("口播") || $0.text.contains("文案"))
+        }
+        if let withQuote {
+            return productionScript(from: withQuote.text)
+        }
+        return productionScript()
+    }
+
     private func productionScript() -> String {
         let candidates = messages.filter {
             $0.role == "assistant"
                 && $0.assistantId == "content"
                 && Calendar.current.isDateInToday($0.createdAt)
-        }.suffix(12)
-        let last = candidates.max { $0.text.count < $1.text.count }?.text ?? ""
-        if let left = last.range(of: "“"),
-           let right = last.range(of: "”", range: left.upperBound..<last.endIndex) {
-            return String(last[left.upperBound..<right.lowerBound])
+        }
+        let longest = candidates.max { $0.text.count < $1.text.count }?.text ?? ""
+        return productionScript(from: longest)
+    }
+
+    private func productionScript(from text: String) -> String {
+        if let left = text.range(of: "“"),
+           let right = text.range(of: "”", range: left.upperBound..<text.endIndex) {
+            return String(text[left.upperBound..<right.lowerBound])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return String(last
+        return String(text
             .replacingOccurrences(of: "\n", with: " ")
             .prefix(800))
     }

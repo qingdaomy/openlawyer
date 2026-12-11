@@ -67,6 +67,13 @@ const targets = {
   }
 };
 
+const outDir = path.join(os.homedir(), 'Library/Application Support/OpenLawyer');
+const outFile = path.join(outDir, 'social-metrics.json');
+let previous = { platforms: {} };
+try {
+  previous = JSON.parse(fs.readFileSync(outFile, 'utf8'));
+} catch {}
+
 const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
 const context = browser.contexts()[0];
 const result = { updatedAt: Date.now(), platforms: {} };
@@ -85,19 +92,27 @@ for (const [platform, config] of Object.entries(targets)) {
     await page.goto(config.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await page.waitForTimeout(7000);
     const items = captured ? config.parse(captured) : [];
-    result.platforms[platform] = { ts: Date.now(), items };
-    console.log(`${platform}: ${items.length} items`);
+    if (!captured && previous.platforms?.[platform]?.items?.length) {
+      result.platforms[platform] = previous.platforms[platform];
+      console.log(`${platform}: kept previous ${result.platforms[platform].items.length} items`);
+    } else {
+      result.platforms[platform] = { ts: Date.now(), items };
+      console.log(`${platform}: ${items.length} items`);
+    }
   } catch (error) {
-    result.platforms[platform] = { ts: Date.now(), items: [] };
-    console.log(`${platform}: failed ${String(error).slice(0, 120)}`);
+    if (previous.platforms?.[platform]?.items?.length) {
+      result.platforms[platform] = previous.platforms[platform];
+      console.log(`${platform}: failed, kept previous`);
+    } else {
+      result.platforms[platform] = { ts: Date.now(), items: [] };
+      console.log(`${platform}: failed ${String(error).slice(0, 120)}`);
+    }
   } finally {
     await page.close().catch(() => {});
   }
 }
 
-const outDir = path.join(os.homedir(), 'Library/Application Support/OpenLawyer');
 fs.mkdirSync(outDir, { recursive: true });
-const outFile = path.join(outDir, 'social-metrics.json');
 fs.writeFileSync(outFile, JSON.stringify(result, null, 2));
 console.log(outFile);
 process.exit(0);
