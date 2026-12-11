@@ -113,7 +113,7 @@ struct SidebarView: View {
     private func assistantRow(_ assistant: Assistant) -> some View {
         Button {
             app.selectedAssistantID = assistant.id
-            app.section = .team
+            app.openChat(threadId: assistant.id)
         } label: {
             HStack(spacing: 9) {
                 AssistantAvatar(assistant: assistant, size: 22)
