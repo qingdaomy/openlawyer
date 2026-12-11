@@ -97,7 +97,7 @@ struct DashboardView: View {
 
     private var socialDataCard: some View {
         let bindings = SocialBindingStore.all()
-        let metrics = app.douyinMetrics
+        let douyin = app.platformMetrics["douyin"]
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Text("新媒体数据")
@@ -107,8 +107,8 @@ struct DashboardView: View {
                     .font(.mono(10))
                     .foregroundStyle(bindings.count == 4 ? Theme.green : Theme.amber)
                 Spacer()
-                if let metrics {
-                    Text("抖音更新 \(metrics.updatedAt.formatted(date: .omitted, time: .shortened))")
+                if let douyin {
+                    Text("更新 \(Date(timeIntervalSince1970: douyin.ts / 1000).formatted(date: .omitted, time: .shortened))")
                         .font(.mono(10))
                         .foregroundStyle(Theme.muted)
                 }
@@ -118,7 +118,7 @@ struct DashboardView: View {
 
             HStack(spacing: 10) {
                 ForEach(PlatformTarget.allCases) { platform in
-                    platformDataTile(platform, metrics: metrics, bindings: bindings)
+                    platformDataTile(platform, bindings: bindings)
                 }
             }
         }
@@ -127,15 +127,14 @@ struct DashboardView: View {
 
     private func platformDataTile(
         _ platform: PlatformTarget,
-        metrics: DouyinMetricsSummary?,
         bindings: [String: SocialBinding]
     ) -> some View {
         let bound = bindings[platform.rawValue] != nil
         let session = app.platformSessions[platform.rawValue]
-        let isDouyin = platform == .douyin
-        let plays = isDouyin ? metrics?.totalPlays : nil
-        let comments = isDouyin ? metrics?.totalComments : nil
-        let likes = isDouyin ? metrics?.totalLikes : nil
+        let snapshot = app.platformMetrics[platform.rawValue]
+        let plays = snapshot?.items.reduce(0) { $0 + $1.stats.play_count }
+        let comments = snapshot?.items.reduce(0) { $0 + $1.stats.comment_count }
+        let likes = snapshot?.items.reduce(0) { $0 + $1.stats.digg_count }
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -157,9 +156,9 @@ struct DashboardView: View {
                 miniMetric("点赞", likes)
             }
 
-            Text(isDouyin ? (metrics == nil ? "等待采集" : "已采集") : "待采集")
+            Text(snapshot == nil ? "待采集" : "已采集")
                 .font(.mono(8))
-                .foregroundStyle(isDouyin && metrics != nil ? Theme.green : Theme.muted)
+                .foregroundStyle(snapshot == nil ? Theme.muted : Theme.green)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)

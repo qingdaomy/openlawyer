@@ -67,3 +67,14 @@ node multi-publish.mjs --platform xiaohongshu \
 
 没有采集到数据时显示 `--`，不使用演示数字。Hub 的 `/api/metrics` 已预留
 `byPlatform` 字段，后续每个平台采集到快照后按平台 key 返回，手机端无需改结构。
+
+## 作品与指标采集
+
+`tools/publisher/collect-social.mjs` 通过已登录的 Edge 会话读取：
+
+- 小红书：笔记管理接口 `note/user/posted`
+- 视频号：视频管理接口 `post/post_list`
+- 快手：作品管理接口 `photo/list`
+
+结果写入 `~/Library/Application Support/OpenLawyer/social-metrics.json`，
+Hub 的 `/api/metrics` 通过 `byPlatform` 返回，Mac 和 iOS 共用。

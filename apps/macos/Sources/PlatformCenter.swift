@@ -94,6 +94,18 @@ enum PlatformAdapter {
         }
     }
 
+    static func publishOnly(_ target: PlatformTarget) async -> (ok: Bool, message: String) {
+        guard let key = target.adapterKey else {
+            return (false, "抖音请走现有发布通道")
+        }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = run(arguments: ["--platform", key, "--publish-only"])
+                continuation.resume(returning: (result.code == 0, result.output))
+            }
+        }
+    }
+
     static func publish(
         _ target: PlatformTarget,
         video: String,
@@ -239,8 +251,10 @@ struct MultiPlatformPublishSheet: View {
     @State private var desc = ""
     @State private var selected: Set<PlatformTarget> = [.douyin]
     @State private var status: [PlatformTarget: String] = [:]
+    @State private var prepared: Set<PlatformTarget> = []
     @State private var running = false
     @State private var showPicker = false
+    @State private var showFinalConfirm = false
 
     private var bindings: [String: SocialBinding] { SocialBindingStore.all() }
 
@@ -333,12 +347,12 @@ struct MultiPlatformPublishSheet: View {
                     .font(.system(size: 9.5))
                     .foregroundStyle(Theme.muted)
                 Spacer()
-                Button("生成草稿") { run(confirm: false) }
+                Button("1. 生成草稿") { prepare() }
                     .buttonStyle(GhostButtonStyle())
-                    .disabled(running || selected.isEmpty)
-                Button("确认发布") { run(confirm: true) }
-                    .buttonStyle(PrimaryButtonStyle())
                     .disabled(running || selected.isEmpty || videoPath.isEmpty)
+                Button("2. 确认发布") { showFinalConfirm = true }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(running || prepared.isEmpty)
             }
         }
         .padding(20)
@@ -352,6 +366,14 @@ struct MultiPlatformPublishSheet: View {
                 title = "律师普法 · \(Date().formatted(date: .numeric, time: .omitted))"
             }
         }
+        .alert("确认发布", isPresented: $showFinalConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("发布到已准备的平台") { publishPrepared() }
+        } message: {
+            Text("将发布到：\(prepared.map(\.name).joined(separator: "、"))。这一步会公开作品。")
+        }
+        .onChange(of: videoPath) { _, _ in prepared = [] }
+        .onChange(of: title) { _, _ in prepared = [] }
         .fileImporter(
             isPresented: $showPicker,
             allowedContentTypes: [.movie, .mpeg4Movie],
@@ -363,9 +385,10 @@ struct MultiPlatformPublishSheet: View {
         }
     }
 
-    private func run(confirm: Bool) {
+    private func prepare() {
         running = true
         status = [:]
+        prepared = []
         let targets = Array(selected)
         Task {
             for target in targets {
@@ -373,17 +396,43 @@ struct MultiPlatformPublishSheet: View {
                     status[target] = "抖音请使用现有发布流程（官方 OAuth + 浏览器接管）。"
                     continue
                 }
-                status[target] = confirm ? "正在发布…" : "正在填写草稿…"
+                status[target] = "正在检查登录…"
+                let session = await PlatformSessionChecker.check(target)
+                guard session.loggedIn else {
+                    status[target] = "登录失效：请在浏览器重新登录\(target.name)（\(session.reason)）"
+                    continue
+                }
+                status[target] = "正在上传并生成草稿…"
                 let result = await PlatformAdapter.publish(
                     target,
                     video: videoPath,
                     title: title,
                     desc: desc,
-                    confirm: confirm
+                    confirm: false
                 )
-                status[target] = result.message
+                if result.ok {
+                    prepared.insert(target)
+                    status[target] = "草稿已生成，等待确认发布。\n\(result.message)"
+                } else {
+                    status[target] = result.message
+                }
             }
             running = false
         }
     }
+
+    private func publishPrepared() {
+        guard !prepared.isEmpty else { return }
+        running = true
+        let targets = Array(prepared)
+        Task {
+            for target in targets {
+                status[target] = "正在发布…"
+                let result = await PlatformAdapter.publishOnly(target)
+                status[target] = result.ok ? "已发布。\(result.message)" : result.message
+            }
+            running = false
+        }
+    }
+
 }

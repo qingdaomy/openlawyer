@@ -64,7 +64,7 @@ struct MobileSocialMetrics: View {
             VStack(alignment: .leading, spacing: 14) {
                 platformPicker
 
-                if selected == "douyin" {
+                if selected == "douyin" || snapshot != nil {
                     douyinContent
                 } else {
                     plannedContent
@@ -124,7 +124,7 @@ struct MobileSocialMetrics: View {
             }
 
             HStack {
-                Text("抖音作品")
+                Text("\(current.name)作品")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(MTheme.text)
                 if let snapshot {
@@ -157,7 +157,7 @@ struct MobileSocialMetrics: View {
                     .mCard()
                 }
             } else {
-                Text("还没有采集到抖音数据。Mac 每小时采集一次，稍后下拉刷新。")
+                Text("还没有采集到\(current.name)数据。Mac 每小时采集一次，稍后下拉刷新。")
                     .font(.system(size: 11))
                     .foregroundStyle(MTheme.muted)
                     .frame(maxWidth: .infinity, minHeight: 120)

@@ -210,6 +210,15 @@ public struct HubPlatformSession: Codable, Sendable {
     }
 }
 
+public struct SocialMetricsFile: Codable, Sendable {
+    public let updatedAt: Double?
+    public let platforms: [String: HubMetricSnapshot]
+    public init(updatedAt: Double?, platforms: [String: HubMetricSnapshot]) {
+        self.updatedAt = updatedAt
+        self.platforms = platforms
+    }
+}
+
 public struct SocialMetricsPayload: Codable, Sendable {
     public let latest: HubMetricSnapshot?
     public let previous: HubMetricSnapshot?
@@ -485,6 +494,15 @@ public final class HubServer {
                 latest = decoded.snapshots.last
                 previous = decoded.snapshots.dropLast().last
             }
+            var byPlatform: [String: HubMetricSnapshot] = [:]
+            let socialFile = NSHomeDirectory() + "/Library/Application Support/OpenLawyer/social-metrics.json"
+            if let data = FileManager.default.contents(atPath: socialFile),
+               let decoded = try? JSONDecoder().decode(SocialMetricsFile.self, from: data) {
+                byPlatform = decoded.platforms
+            }
+            if let latest {
+                byPlatform["douyin"] = latest
+            }
             var platforms: [SocialBinding] = []
             if let data = UserDefaults.standard.data(forKey: "openlawyer.social_bindings"),
                let bindings = try? JSONDecoder().decode([String: SocialBinding].self, from: data) {
@@ -500,7 +518,7 @@ public final class HubServer {
                                 latest: latest,
                                 previous: previous,
                                 platforms: platforms,
-                                byPlatform: latest.map { ["douyin": $0] },
+                                byPlatform: byPlatform,
                                 sessions: sessions
                              ))
 

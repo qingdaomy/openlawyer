@@ -51,6 +51,7 @@ final class AppState: ObservableObject {
     @Published var approvals: [Approval] = []
     @Published var events: [WorkEvent] = []
     @Published var douyinMetrics: DouyinMetricsSummary?
+    @Published var platformMetrics: [String: HubMetricSnapshot] = [:]
     @Published var production: ProductionState?
     private var productionTimer: Timer?
     @Published var runs: [GenerationRun] = []
@@ -120,10 +121,17 @@ final class AppState: ObservableObject {
         Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshPlatformSessions() }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            self?.collectSocialMetrics()
+        }
+        Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.collectSocialMetrics() }
+        }
 
         Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.douyinMetrics = DouyinMetricsStore.load()
+                self?.platformMetrics = SocialMetricsStore.load()
             }
         }
 
@@ -143,6 +151,19 @@ final class AppState: ObservableObject {
     }
 
     // MARK: - Hub
+
+    func collectSocialMetrics() {
+        Task {
+            let ok = await Task.detached(priority: .utility) {
+                SocialMetricsCollector.collect()
+            }.value
+            await MainActor.run {
+                self.platformMetrics = SocialMetricsStore.load()
+                self.douyinMetrics = DouyinMetricsStore.load()
+                if ok { self.showToast("新媒体数据已更新") }
+            }
+        }
+    }
 
     func refreshPlatformSessions() {
         guard !platformChecking else { return }
@@ -313,6 +334,7 @@ final class AppState: ObservableObject {
         approvals = (try? store.approvals()) ?? []
         events = (try? store.events()) ?? []
         douyinMetrics = DouyinMetricsStore.load()
+        platformMetrics = SocialMetricsStore.load()
         runs = (try? store.runs()) ?? []
         messages = (try? store.messages()) ?? []
         settings = (try? store.loadSettings()) ?? .default

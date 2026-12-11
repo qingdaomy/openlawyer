@@ -63,6 +63,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
     if (key === '--confirm') out.confirm = true;
+    else if (key === '--publish-only') out.publishOnly = true;
     else if (key === '--dry-run') out.dryRun = true;
     else if (key === '--check') out.check = true;
     else if (key.startsWith('--')) {
@@ -113,7 +114,11 @@ if (!context) {
 }
 
 let page = context.pages().find(p => p.url().includes(platform.match));
-if (args.video && platform.uploadURL && (!page || !page.url().includes('/content/upload'))) {
+const dedicatedCheck = args.check;
+if (dedicatedCheck) {
+  page = await context.newPage();
+  await page.goto(platform.creator, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+} else if (args.video && platform.uploadURL && (!page || !page.url().includes('/content/upload'))) {
   page = await context.newPage();
   await page.goto(platform.uploadURL, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
 } else if (!page) {
@@ -152,6 +157,69 @@ if (args.check) {
     loggedIn,
     reason: loggedIn ? 'ok' : (looksLoggedOut ? 'login_required' : 'creator_ui_not_ready')
   }, null, 2));
+  if (dedicatedCheck) await page.close().catch(() => {});
+  process.exit(0);
+}
+
+async function clickPublishButton() {
+  for (const frame of page.frames()) {
+    for (const name of platform.publishNames) {
+      const button = frame.getByRole('button', { name, exact: true }).last();
+      if (await button.count().catch(() => 0)) {
+        await button.click({ timeout: 5000 }).catch(() => {});
+        return true;
+      }
+    }
+  }
+  // 小红书等平台把按钮放在 closed shadow DOM 里，用 CDP 穿透点击。
+  try {
+    const client = await context.newCDPSession(page);
+    await client.send('DOM.enable');
+    const doc = await client.send('DOM.getDocument', { depth: -1, pierce: true });
+    let target = null;
+    function walk(node) {
+      if (!node || target) return;
+      if (node.nodeName === 'BUTTON') {
+        const text = (node.children || [])
+          .filter(c => c.nodeType === 3)
+          .map(c => c.nodeValue || '')
+          .join('')
+          .trim();
+        if (platform.publishNames.includes(text)) { target = node; return; }
+      }
+      if (node.shadowRoots) node.shadowRoots.forEach(walk);
+      if (node.children) node.children.forEach(walk);
+    }
+    walk(doc.root);
+    if (!target) return false;
+    const resolved = await client.send('DOM.resolveNode', { nodeId: target.nodeId });
+    await client.send('Runtime.callFunctionOn', {
+      objectId: resolved.object.objectId,
+      functionDeclaration: 'function(){ this.click(); }',
+      returnByValue: true
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+if (args.publishOnly) {
+  const clicked = await clickPublishButton();
+  if (!clicked) {
+    console.error(JSON.stringify({ ok: false, error: 'publish_button_not_found', url: page.url() }));
+    process.exit(6);
+  }
+  await page.waitForTimeout(2500);
+  for (const text of ['确认发布', '确定', '继续发布', '确认发表']) {
+    const button = page.getByText(text, { exact: true }).first();
+    if (await button.count().catch(() => 0)) {
+      await button.click({ timeout: 1500 }).catch(() => {});
+    }
+  }
+  await page.waitForTimeout(7000);
+  await page.screenshot({ path: `/tmp/openlawyer-${args.platform}-published.png`, fullPage: false }).catch(() => {});
+  console.log(JSON.stringify({ ok: true, mode: 'published_only', platform: args.platform, url: page.url() }));
   process.exit(0);
 }
 

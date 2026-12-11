@@ -87,19 +87,21 @@ struct ContentHubViewContent: View {
     }
 
     private var dataSection: some View {
-        let metrics = app.douyinMetrics
-        let isDouyin = dataPlatform == .douyin
-        let collect = metrics?.latest.items.reduce(0) { $0 + $1.stats.collect_count } ?? 0
-        let share = metrics?.latest.items.reduce(0) { $0 + $1.stats.share_count } ?? 0
+        let snapshot = app.platformMetrics[dataPlatform.rawValue]
+        let plays = snapshot?.items.reduce(0) { $0 + $1.stats.play_count }
+        let comments = snapshot?.items.reduce(0) { $0 + $1.stats.comment_count }
+        let likes = snapshot?.items.reduce(0) { $0 + $1.stats.digg_count }
+        let collect = snapshot?.items.reduce(0) { $0 + $1.stats.collect_count }
+        let share = snapshot?.items.reduce(0) { $0 + $1.stats.share_count }
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Text("平台数据")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                Text(isDouyin && metrics != nil ? "已采集" : "暂无数据")
+                Text(snapshot == nil ? "暂无数据" : "已采集")
                     .font(.mono(8))
-                    .foregroundStyle(isDouyin && metrics != nil ? Theme.green : Theme.muted)
+                    .foregroundStyle(snapshot == nil ? Theme.muted : Theme.green)
                 Spacer()
                 ForEach(PlatformTarget.allCases) { platform in
                     Button {
@@ -128,15 +130,15 @@ struct ContentHubViewContent: View {
             }
 
             HStack(spacing: 10) {
-                dataMetric("播放", isDouyin ? "\(metrics?.totalPlays ?? 0)" : "--", tint: Theme.accent)
-                dataMetric("评论", isDouyin ? "\(metrics?.totalComments ?? 0)" : "--", tint: Theme.teal)
-                dataMetric("点赞", isDouyin ? "\(metrics?.totalLikes ?? 0)" : "--", tint: Theme.red)
-                dataMetric("收藏", isDouyin ? "\(collect)" : "--", tint: Theme.purple)
-                dataMetric("分享", isDouyin ? "\(share)" : "--", tint: Theme.green)
+                dataMetric("播放", plays.map(String.init) ?? "--", tint: Theme.accent)
+                dataMetric("评论", comments.map(String.init) ?? "--", tint: Theme.teal)
+                dataMetric("点赞", likes.map(String.init) ?? "--", tint: Theme.red)
+                dataMetric("收藏", collect.map(String.init) ?? "--", tint: Theme.purple)
+                dataMetric("分享", share.map(String.init) ?? "--", tint: Theme.green)
             }
 
-            if !isDouyin {
-                Text("\(dataPlatform.name)账号尚未采集到数据，登录并校准后自动显示。")
+            if snapshot == nil {
+                Text("\(dataPlatform.name)还没有采集到数据。登录后等待下一轮采集。")
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.muted)
             }
