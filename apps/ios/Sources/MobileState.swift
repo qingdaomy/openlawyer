@@ -32,6 +32,7 @@ final class MobileState: ObservableObject {
     @Published var teamConfigured = false
     @Published var contractTemplates: [HubContractTemplate] = []
     @Published var contractsLoading = false
+    @Published var socialMetrics: SocialMetricsPayload?
 
     let store: Store
     let orchestrator: Orchestrator
@@ -69,6 +70,16 @@ final class MobileState: ObservableObject {
             }
         } catch {
             await MainActor.run { contractsLoading = false }
+        }
+    }
+
+    func loadMetrics() async {
+        guard let client = hubClient else { return }
+        do {
+            let payload = try await client.socialMetrics()
+            await MainActor.run { socialMetrics = payload }
+        } catch {
+            // 数据采集尚未产生快照时保持为空
         }
     }
 
@@ -330,6 +341,7 @@ final class MobileState: ObservableObject {
                 self.hubConnected = true
                 self.hubStatus = "已连接 · \(payload.assistants.count) 位助理"
                 await self.loadContracts()
+                await self.loadMetrics()
                 self.show(ToastText: "已连接 Mac")
             } catch {
                 self.hubConnected = false

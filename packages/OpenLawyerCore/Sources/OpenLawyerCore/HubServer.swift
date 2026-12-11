@@ -146,6 +146,42 @@ public struct ContractSendRequest: Codable, Sendable {
     }
 }
 
+public struct HubMetricStats: Codable, Sendable {
+    public let play_count: Int
+    public let comment_count: Int
+    public let digg_count: Int
+    public let share_count: Int
+    public let collect_count: Int
+}
+
+public struct HubMetricItem: Codable, Sendable, Identifiable {
+    public let aweme_id: String
+    public let desc: String
+    public let create_time: Double
+    public let stats: HubMetricStats
+    public var id: String { aweme_id }
+}
+
+public struct HubMetricSnapshot: Codable, Sendable {
+    public let ts: Double
+    public let items: [HubMetricItem]
+}
+
+public struct HubMetricsFile: Codable, Sendable {
+    public let snapshots: [HubMetricSnapshot]
+}
+
+public struct SocialMetricsPayload: Codable, Sendable {
+    public let latest: HubMetricSnapshot?
+    public let previous: HubMetricSnapshot?
+    public let platforms: [SocialBinding]
+    public init(latest: HubMetricSnapshot?, previous: HubMetricSnapshot?, platforms: [SocialBinding]) {
+        self.latest = latest
+        self.previous = previous
+        self.platforms = platforms
+    }
+}
+
 public struct ClientActivitiesPayload: Codable, Sendable {
     public let activities: [ClientActivity]
     public init(activities: [ClientActivity]) {
@@ -379,6 +415,23 @@ public final class HubServer {
                 settings: safeSettings
             )
             respondEncodable(connection, status: 200, value: payload)
+
+        case ("GET", "/api/metrics"):
+            let file = NSHomeDirectory() + "/Library/Application Support/OpenLawyer/douyin-metrics.json"
+            var latest: HubMetricSnapshot?
+            var previous: HubMetricSnapshot?
+            if let data = FileManager.default.contents(atPath: file),
+               let decoded = try? JSONDecoder().decode(HubMetricsFile.self, from: data) {
+                latest = decoded.snapshots.last
+                previous = decoded.snapshots.dropLast().last
+            }
+            var platforms: [SocialBinding] = []
+            if let data = UserDefaults.standard.data(forKey: "openlawyer.social_bindings"),
+               let bindings = try? JSONDecoder().decode([String: SocialBinding].self, from: data) {
+                platforms = Array(bindings.values)
+            }
+            respondEncodable(connection, status: 200,
+                             value: SocialMetricsPayload(latest: latest, previous: previous, platforms: platforms))
 
         case ("GET", "/api/activities"):
             let contactId = request.query["contactId"] ?? ""

@@ -96,6 +96,10 @@ public struct HubClient: Sendable {
         try await post("/api/settings", body: settings, as: AppSettings.self)
     }
 
+    public func socialMetrics() async throws -> SocialMetricsPayload {
+        try await get("/api/metrics", as: SocialMetricsPayload.self)
+    }
+
     public func activities(contactId: String) async throws -> [ClientActivity] {
         guard var components = URLComponents(
             url: baseURL.appendingPathComponent("api/activities"),

@@ -20,6 +20,16 @@ struct MobileDashboard: View {
         }.count
     }
 
+    private var totalPlays: Int {
+        state.socialMetrics?.latest?.items.reduce(0) { $0 + $1.stats.play_count } ?? 0
+    }
+    private var totalLikes: Int {
+        state.socialMetrics?.latest?.items.reduce(0) { $0 + $1.stats.digg_count } ?? 0
+    }
+    private var totalComments: Int {
+        state.socialMetrics?.latest?.items.reduce(0) { $0 + $1.stats.comment_count } ?? 0
+    }
+
     private var briefSections: [BriefSection] {
         let entryKinds: Set<String> = ["schedule", "approval", "lead"]
         let entryTitles: Set<String> = ["今日日程", "待你审批", "客户与线索"]
@@ -32,7 +42,7 @@ struct MobileDashboard: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("今天先处理这三件事")
+                    Text("今日工作入口")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(MTheme.text)
 
@@ -79,6 +89,22 @@ struct MobileDashboard: View {
                             )
                         }
                         .buttonStyle(.plain)
+
+                        NavigationLink {
+                            MobileSocialMetrics()
+                                .environmentObject(state)
+                        } label: {
+                            DashboardEntryCard(
+                                symbol: "chart.bar.xaxis",
+                                tint: MTheme.accent,
+                                title: "新媒体数据",
+                                detail: state.socialMetrics?.latest == nil
+                                    ? "等待 Mac 采集抖音数据"
+                                    : "\(totalPlays) 播放 · \(totalLikes) 赞 · \(totalComments) 评论",
+                                badge: "抖音"
+                            )
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     if !briefSections.isEmpty {
@@ -105,6 +131,7 @@ struct MobileDashboard: View {
             .refreshable { await refresh() }
             .navigationTitle("工作台")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear { Task { await state.loadMetrics() } }
             .sheet(item: $selectedSection) { section in
                 BriefDetailSheet(section: section)
                     .environmentObject(state)
