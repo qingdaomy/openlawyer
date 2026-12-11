@@ -175,10 +175,18 @@ public struct SocialMetricsPayload: Codable, Sendable {
     public let latest: HubMetricSnapshot?
     public let previous: HubMetricSnapshot?
     public let platforms: [SocialBinding]
-    public init(latest: HubMetricSnapshot?, previous: HubMetricSnapshot?, platforms: [SocialBinding]) {
+    /// 预留：后续视频号、小红书、快手的采集快照按平台 key 返回。
+    public let byPlatform: [String: HubMetricSnapshot]?
+    public init(
+        latest: HubMetricSnapshot?,
+        previous: HubMetricSnapshot?,
+        platforms: [SocialBinding],
+        byPlatform: [String: HubMetricSnapshot]? = nil
+    ) {
         self.latest = latest
         self.previous = previous
         self.platforms = platforms
+        self.byPlatform = byPlatform
     }
 }
 
@@ -431,7 +439,12 @@ public final class HubServer {
                 platforms = Array(bindings.values)
             }
             respondEncodable(connection, status: 200,
-                             value: SocialMetricsPayload(latest: latest, previous: previous, platforms: platforms))
+                             value: SocialMetricsPayload(
+                                latest: latest,
+                                previous: previous,
+                                platforms: platforms,
+                                byPlatform: latest.map { ["douyin": $0] }
+                             ))
 
         case ("GET", "/api/activities"):
             let contactId = request.query["contactId"] ?? ""
