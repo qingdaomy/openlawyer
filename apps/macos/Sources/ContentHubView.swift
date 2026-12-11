@@ -34,7 +34,9 @@ struct ContentHubViewContent: View {
 
     private var lastVideoMessage: ChatMessage? {
         app.messages.last {
-            Calendar.current.isDateInToday($0.createdAt) && $0.mediaKind == "video"
+            Calendar.current.isDateInToday($0.createdAt)
+                && $0.mediaKind == "video"
+                && $0.text.contains("请审片")
         }
     }
 
@@ -419,9 +421,9 @@ struct ContentHubViewContent: View {
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(app.isThinking)
 
-                Button("预览图文") { app.previewMedia(kind: "image") }
+                Button("查看图文") { app.previewMedia(kind: "image") }
                     .buttonStyle(GhostButtonStyle())
-                Button("预览成片") { app.previewMedia(kind: "video") }
+                Button("查看成片") { app.previewMedia(kind: "video") }
                     .buttonStyle(GhostButtonStyle())
             }
 

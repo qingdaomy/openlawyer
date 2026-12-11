@@ -586,12 +586,20 @@ final class AppState: ObservableObject {
     }
 
     private func productionScript() -> String {
-        let last = messages.last(where: { $0.role == "assistant" })?.text ?? ""
-        if let start = last.range(of: "逐字稿"),
-           let end = last.range(of: "分镜", range: start.upperBound..<last.endIndex) {
-            return String(last[start.upperBound..<end.lowerBound])
+        let candidates = messages.filter {
+            $0.role == "assistant"
+                && $0.assistantId == "content"
+                && Calendar.current.isDateInToday($0.createdAt)
+        }.suffix(12)
+        let last = candidates.max { $0.text.count < $1.text.count }?.text ?? ""
+        if let left = last.range(of: "“"),
+           let right = last.range(of: "”", range: left.upperBound..<last.endIndex) {
+            return String(last[left.upperBound..<right.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return String(last.replacingOccurrences(of: "\n", with: " ").prefix(800))
+        return String(last
+            .replacingOccurrences(of: "\n", with: " ")
+            .prefix(800))
     }
 
     private func updateContentTask(_ task: String) {
@@ -876,29 +884,17 @@ final class AppState: ObservableObject {
     }
 
     func previewMedia(kind: String) {
-        let path: String
-        if kind == "video" {
-            path = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Desktop/Transformer-30s.mp4").path
-        } else {
-            path = "/tmp/transformer_slides/slide0.png"
+        let candidates = messages.filter {
+            $0.mediaKind == kind
+                && (kind != "video" || $0.text.contains("请审片"))
         }
-
-        guard FileManager.default.fileExists(atPath: path) else {
-            showToast("示例文件还没有生成")
+        guard let message = candidates.last,
+              let path = message.mediaPath,
+              FileManager.default.fileExists(atPath: path) else {
+            showToast(kind == "video" ? "还没有生成成片" : "还没有生成图文封面")
             return
         }
-
-        let message = ChatMessage(
-            role: "assistant",
-            assistantId: "content",
-            text: kind == "video" ? "这是刚才生成的成片，可以直接在对话里预览。" : "这是生成的图文封面，可以直接预览。",
-            mediaPath: path,
-            mediaKind: kind,
-            threadId: "group"
-        )
-        appendAssistantMessage(message)
-        openChat(threadId: "group")
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
     }
 
     // MARK: - Settings
