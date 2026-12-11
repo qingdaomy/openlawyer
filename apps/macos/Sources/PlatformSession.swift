@@ -11,25 +11,12 @@ struct PlatformSession: Codable {
 
 enum PlatformSessionChecker {
     static func check(_ target: PlatformTarget) async -> PlatformSession {
-        if target == .douyin {
-            let status = DouyinOfficialCLI.status()
-            let hasBinding = SocialBindingStore.all()["douyin"] != nil
-            let loggedIn = status.loggedIn || hasBinding
-            return PlatformSession(
-                platform: target,
-                loggedIn: loggedIn,
-                reason: loggedIn ? "ok" : "login_required",
-                url: "creator.douyin.com",
-                checkedAt: Date()
-            )
-        }
-
         guard let key = target.adapterKey else {
             return PlatformSession(platform: target, loggedIn: false,
                                    reason: "adapter_missing", url: "", checkedAt: Date())
         }
 
-        return await withCheckedContinuation { continuation in
+        let browser = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let result = PlatformAdapter.run(arguments: ["--platform", key, "--check"])
                 var loggedIn = false
@@ -52,6 +39,22 @@ enum PlatformSessionChecker {
                 ))
             }
         }
+
+        if target == .douyin {
+            let official = DouyinOfficialCLI.status()
+            if official.loggedIn {
+                return PlatformSession(platform: target, loggedIn: true,
+                                       reason: "official_ok", url: browser.url,
+                                       checkedAt: Date())
+            }
+            if browser.loggedIn {
+                return browser
+            }
+            return PlatformSession(platform: target, loggedIn: false,
+                                   reason: browser.reason == "ok" ? "login_required" : browser.reason,
+                                   url: browser.url, checkedAt: Date())
+        }
+        return browser
     }
 
     static func checkAll() async -> [String: PlatformSession] {

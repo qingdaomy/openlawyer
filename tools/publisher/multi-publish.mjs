@@ -10,6 +10,17 @@ import { chromium } from 'playwright-core';
 import fs from 'fs';
 
 const configs = {
+  douyin: {
+    name: '抖音',
+    creator: 'https://creator.douyin.com/creator-micro/content/upload',
+    match: 'creator.douyin.com',
+    titleSelectors: ['input[placeholder*="填写作品标题"]', 'input[placeholder*="标题"]'],
+    descSelectors: ['div[contenteditable="true"]', 'textarea[placeholder*="简介"]'],
+    publishNames: ['发布'],
+    loginHints: ['扫码登录', '登录后发布', '验证码登录'],
+    sessionCookies: ['sessionid', 'sessionid_ss', 'sid_tt', 'passport_csrf_token'],
+    requireCreatorUI: false
+  },
   xiaohongshu: {
     name: '小红书',
     creator: 'https://creator.xiaohongshu.com/publish/publish?source=official',
@@ -120,7 +131,8 @@ const cookies = await context.cookies(url).catch(() => []);
 const hasSessionCookie = platform.sessionCookies.some(name => cookies.some(c => c.name === name));
 const fileInputCount = await page.locator('input[type="file"]').count().catch(() => 0);
 const hasCreatorUI = fileInputCount > 0;
-const loggedIn = !looksLoggedOut && hasCreatorUI && hasSessionCookie;
+const requireCreatorUI = platform.requireCreatorUI !== false;
+const loggedIn = !looksLoggedOut && hasSessionCookie && (!requireCreatorUI || hasCreatorUI);
 
 if (args.check) {
   console.log(JSON.stringify({

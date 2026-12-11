@@ -52,7 +52,7 @@ enum PlatformTarget: String, CaseIterable, Identifiable, Codable {
         case .wechat: return "wechat"
         case .xiaohongshu: return "xiaohongshu"
         case .kuaishou: return "kuaishou"
-        case .douyin: return nil
+        case .douyin: return "douyin"
         }
     }
 }
