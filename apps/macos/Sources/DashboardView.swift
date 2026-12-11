@@ -60,7 +60,7 @@ struct DashboardView: View {
                     .buttonStyle(.plain)
                 }
 
-                douyinCard
+                socialDataCard
 
                 if let brief = app.brief {
                     LazyVGrid(
@@ -95,56 +95,91 @@ struct DashboardView: View {
         }
     }
 
-    private var douyinCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var socialDataCard: some View {
+        let bindings = SocialBindingStore.all()
+        let metrics = app.douyinMetrics
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text("抖音数据")
+                Text("新媒体数据")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                Text("每小时更新")
+                Text("\(bindings.count) / 4 已绑定")
                     .font(.mono(10))
-                    .foregroundStyle(Theme.muted)
+                    .foregroundStyle(bindings.count == 4 ? Theme.green : Theme.amber)
                 Spacer()
-                if let metrics = app.douyinMetrics {
-                    Text(metrics.updatedAt.formatted(date: .omitted, time: .shortened))
-                        .font(.mono(9))
+                if let metrics {
+                    Text("抖音更新 \(metrics.updatedAt.formatted(date: .omitted, time: .shortened))")
+                        .font(.mono(10))
                         .foregroundStyle(Theme.muted)
                 }
-                Button {
-                    app.douyinMetrics = DouyinMetricsStore.load()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10, weight: .medium))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Theme.secondary)
+                Button("查看详情") { app.section = .content }
+                    .buttonStyle(GhostButtonStyle())
             }
 
-            if let metrics = app.douyinMetrics {
-                HStack(spacing: 28) {
-                    metricBlock("播放", "\(metrics.totalPlays)", delta: metrics.playDelta)
-                    metricBlock("评论", "\(metrics.totalComments)", delta: nil)
-                    metricBlock("点赞", "\(metrics.totalLikes)", delta: nil)
-                    Spacer()
+            HStack(spacing: 10) {
+                ForEach(PlatformTarget.allCases) { platform in
+                    platformDataTile(platform, metrics: metrics, bindings: bindings)
                 }
-
-                if let top = metrics.topVideo, !top.desc.isEmpty {
-                    Text("最高播放作品：\(top.desc)")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Theme.secondary)
-                        .lineLimit(2)
-                } else {
-                    Text("已发布作品 \(metrics.latest.items.count) 条")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Theme.secondary)
-                }
-            } else {
-                Text("还没有采集到数据。发布浏览器在线后，每小时自动更新。")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Theme.muted)
             }
         }
-        .panel()
+        .panel(padding: 16)
+    }
+
+    private func platformDataTile(
+        _ platform: PlatformTarget,
+        metrics: DouyinMetricsSummary?,
+        bindings: [String: SocialBinding]
+    ) -> some View {
+        let bound = bindings[platform.rawValue] != nil
+        let session = app.platformSessions[platform.rawValue]
+        let isDouyin = platform == .douyin
+        let plays = isDouyin ? metrics?.totalPlays : nil
+        let comments = isDouyin ? metrics?.totalComments : nil
+        let likes = isDouyin ? metrics?.totalLikes : nil
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: platform.symbol)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(bound ? platform.tint : Theme.muted)
+                Text(platform.name)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                Circle()
+                    .fill(session?.loggedIn == true ? Theme.green : (bound ? Theme.amber : Theme.muted))
+                    .frame(width: 6, height: 6)
+            }
+
+            HStack(spacing: 10) {
+                miniMetric("播放", plays)
+                miniMetric("评论", comments)
+                miniMetric("点赞", likes)
+            }
+
+            Text(isDouyin ? (metrics == nil ? "等待采集" : "已采集") : "待采集")
+                .font(.mono(8))
+                .foregroundStyle(isDouyin && metrics != nil ? Theme.green : Theme.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Theme.panelAlt)
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(bound ? platform.tint.opacity(0.25) : Theme.border, lineWidth: 1)
+        )
+    }
+
+    private func miniMetric(_ label: String, _ value: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(value.map(String.init) ?? "--")
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .foregroundStyle(value == nil ? Theme.muted : Theme.text)
+            Text(label)
+                .font(.mono(8))
+                .foregroundStyle(Theme.muted)
+        }
     }
 
     private func metricBlock(_ label: String, _ value: String, delta: Int?) -> some View {
