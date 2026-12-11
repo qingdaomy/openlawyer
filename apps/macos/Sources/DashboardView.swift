@@ -285,6 +285,9 @@ struct ApprovalRow: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.secondary)
                     .lineSpacing(4)
+                Text("完成时间：\(approval.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.mono(9))
+                    .foregroundStyle(Theme.muted)
             }
 
             Spacer(minLength: 8)

@@ -33,6 +33,9 @@ final class MobileState: ObservableObject {
     @Published var contractTemplates: [HubContractTemplate] = []
     @Published var contractsLoading = false
     @Published var socialMetrics: SocialMetricsPayload?
+    @Published var unreadThreads: Set<String> = []
+    private var knownMessageIDs: Set<String> = []
+    private var didLoadMessages = false
 
     let store: Store
     let orchestrator: Orchestrator
@@ -99,12 +102,13 @@ final class MobileState: ObservableObject {
     var pending: [Approval] { approvals.filter(\.isPending) }
 
     var threadMessages: [ChatMessage] {
-        messages.filter { $0.threadId == "group" }
+        messages.filter { $0.threadId == chatThread }
     }
 
     func openChat(threadId: String) {
-        chatThread = "group"
+        chatThread = threadId
         tab = .chat
+        unreadThreads.remove(threadId)
     }
 
     var lastWork: (assistant: Assistant?, message: ChatMessage)? {
@@ -131,7 +135,7 @@ final class MobileState: ObservableObject {
         let display = imageData == nil ? prompt : "\(prompt) [图片]"
         let base64 = imageData?.base64EncodedString()
         let mime = "image/jpeg"
-        let thread = "group"
+        let thread = chatThread
 
         if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
             let messageId = UUID().uuidString
@@ -152,8 +156,13 @@ final class MobileState: ObservableObject {
                         id: response.messageId,
                         role: "assistant",
                         assistantId: response.assistantId,
-                        text: response.text
+                        text: response.text,
+                        threadId: thread
                     ))
+                    self.knownMessageIDs.insert(response.messageId)
+                    if self.tab != .chat || self.chatThread != thread {
+                        self.unreadThreads.insert(thread)
+                    }
                     self.isThinking = false
                 } catch {
                     self.isThinking = false
@@ -162,7 +171,8 @@ final class MobileState: ObservableObject {
                     self.messages.append(ChatMessage(
                         role: "assistant",
                         assistantId: "chief",
-                        text: "Hub 连接中断，消息没有送达。请检查 Mac 是否在线后重连。"
+                        text: "Hub 连接中断，消息没有送达。请检查 Mac 是否在线后重连。",
+                        threadId: thread
                     ))
                 }
             }
@@ -403,7 +413,18 @@ final class MobileState: ObservableObject {
         approvals = payload.approvals
         events = payload.events
         brief = payload.brief
-        messages = payload.messages
+        let loaded = payload.messages
+        if didLoadMessages {
+            for message in loaded
+            where !knownMessageIDs.contains(message.id) && message.role == "assistant" {
+                if tab != .chat || chatThread != message.threadId {
+                    unreadThreads.insert(message.threadId)
+                }
+            }
+        }
+        knownMessageIDs = Set(loaded.map(\.id))
+        didLoadMessages = true
+        messages = loaded
         settings.lawyerName = payload.settings.lawyerName
         settings.firmName = payload.settings.firmName
         settings.autoPublish = payload.settings.autoPublish

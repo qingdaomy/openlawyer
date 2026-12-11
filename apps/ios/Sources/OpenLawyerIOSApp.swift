@@ -26,6 +26,7 @@ struct MobileRootView: View {
                 MobileTeam()
                     .tabItem { Label("对话", systemImage: "person.3") }
                     .tag(MobileTab.chat)
+                    .badge(state.unreadThreads.isEmpty ? 0 : state.unreadThreads.count)
 
                 MobileClients()
                     .tabItem { Label("客户", systemImage: "person.2") }

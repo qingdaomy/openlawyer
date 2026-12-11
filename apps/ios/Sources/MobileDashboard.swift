@@ -267,6 +267,9 @@ struct MobileApprovalsList: View {
                         .foregroundStyle(MTheme.secondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
+                    Text("完成时间：\(approval.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.mono(9))
+                        .foregroundStyle(MTheme.muted)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right")
@@ -308,7 +311,7 @@ struct ApprovalDetailSheet: View {
                             .background(Capsule().fill(MTheme.amber.opacity(0.14)))
                             .foregroundStyle(MTheme.amber)
                         Spacer()
-                        Text(approval.createdAt.formatted(date: .abbreviated, time: .shortened))
+                        Text("完成时间：\(approval.createdAt.formatted(date: .abbreviated, time: .shortened))")
                             .font(.mono(9))
                             .foregroundStyle(MTheme.muted)
                     }

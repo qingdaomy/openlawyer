@@ -28,7 +28,13 @@ struct MobileTeam: View {
                     }
 
                     ForEach(state.assistants) { assistant in
-                        assistantCard(assistant)
+                        NavigationLink {
+                            MobileChat(assistant: assistant)
+                                .environmentObject(state)
+                        } label: {
+                            assistantCard(assistant)
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     settingsEntry
@@ -106,6 +112,9 @@ struct MobileTeam: View {
                     .foregroundStyle(MTheme.muted)
             }
             Spacer()
+            if state.unreadThreads.contains("group") {
+                Circle().fill(MTheme.red).frame(width: 7, height: 7)
+            }
             Image(systemName: "chevron.right")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(MTheme.muted)
@@ -160,6 +169,9 @@ struct MobileTeam: View {
                         Text(assistant.name)
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(MTheme.text)
+                        if state.unreadThreads.contains(assistant.id) {
+                            Circle().fill(MTheme.red).frame(width: 7, height: 7)
+                        }
                         Text("AI")
                             .font(.mono(8))
                             .foregroundStyle(MTheme.muted)
