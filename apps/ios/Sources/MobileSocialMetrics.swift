@@ -86,9 +86,9 @@ struct MobileSocialMetrics: View {
                             Image(systemName: platform.symbol)
                             Text(platform.name)
                             if platform.id != "douyin" {
-                                Text("规划中")
+                                Text(isBound(platform.id) ? "待采集" : "待登录")
                                     .font(.mono(7))
-                                    .opacity(0.7)
+                                    .opacity(0.75)
                             }
                         }
                         .font(.system(size: 11, weight: .medium))
@@ -178,20 +178,25 @@ struct MobileSocialMetrics: View {
                     Text(current.name)
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(MTheme.text)
-                    Text(bound ? "账号已绑定 · 等待首次采集" : "账号未绑定")
+                    Text(bound ? "发布已接入 · 数据待采集" : "发布已接入 · 等待你登录验证")
                         .font(.mono(9))
-                        .foregroundStyle(bound ? MTheme.green : MTheme.amber)
+                        .foregroundStyle(bound ? MTheme.amber : MTheme.accent)
                 }
                 Spacer()
-                Text("预留入口")
+                Text(bound ? "待采集" : "待登录")
                     .font(.mono(8))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(MTheme.border.opacity(0.5)))
-                    .foregroundStyle(MTheme.muted)
+                    .background(Capsule().fill((bound ? MTheme.amber : MTheme.accent).opacity(0.12)))
+                    .foregroundStyle(bound ? MTheme.amber : MTheme.accent)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .mCard()
+
+            HStack(spacing: 10) {
+                capability("发布", bound ? "已接入 · 待首次发布验证" : "已接入 · 待登录验证", tint: bound ? MTheme.amber : MTheme.green)
+                capability("数据", "待接入", tint: MTheme.muted)
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("计划展示的指标")
@@ -240,6 +245,22 @@ struct MobileSocialMetrics: View {
         }
     }
 
+    private func capability(_ label: String, _ value: String, tint: Color) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .font(.mono(9))
+                .foregroundStyle(MTheme.muted)
+            Text(value)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(tint)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(MTheme.panel)
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
     private func step(_ index: Int, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 7) {
             Text("\(index)")
@@ -276,9 +297,9 @@ struct MobileSocialMetrics: View {
                             .font(.system(size: 11.5))
                             .foregroundStyle(MTheme.text)
                         Spacer()
-                        Text(platform.id == "douyin" ? "数据已接入" : (isBound(platform.id) ? "待采集" : "未绑定"))
+                        Text(platform.id == "douyin" ? "数据已接入" : (isBound(platform.id) ? "发布已接 · 数据待接" : "待登录验证"))
                             .font(.mono(9))
-                            .foregroundStyle(platform.id == "douyin" ? MTheme.green : (isBound(platform.id) ? MTheme.amber : MTheme.muted))
+                            .foregroundStyle(platform.id == "douyin" ? MTheme.green : (isBound(platform.id) ? MTheme.amber : MTheme.accent))
                         Image(systemName: "chevron.right")
                             .font(.system(size: 8, weight: .semibold))
                             .foregroundStyle(MTheme.muted)
