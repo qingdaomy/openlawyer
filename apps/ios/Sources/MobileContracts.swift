@@ -21,7 +21,7 @@ struct MobileContracts: View {
             VStack(alignment: .leading, spacing: 12) {
                     if !state.hubConnected {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("未连接 Mac Hub")
+                            Text("未连接 Mac")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(MTheme.text)
                             Text("合同配方和远程生成需要 Mac 在线。请到设置重新连接。")

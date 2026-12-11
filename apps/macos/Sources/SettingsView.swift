@@ -176,7 +176,7 @@ struct SettingsView: View {
                 HStack(spacing: 10) {
                     Button("测试连接") { app.testModel() }
                         .buttonStyle(GhostButtonStyle())
-                    Text(app.settings.apiKey.isEmpty ? "未配置 Key · 当前使用本地演示回复" : "已配置 · 敏感文书仍建议使用本地模型")
+                    Text(app.settings.apiKey.isEmpty ? "未配置 Key" : "已配置")
                         .font(.system(size: 10))
                         .foregroundStyle(app.settings.apiKey.isEmpty ? Theme.amber : Theme.muted)
                     Spacer()

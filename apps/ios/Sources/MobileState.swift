@@ -326,7 +326,7 @@ final class MobileState: ObservableObject {
         guard let client = HubClient(baseURL: hubURL, token: hubToken, timeout: 10) else {
             hubConnected = false
             hubStatus = "未连接"
-            hubError = "Hub 地址格式不正确。请扫码，或手动填写完整地址。"
+            hubError = "Hub 地址格式不正确。请重新配对，或手动填写完整地址。"
             return
         }
         hubStatus = "连接中…"

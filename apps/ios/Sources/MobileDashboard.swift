@@ -332,7 +332,7 @@ struct ApprovalDetailSheet: View {
                             .font(.mono(9))
                             .foregroundStyle(MTheme.green)
                     } else {
-                        Text("当前为本地模式，决定只写入本机")
+                        Text("未连接 Mac，决定仅保存在本机")
                             .font(.mono(9))
                             .foregroundStyle(MTheme.muted)
                     }

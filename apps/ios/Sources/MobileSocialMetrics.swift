@@ -231,7 +231,7 @@ struct MobileSocialMetrics: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .mCard(padding: 12)
 
-            Text("没有数据时显示 --，不使用演示数字填充。")
+            Text("没有数据时显示 --。")
                 .font(.system(size: 9.5))
                 .foregroundStyle(MTheme.muted)
         }

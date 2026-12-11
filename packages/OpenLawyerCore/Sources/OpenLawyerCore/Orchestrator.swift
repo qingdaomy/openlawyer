@@ -52,7 +52,7 @@ public final class Orchestrator {
         let fallback = assistant(for: text)
         let settings = (try? store.loadSettings()) ?? .default
         guard !settings.apiKey.isEmpty else {
-            return (fallback, mockReply(for: fallback, text: text, note: nil))
+            return (fallback, modelError(nil))
         }
 
         if let recipe = parseContractRecipe(text) {
@@ -81,7 +81,7 @@ public final class Orchestrator {
                 )
                 return (document, reply)
             } catch {
-                return (document, mockReply(for: document, text: text, note: error.localizedDescription))
+                return (document, modelError(error.localizedDescription))
             }
         }
 
@@ -109,7 +109,7 @@ public final class Orchestrator {
                 )
                 return (preferred, reply)
             } catch {
-                return (preferred, mockReply(for: preferred, text: text, note: error.localizedDescription))
+                return (preferred, modelError(error.localizedDescription))
             }
         }
 
@@ -127,7 +127,7 @@ public final class Orchestrator {
             let assistant = all.first { $0.roleKey == parsed.roleKey } ?? fallback
             return (assistant, parsed.reply)
         } catch {
-            return (fallback, mockReply(for: fallback, text: text, note: error.localizedDescription))
+            return (fallback, modelError(error.localizedDescription))
         }
     }
 
@@ -283,83 +283,11 @@ public final class Orchestrator {
         """
     }
 
-    private func mockReply(for assistant: Assistant, text: String, note: String?) -> String {
-        let pending = (try? store.pendingApprovalCount()) ?? 0
-        let contacts = (try? store.contacts()) ?? []
-        let recipes = (try? store.recipes()) ?? []
-
-        let prefix = note.map { "（模型未连接：\($0) 以下为本地演示回复）\n\n" } ?? ""
-
-        switch assistant.roleKey {
-        case "content":
-            return prefix + """
-            我按你的执业方向筛了 3 个选题，都满足「60 秒能讲清一个观点」：
-
-            1. 公司调岗降薪，员工能不能拒绝？
-               角度：劳动合同变更需协商一致 · 引用劳动合同法第 35 条
-            2. 离职时公司扣着年终奖，合法吗？
-               角度：年终奖性质与举证责任
-            3. 竞业限制补偿金低于当地标准，协议还有效吗？
-               角度：补偿标准与协议效力
-
-            你选一个，我 10 分钟内出口播稿与分镜。要我现在就出第 1 条吗？
-            """
-        case "client":
-            let names = contacts.prefix(3).map(\.name).joined(separator: "、")
-            return prefix + """
-            当前客户 \(contacts.count) 位：\(names.isEmpty ? "暂无" : names)。
-
-            待审批动作 \(pending) 条。我建议先处理「张伟 · 劳动仲裁材料」——
-            材料已齐，邮件草稿已生成，你确认后我立即发送。
-
-            另外李娜 3 天未回复，要不要我发一条面谈邀约？
-            """
-        case "document":
-            let names = recipes.map(\.name).joined(separator: "、")
-            return prefix + """
-            可用的交付配方：\(names.isEmpty ? "暂无" : names)。
-
-            你只要告诉我「给谁、什么事、什么诉求」，我就按对应配方出稿。
-            生成后我会做三项检查：当事人完整、金额一致、法条格式。
-
-            要现在出一份催收律师函吗？给我委托人和相对方即可。
-            """
-        case "schedule":
-            return prefix + """
-            今天建议这样安排：
-
-            09:30  客户面谈 · 张伟（劳动仲裁）
-            14:00  合同审查 · 陈氏餐饮
-            16:30  内容选题确认
-            18:30  日终总结
-
-            需要我把某一段挪开，或者加一个预约链接吗？
-            """
-        case "intel":
-            return prefix + """
-            今天与你方向相关的 3 条：
-
-            1. 最高法发布劳动争议司法解释（二）答记者问
-               影响：劳动方向 · 建议转成选题
-            2. 某地法院：外卖骑手劳动关系认定案一审宣判
-               影响：你的 1 位客户属于配送行业
-            3. 市场监管总局就直播带货新规征求意见
-               影响：可做客户提醒
-
-            要我把第 1 条转给内容助理做选题吗？
-            """
-        default:
-            return prefix + """
-            我理解你的意思是「\(text.prefix(40))」。
-
-            现在有 \(pending) 条待审批。我可以把它拆成三步：
-            1. 由对应助理出草稿
-            2. 给你预览与风险提示
-            3. 你确认后执行
-
-            你想让我先处理哪一件？
-            """
+    private func modelError(_ note: String?) -> String {
+        if let note, !note.isEmpty {
+            return "模型调用失败：\(note)"
         }
+        return "模型未配置，请先在设置中填写 API Key。"
     }
 
     // MARK: - Recipe execution
@@ -385,103 +313,10 @@ public final class Orchestrator {
             if let text = try? await llm.complete(settings: settings, system: system, user: user, temperature: 0.2) {
                 return (text, settings.model)
             }
+            return ("模型调用失败，请检查模型配置后重试。", "未生成")
         }
 
-        return (mockDocument(recipe: recipe, inputs: inputs), "本地演示")
-    }
-
-    private func mockDocument(recipe: Recipe, inputs: [String: String]) -> String {
-        func value(_ key: String, _ fallback: String) -> String {
-            let raw = inputs[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return raw.isEmpty ? fallback : raw
-        }
-
-        if recipe.name.contains("律师函") {
-            let client = value("client", "委托人")
-            let counterparty = value("counterparty", "相对方")
-            let facts = value("facts", "【待核实：基本事实】")
-            let amount = value("amount", "【待核实：金额】")
-            let deadline = value("deadline", "15 日")
-
-            return """
-            律师函
-
-            致：\(counterparty)
-
-            本所接受委托人 \(client) 的委托，就贵司拖欠款项事宜，现郑重函告如下：
-
-            一、基本事实
-            \(facts)
-
-            二、法律意见
-            根据《中华人民共和国民法典》第五百七十七条、第五百七十九条之规定，当事人一方未支付价款、报酬、租金、利息，或者不履行其他金钱债务的，对方可以请求其支付。贵司至今未履行付款义务，已构成违约，应承担继续履行及赔偿损失的责任。
-
-            三、函告要求
-            请贵司于收到本函之日起 \(deadline) 内，向委托人支付人民币 \(amount) 元。逾期未付，本所将根据委托人授权，依法采取诉讼、财产保全等进一步措施，由此产生的全部费用及后果由贵司承担。
-
-            本函不构成对任何权利的放弃。特此函告。
-
-            \(client) 委托代理人
-            某某律师事务所
-            \(Self.dateString())
-
-            【演示生成内容 · 正式使用前须由执业律师核对事实、金额与法条时效】
-            """
-        }
-
-        if recipe.name.contains("合同审查") {
-            let contract = value("contract", "【待核实：合同名称】")
-            let party = value("party", "委托方")
-            let focus = value("focus", "【待核实：重点关注条款】")
-
-            return """
-            合同审查意见
-
-            委托方：\(party)
-            审查对象：\(contract)
-
-            一、合同主体与效力
-            1. 签约主体资格需核验营业执照与授权文件。【待核实】
-            2. 合同签署页应加盖公章或合同专用章，并注明签署日期。
-
-            二、核心条款风险
-            1. 履行期限与付款节点表述不清，建议明确「验收合格后 X 个工作日内支付」。
-            2. 违约责任不对等，建议增加逾期付款违约金条款（日万分之五，上限合同总价 20%）。
-            3. 单方解除权范围过宽，建议限缩为「根本违约且经催告后仍未履行」。
-
-            三、修改建议
-            针对以下重点逐条修订：\(focus)
-
-            四、谈判要点
-            优先争取付款节点与解除权两项；违约金比例可作为让步项。
-
-            【演示生成内容 · 正式使用前须由执业律师审核】
-            """
-        }
-
-        let question = value("question", "【待核实：咨询问题】")
-        let facts = value("facts", "【待核实：事实背景】")
-
-        return """
-        法律意见书
-
-        一、问题
-        \(question)
-
-        二、事实
-        \(facts)
-
-        三、法律分析
-        1. 现有事实能够确认的部分：双方存在用工关系，相关约定以书面劳动合同为准。
-        2. 存在争议的部分：变更岗位与薪酬是否经过协商一致，需结合通知、沟通记录、实际履行情况综合判断。
-        3. 需进一步核实：是否存在书面变更协议、员工是否实际到新岗位报到、薪酬调整的起始时间。
-
-        四、结论与建议
-        结论：在现有材料下，单方调岗降薪存在被认定违法的风险，但最终结论取决于上述待核实事实。
-        建议：先固定证据，再与员工协商并签署书面变更协议；如协商不成，评估恢复原岗或支付补偿的方案。
-
-        【演示生成内容 · 正式使用前须由执业律师审核】
-        """
+        return ("模型未配置，请先在设置中填写 API Key。", "未生成")
     }
 
     private static func dateString() -> String {

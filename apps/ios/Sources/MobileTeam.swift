@@ -66,9 +66,6 @@ struct MobileTeam: View {
                     Text("未连接 Mac")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(MTheme.text)
-                    Text("当前是本地演示数据 · 扫码连接")
-                        .font(.system(size: 10))
-                        .foregroundStyle(MTheme.muted)
                 }
                 Spacer()
                 if state.hubStatus == "连接中…" {

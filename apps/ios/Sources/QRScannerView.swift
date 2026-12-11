@@ -98,7 +98,7 @@ struct QRScannerSheet: View {
                         .padding(.bottom, 40)
                 }
             }
-            .navigationTitle("扫码连接")
+            .navigationTitle("连接 Mac")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -45,7 +45,7 @@ struct PairingSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 step("1", "手机安装 Tailscale，并登录与 Mac 相同的账号")
                 step("2", "打开 OpenLawyer → 设置 → 连接 Hub")
-                step("3", "点「扫码连接」，扫描上方二维码")
+                step("3", "用手机扫描上方二维码")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 

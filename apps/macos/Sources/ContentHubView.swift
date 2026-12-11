@@ -136,7 +136,7 @@ struct ContentHubViewContent: View {
             }
 
             if !isDouyin {
-                Text("\(dataPlatform.name)账号尚未采集到数据，登录并校准后自动显示，当前不做演示填充。")
+                Text("\(dataPlatform.name)账号尚未采集到数据，登录并校准后自动显示。")
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.muted)
             }

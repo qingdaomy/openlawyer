@@ -24,7 +24,7 @@ struct ClientProposalSheet: View {
                     Text("客户方案 · \(contact.name)")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Theme.text)
-                    Text("根据客户情况生成可演示、可发送的服务方案")
+                    Text("根据客户情况生成可发送的服务方案")
                         .font(.system(size: 10))
                         .foregroundStyle(Theme.muted)
                 }

@@ -237,9 +237,6 @@ struct RunRecipeSheet: View {
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
-                if app.settings.apiKey.isEmpty {
-                    TagChip(text: "本地演示", tint: Theme.amber)
-                }
             }
 
             ScrollView {

@@ -33,7 +33,7 @@ struct MobileSettings: View {
                             .foregroundStyle(state.modelTestResult.contains("成功") ? MTheme.green : MTheme.red)
                     }
 
-                    Text("Key 保存在钥匙串。未配置时使用本地演示回复。")
+                    Text("Key 保存在钥匙串。")
                         .font(.system(size: 10))
                         .foregroundStyle(MTheme.muted)
                 }
@@ -71,7 +71,7 @@ struct MobileSettings: View {
                                     .font(.system(size: 20))
                                     .foregroundStyle(MTheme.accent)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("扫码连接 Mac")
+                                    Text("连接 Mac")
                                         .font(.system(size: 13, weight: .semibold))
                                         .foregroundStyle(MTheme.text)
                                     Text("扫描桌面端「绑定手机」二维码")
