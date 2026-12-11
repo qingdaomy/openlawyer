@@ -171,6 +171,30 @@ public struct HubMetricsFile: Codable, Sendable {
     public let snapshots: [HubMetricSnapshot]
 }
 
+public struct LegalSearchRequest: Codable, Sendable {
+    public let query: String
+    public init(query: String) { self.query = query }
+}
+
+public struct LegalSearchResult: Codable, Sendable, Identifiable {
+    public let lawName: String
+    public let articleNo: String
+    public let text: String
+    public let status: String
+    public var id: String { "\(lawName)#\(articleNo)" }
+    public init(lawName: String, articleNo: String, text: String, status: String) {
+        self.lawName = lawName
+        self.articleNo = articleNo
+        self.text = text
+        self.status = status
+    }
+}
+
+public struct LegalSearchPayload: Codable, Sendable {
+    public let results: [LegalSearchResult]
+    public init(results: [LegalSearchResult]) { self.results = results }
+}
+
 public struct SocialMetricsPayload: Codable, Sendable {
     public let latest: HubMetricSnapshot?
     public let previous: HubMetricSnapshot?
@@ -279,6 +303,7 @@ public final class HubServer {
     private var info: HubInfo?
     private var contractTemplates: [HubContractTemplate] = []
     public var contractPDFHandler: ((ContractPDFRequest) -> Data?)?
+    public var legalSearchHandler: ((String) -> [LegalSearchResult])?
     public var contractSendHandler: ((ContractSendRequest) -> String?)?
 
     public private(set) var isRunning = false
@@ -423,6 +448,15 @@ public final class HubServer {
                 settings: safeSettings
             )
             respondEncodable(connection, status: 200, value: payload)
+
+        case ("POST", "/api/legal/search"):
+            guard let body = try? JSONDecoder().decode(LegalSearchRequest.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            let results = legalSearchHandler?(body.query) ?? []
+            respondEncodable(connection, status: 200,
+                             value: LegalSearchPayload(results: results))
 
         case ("GET", "/api/metrics"):
             let file = NSHomeDirectory() + "/Library/Application Support/OpenLawyer/douyin-metrics.json"
@@ -577,10 +611,16 @@ public final class HubServer {
             if incoming.apiKey.isEmpty {
                 incoming.apiKey = current.apiKey
             }
+            if incoming.practiceAreas == nil {
+                incoming.practiceAreas = current.practiceAreas
+            }
             if incoming.baseURL.isEmpty { incoming.baseURL = current.baseURL }
             if incoming.model.isEmpty { incoming.model = current.model }
             do {
                 try store.saveSettings(incoming)
+                if let areas = incoming.practiceAreas {
+                    UserDefaults.standard.set(areas, forKey: "openlawyer.practice_areas")
+                }
                 current = incoming
                 NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
                 respondEncodable(connection, status: 200, value: current)

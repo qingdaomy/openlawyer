@@ -104,6 +104,7 @@ final class AppState: ObservableObject {
             brief = BriefBuilder.build(store: loadedStore, settings: settings)
         }
 
+        LegalKnowledge.ensureInstalled()
         installHubContractHandlers()
         startHub()
 
@@ -131,6 +132,17 @@ final class AppState: ObservableObject {
     // MARK: - Hub
 
     private func installHubContractHandlers() {
+        HubServer.shared.legalSearchHandler = { query in
+            LegalKnowledge.search(query, limit: 30).map { article in
+                LegalSearchResult(
+                    lawName: article.lawName,
+                    articleNo: article.articleNo,
+                    text: article.text,
+                    status: article.status
+                )
+            }
+        }
+
         HubServer.shared.contractPDFHandler = { request in
             ContractPDFExporter.data(ContractPDFExporter.Options(
                 title: request.title,
@@ -788,6 +800,7 @@ final class AppState: ObservableObject {
     // MARK: - Settings
 
     func saveSettings() {
+        settings.practiceAreas = Array(PracticeAreaStore.load()).sorted()
         try? store.saveSettings(settings)
         showToast("设置已保存")
     }

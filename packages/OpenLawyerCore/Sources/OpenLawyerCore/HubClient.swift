@@ -96,6 +96,15 @@ public struct HubClient: Sendable {
         try await post("/api/settings", body: settings, as: AppSettings.self)
     }
 
+    public func searchLegal(query: String) async throws -> [LegalSearchResult] {
+        let payload = try await post(
+            "/api/legal/search",
+            body: LegalSearchRequest(query: query),
+            as: LegalSearchPayload.self
+        )
+        return payload.results
+    }
+
     public func socialMetrics() async throws -> SocialMetricsPayload {
         try await get("/api/metrics", as: SocialMetricsPayload.self)
     }

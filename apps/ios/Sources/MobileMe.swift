@@ -6,10 +6,18 @@ struct MobileMe: View {
 
     @State private var lawyerName = ""
     @State private var firmName = ""
-    @State private var practiceArea = UserDefaults.standard.string(forKey: "practiceArea") ?? "商事诉讼"
+    @State private var practiceAreas: Set<String> = Set(
+        UserDefaults.standard.stringArray(forKey: "openlawyer.practice_areas")
+        ?? UserDefaults.standard.string(forKey: "practiceArea").map { [$0] }
+        ?? []
+    )
     @State private var assistantNames: [String: String] = [:]
 
-    private let areas = ["商事诉讼", "劳动用工", "婚姻家事", "刑事辩护", "知识产权", "企业顾问", "房产建工", "其他"]
+    private let areas = [
+        "劳动纠纷", "婚姻家事", "公司商事", "刑事辩护",
+        "知识产权", "房产纠纷", "债权债务", "交通事故",
+        "继承", "行政诉讼", "企业顾问", "合规"
+    ]
 
     var body: some View {
         NavigationStack {
@@ -32,9 +40,10 @@ struct MobileMe: View {
                             Text(firmName.isEmpty ? "未填写律所" : firmName)
                                 .font(.system(size: 11))
                                 .foregroundStyle(MTheme.secondary)
-                            Text(practiceArea)
+                            Text(practiceAreas.isEmpty ? "未选择执业方向" : practiceAreas.sorted().joined(separator: " · "))
                                 .font(.system(size: 9))
                                 .foregroundStyle(MTheme.purple)
+                                .lineLimit(1)
                         }
                         Spacer()
                     }
@@ -44,8 +53,43 @@ struct MobileMe: View {
                 Section("个人资料") {
                     TextField("称呼", text: $lawyerName)
                     TextField("律所 / 团队", text: $firmName)
-                    Picker("执业方向", selection: $practiceArea) {
-                        ForEach(areas, id: \.self) { Text($0).tag($0) }
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("执业方向（可多选）")
+                            .font(.system(size: 11))
+                            .foregroundStyle(MTheme.secondary)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 6)], spacing: 6) {
+                            ForEach(areas, id: \.self) { area in
+                                Button {
+                                    if practiceAreas.contains(area) {
+                                        practiceAreas.remove(area)
+                                    } else {
+                                        practiceAreas.insert(area)
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        if practiceAreas.contains(area) {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 8, weight: .bold))
+                                        }
+                                        Text(area)
+                                            .font(.system(size: 10))
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                                    .frame(maxWidth: .infinity)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(practiceAreas.contains(area) ? MTheme.accent.opacity(0.16) : MTheme.panelAlt)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .stroke(practiceAreas.contains(area) ? MTheme.accent.opacity(0.4) : MTheme.border, lineWidth: 1)
+                                    )
+                                    .foregroundStyle(practiceAreas.contains(area) ? MTheme.text : MTheme.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
                 }
                 .listRowBackground(MTheme.panel)
@@ -70,6 +114,12 @@ struct MobileMe: View {
                 .listRowBackground(MTheme.panel)
 
                 Section("律师工作") {
+                    NavigationLink {
+                        MobileKnowledge()
+                            .environmentObject(state)
+                    } label: {
+                        Label("法律知识库", systemImage: "books.vertical")
+                    }
                     NavigationLink {
                         MobileContracts()
                             .environmentObject(state)
@@ -126,14 +176,20 @@ struct MobileMe: View {
     private func load() {
         lawyerName = state.settings.lawyerName
         firmName = state.settings.firmName
-        practiceArea = UserDefaults.standard.string(forKey: "practiceArea") ?? "商事诉讼"
+        practiceAreas = Set(
+            UserDefaults.standard.stringArray(forKey: "openlawyer.practice_areas")
+            ?? state.settings.practiceAreas
+            ?? UserDefaults.standard.string(forKey: "practiceArea").map { [$0] }
+            ?? []
+        )
         assistantNames = Dictionary(uniqueKeysWithValues: state.assistants.map { ($0.id, $0.name) })
     }
 
     private func save() {
         state.settings.lawyerName = lawyerName
         state.settings.firmName = firmName
-        UserDefaults.standard.set(practiceArea, forKey: "practiceArea")
+        UserDefaults.standard.set(Array(practiceAreas).sorted(), forKey: "openlawyer.practice_areas")
+        state.settings.practiceAreas = Array(practiceAreas).sorted()
         state.saveSettings()
 
         for assistant in state.assistants {

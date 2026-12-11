@@ -356,6 +356,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var apiKey: String
     public var autoPublish: Bool
     public var dailyIntelLimit: Int
+    public var practiceAreas: [String]?
 
     public init(
         lawyerName: String = "律师",
@@ -364,7 +365,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         model: String = "deepseek-chat",
         apiKey: String = "",
         autoPublish: Bool = true,
-        dailyIntelLimit: Int = 5
+        dailyIntelLimit: Int = 5,
+        practiceAreas: [String]? = nil
     ) {
         self.lawyerName = lawyerName
         self.firmName = firmName
@@ -373,6 +375,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.apiKey = apiKey
         self.autoPublish = autoPublish
         self.dailyIntelLimit = dailyIntelLimit
+        self.practiceAreas = practiceAreas
     }
 
     public static let `default` = AppSettings()
