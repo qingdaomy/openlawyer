@@ -464,6 +464,10 @@ final class AppState: ObservableObject {
             return
         }
 
+        if handleMediaIntent(trimmed, imageData: imageData, thread: thread) {
+            return
+        }
+
         let lastAssistant = messages.last(where: { $0.role == "assistant" })
         let lastIsContentScript = lastAssistant?.assistantId == "content"
             && ["文案", "口播", "逐字稿", "分镜"].contains { lastAssistant?.text.contains($0) == true }
@@ -509,6 +513,36 @@ final class AppState: ObservableObject {
             self.isThinking = false
             self.selectedAssistantID = assistant.id
         }
+    }
+
+    private func handleMediaIntent(_ text: String, imageData: Data?, thread: String) -> Bool {
+        let imageWords = ["生成封面", "做一张封面", "文生图", "图生图", "生成图片", "做海报", "封面图"]
+        guard imageWords.contains(where: { text.contains($0) }) else { return false }
+        let source = imageData.flatMap { NSImage(data: $0) }
+        Task {
+            let url = LocalMediaRenderer.generateImage(prompt: text, source: source)
+            await MainActor.run {
+                if let url {
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "content",
+                        text: source == nil ? "封面已生成。" : "已基于上传图片生成新封面。",
+                        mediaPath: url.path,
+                        mediaKind: "image",
+                        threadId: thread
+                    ))
+                } else {
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "content",
+                        text: "封面生成失败，请检查图片素材或稍后重试。",
+                        threadId: thread
+                    ))
+                }
+                self.isThinking = false
+            }
+        }
+        return true
     }
 
     private func handleContentDecision(_ text: String, thread: String) -> Bool {

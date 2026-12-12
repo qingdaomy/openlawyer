@@ -29,6 +29,7 @@ struct SettingsView: View {
                 modelCard
                 automationCard
                 ttsCard
+                mediaCard
                 hubCard
                 emailCard
                 dataCard
@@ -313,6 +314,52 @@ struct SettingsView: View {
             }
             .onChange(of: ttsRate) { _, value in
                 TTSVoiceStore.save(voice: ttsVoice, rate: value)
+            }
+        }
+    }
+
+    private var mediaCard: some View {
+        settingsCard(title: "媒体模型", symbol: "photo.on.rectangle.angled") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("文生图、图生图、文生视频、图生视频分别选择执行引擎。云端接口已预留，配置后即可替换本地引擎。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.muted)
+                    .lineSpacing(3)
+
+                ForEach(MediaCapability.allCases) { capability in
+                    HStack(spacing: 10) {
+                        Text(capability.label)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.text)
+                            .frame(width: 70, alignment: .leading)
+
+                        Picker("", selection: Binding(
+                            get: { MediaProviderStore.selected(capability) },
+                            set: { MediaProviderStore.select($0, for: capability) }
+                        )) {
+                            ForEach(MediaProviderStore.candidates(for: capability)) { option in
+                                Text(option.available ? option.name : "\(option.name)（预留）")
+                                    .tag(option.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 230)
+
+                        if let selected = MediaProviderStore.options.first(where: {
+                            $0.id == MediaProviderStore.selected(capability)
+                        }) {
+                            Text(selected.note)
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(selected.available ? Theme.secondary : Theme.muted)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                    }
+                }
+
+                Text("当前本地能力：文生图/图生图使用封面引擎；文生视频使用 TTS + 图文成片；图生视频仍需接云端模型。")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Theme.muted)
             }
         }
     }
