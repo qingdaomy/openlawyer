@@ -1,13 +1,32 @@
 import AppKit
 import Foundation
 
+struct TTSVoiceOption: Identifiable, Hashable {
+    let id: String
+    let label: String
+    let isNeural: Bool
+}
+
 enum TTSVoiceStore {
-    static let defaultVoice = "Tingting (中文（中国大陆）)"
+    static let defaultVoice = "edge:zh-CN-XiaoxiaoNeural"
     static let defaultRate = 130
+
+    static let options: [TTSVoiceOption] = [
+        TTSVoiceOption(id: "edge:zh-CN-XiaoxiaoNeural", label: "晓晓 · 自然女声（推荐）", isNeural: true),
+        TTSVoiceOption(id: "edge:zh-CN-YunyangNeural", label: "云扬 · 专业男声", isNeural: true),
+        TTSVoiceOption(id: "edge:zh-CN-YunxiNeural", label: "云希 · 阳光男声", isNeural: true),
+        TTSVoiceOption(id: "edge:zh-CN-XiaoyiNeural", label: "晓伊 · 活泼女声", isNeural: true),
+        TTSVoiceOption(id: "edge:zh-CN-YunjianNeural", label: "云健 · 有力男声", isNeural: true),
+        TTSVoiceOption(id: "edge:zh-CN-YunxiaNeural", label: "云夏 · 少年音", isNeural: true),
+        TTSVoiceOption(id: "Tingting (中文（中国大陆）)", label: "Tingting · 系统语音", isNeural: false),
+        TTSVoiceOption(id: "Flo (中文（中国大陆）)", label: "Flo · 系统语音", isNeural: false),
+        TTSVoiceOption(id: "Meijia (中文（台湾）)", label: "Meijia · 系统语音", isNeural: false)
+    ]
 
     static var voice: String {
         let saved = UserDefaults.standard.string(forKey: "openlawyer.tts_voice") ?? ""
-        return saved.isEmpty ? defaultVoice : saved
+        if !saved.isEmpty, options.contains(where: { $0.id == saved }) { return saved }
+        return defaultVoice
     }
 
     static var rate: Int {
@@ -20,26 +39,51 @@ enum TTSVoiceStore {
         UserDefaults.standard.set(rate, forKey: "openlawyer.tts_rate")
     }
 
-    static let knownVoices = [
-        "Tingting (中文（中国大陆）)",
-        "Flo (中文（中国大陆）)",
-        "Meijia (中文（台湾）)",
-        "Eddy (中文（中国大陆）)",
-        "Reed (中文（中国大陆）)",
-        "Sandy (中文（中国大陆）)",
-        "Shelley (中文（中国大陆）)",
-        "Grandma (中文（中国大陆）)",
-        "Grandpa (中文（中国大陆）)"
-    ]
+    static func label(for id: String) -> String {
+        options.first { $0.id == id }?.label ?? id
+    }
 
     static func voices() -> [String] {
-        knownVoices
+        options.map(\.id)
     }
 
     static func preview(voice: String, rate: Int) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        process.arguments = ["-v", voice, "-r", "\(rate)", "这是配音试听，律师可以在这里选择自己的声音。"]
-        try? process.run()
+        if voice.hasPrefix("edge:") {
+            Task.detached(priority: .userInitiated) {
+                let voiceID = String(voice.dropFirst(5))
+                let venv = FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Library/Application Support/OpenLawyer/tts-venv/bin/edge-tts")
+                guard FileManager.default.isExecutableFile(atPath: venv.path) else { return }
+                let output = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("openlawyer-preview.mp3")
+                let process = Process()
+                process.executableURL = venv
+                process.arguments = [
+                    "--voice", voiceID,
+                    "--rate", edgeRate(rate),
+                    "--text", "这是配音试听，律师可以选择更自然的声音。",
+                    "--write-media", output.path
+                ]
+                process.standardOutput = Pipe()
+                process.standardError = Pipe()
+                try? process.run()
+                process.waitUntilExit()
+                guard process.terminationStatus == 0 else { return }
+                let player = Process()
+                player.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
+                player.arguments = [output.path]
+                try? player.run()
+            }
+        } else {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+            process.arguments = ["-v", voice, "-r", "\(rate)", "这是配音试听，律师可以选择更自然的声音。"]
+            try? process.run()
+        }
+    }
+
+    static func edgeRate(_ rate: Int) -> String {
+        let percent = max(-30, min(40, (rate - defaultRate) / 2))
+        return percent >= 0 ? "+\(percent)%" : "\(percent)%"
     }
 }

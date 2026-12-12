@@ -17,7 +17,7 @@ struct SettingsView: View {
     @State private var emailProviderNote = ""
     @State private var ttsVoice = TTSVoiceStore.voice
     @State private var ttsRate = TTSVoiceStore.rate
-    @State private var ttsVoices = TTSVoiceStore.voices()
+    @State private var ttsVoices = TTSVoiceStore.options
 
     var body: some View {
         ScrollView {
@@ -279,8 +279,8 @@ struct SettingsView: View {
                             .font(.system(size: 10.5))
                             .foregroundStyle(Theme.secondary)
                         Picker("", selection: $ttsVoice) {
-                            ForEach(ttsVoices, id: \.self) { voice in
-                                Text(voice).tag(voice)
+                            ForEach(ttsVoices) { voice in
+                                Text(voice.label).tag(voice.id)
                             }
                         }
                         .labelsHidden()
@@ -306,7 +306,7 @@ struct SettingsView: View {
                     Spacer()
                 }
 
-                Text("当前使用 macOS 本地 TTS，不上传文本。后续可接云端音色，见配音策略。")
+                Text("神经网络音色需要联网；失败时自动回退系统语音。当前默认「晓晓」。")
                     .font(.system(size: 9.5))
                     .foregroundStyle(Theme.muted)
             }

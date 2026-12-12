@@ -11,6 +11,22 @@ def run(args):
 def tts(text, path, rate=55, voice=VOICE):
     aiff = path + ".aiff"
     wav = path + ".wav"
+    if voice.startswith("edge:"):
+        venv = os.path.expanduser("~/Library/Application Support/OpenLawyer/tts-venv/bin/edge-tts")
+        if os.path.isfile(venv) and os.access(venv, os.X_OK):
+            mp3 = path + ".mp3"
+            percent = max(-30, min(40, (rate - 130) // 2))
+            rate_arg = f"+{percent}%" if percent >= 0 else f"{percent}%"
+            try:
+                run([venv, "--voice", voice[5:], "--rate", rate_arg,
+                     "--text", text, "--write-media", mp3])
+                run(["ffmpeg", "-y", "-v", "error", "-i", mp3,
+                     "-ar", "22050", "-ac", "1", wav])
+                with wave.open(wav) as f:
+                    return wav, f.getnframes() / f.getframerate()
+            except Exception:
+                pass
+        voice = VOICE
     run(["say", "-v", voice, "-r", str(rate), "-o", aiff, text])
     run(["ffmpeg", "-y", "-v", "error", "-i", aiff, "-ar", "22050", "-ac", "1", wav])
     with wave.open(wav) as f:
