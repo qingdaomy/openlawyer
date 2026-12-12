@@ -23,7 +23,7 @@ struct ChatView: View {
         }
 
         if text.contains("标题：") && text.count > 100 && !text.contains("分镜脚本") {
-            return ["直接进成片", "再改一版", "先不做"]
+            return ["直接进成片", "自定义片头片尾", "再改一版"]
         }
 
         if text.contains("已按配方")

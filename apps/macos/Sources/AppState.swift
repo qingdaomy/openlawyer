@@ -486,6 +486,10 @@ final class AppState: ObservableObject {
         try? store.appendMessage(userMessage)
         isThinking = true
 
+        if handleBrandingResponse(trimmed, thread: thread) {
+            return
+        }
+
         if handleContentDecision(trimmed, thread: thread) {
             return
         }
@@ -594,6 +598,57 @@ final class AppState: ObservableObject {
             }
         }
         return true
+    }
+
+    private func handleBrandingResponse(_ text: String, thread: String) -> Bool {
+        let last = messages.last(where: { $0.role == "assistant" })?.text ?? ""
+        let asked = last.contains("片头片尾") || text.contains("片头") || text.contains("片尾")
+        guard asked else { return false }
+
+        if text.contains("默认") {
+            VideoBrandingStore.save(intro: "", outro: "")
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: "好的，使用默认片头片尾。回复「直接进成片」开始制作。",
+                threadId: thread
+            ))
+            isThinking = false
+            return true
+        }
+
+        if text.contains("片头") || text.contains("片尾") {
+            var intro = VideoBrandingStore.intro
+            var outro = VideoBrandingStore.outro
+            for line in text.components(separatedBy: .newlines) {
+                let clean = line.trimmingCharacters(in: .whitespaces)
+                if clean.hasPrefix("片头：") || clean.hasPrefix("片头:") {
+                    intro = String(clean.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                }
+                if clean.hasPrefix("片尾：") || clean.hasPrefix("片尾:") {
+                    outro = String(clean.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                }
+            }
+            if intro.isEmpty && outro.isEmpty {
+                appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "请直接发：片头：…… / 片尾：……",
+                    threadId: thread
+                ))
+            } else {
+                VideoBrandingStore.save(intro: intro, outro: outro)
+                appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "片头片尾已记录。回复「直接进成片」开始制作。",
+                    threadId: thread
+                ))
+            }
+            isThinking = false
+            return true
+        }
+        return false
     }
 
     private func handleContentDecision(_ text: String, thread: String) -> Bool {
@@ -728,7 +783,7 @@ final class AppState: ObservableObject {
                 }
             }
         }
-        return "内容成片"
+        return "法律科普"
     }
 
     private func latestContentDescription() -> String {
@@ -859,7 +914,8 @@ final class AppState: ObservableObject {
             return
         }
         let eta = Date().addingTimeInterval(2 * 60)
-        production = ProductionState(title: "内容成片", stage: "生成配音与画面", progress: 0.35, eta: eta)
+        let title = latestContentTitle()
+        production = ProductionState(title: title, stage: "生成配音与画面", progress: 0.35, eta: eta)
         updateContentTask("生成成片 · 预计 \(Self.timeString(eta))")
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
@@ -873,11 +929,13 @@ final class AppState: ObservableObject {
             process.arguments = [
                 FileManager.default.homeDirectoryForCurrentUser
                     .appendingPathComponent("Library/Application Support/OpenLawyer/tools/make_video.py").path,
-                "--title", "内容成片",
+                "--title", title,
                 "--script", script,
                 "--out", out.path,
                 "--voice", TTSVoiceStore.voice,
-                "--rate", "\(TTSVoiceStore.rate)"
+                "--rate", "\(TTSVoiceStore.rate)",
+                "--intro", VideoBrandingStore.intro,
+                "--outro", VideoBrandingStore.outro
             ]
             process.standardOutput = Pipe()
             process.standardError = Pipe()

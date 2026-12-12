@@ -62,6 +62,8 @@ def main():
     parser.add_argument("--out", required=True)
     parser.add_argument("--rate", type=int, default=55)
     parser.add_argument("--voice", default=VOICE)
+    parser.add_argument("--intro", default="")
+    parser.add_argument("--outro", default="")
     args = parser.parse_args()
 
     tmp = tempfile.mkdtemp(prefix="openlawyer-video-")
@@ -70,7 +72,7 @@ def main():
         sentences = [args.title]
 
     title_png = os.path.join(tmp, "title.png")
-    make_slide(args.title, title_png, size=84, width=10)
+    make_slide(args.intro.strip() or args.title, title_png, size=84, width=10)
     slides = [(title_png, 1.6)]
     wavs = []
 
@@ -81,9 +83,12 @@ def main():
         slides.append((png, duration + 0.4))
         wavs.append((wav, duration))
 
-    outro_png = os.path.join(tmp, "outro.png")
-    make_slide("关注我\n继续讲 AI 工程", outro_png, size=64, width=12)
-    slides.append((outro_png, 1.0))
+    outro_text = args.outro.strip()
+    outro_png = None
+    if outro_text:
+        outro_png = os.path.join(tmp, "outro.png")
+        make_slide(outro_text, outro_png, size=64, width=12)
+        slides.append((outro_png, 1.0))
 
     concat = os.path.join(tmp, "concat.txt")
     with open(concat, "w") as f:
@@ -103,7 +108,8 @@ def main():
                 out.writeframes(f.readframes(f.getnframes()))
             if i < len(wavs) - 1:
                 out.writeframes(silence)
-        out.writeframes(b"\x00\x00" * int(1.0 * 22050))
+        if outro_png:
+            out.writeframes(b"\x00\x00" * int(1.0 * 22050))
 
     run([
         "ffmpeg", "-y", "-v", "error",

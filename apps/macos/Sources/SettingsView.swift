@@ -23,6 +23,8 @@ struct SettingsView: View {
     @State private var customProvider = TTSVoiceStore.customProvider
     @State private var customBaseURL = TTSVoiceStore.customBaseURL
     @State private var customAPIKey = TTSVoiceStore.customAPIKey
+    @State private var videoIntro = VideoBrandingStore.intro
+    @State private var videoOutro = VideoBrandingStore.outro
 
     var body: some View {
         ScrollView {
@@ -314,6 +316,24 @@ struct SettingsView: View {
                 Text("神经网络音色需要联网；失败时自动回退系统语音。当前默认「晓晓」。")
                     .font(.system(size: 9.5))
                     .foregroundStyle(Theme.muted)
+
+                Divider().overlay(Theme.border)
+                Text("片头片尾")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Text("留空则使用内容标题作为片头，不显示额外片尾。小媒会在出片前询问是否自定义。")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Theme.muted)
+                TextField("片头文字，例如：注册资本一千万", text: $videoIntro)
+                    .textFieldStyle(.roundedBorder)
+                TextField("片尾文字，例如：关注我，继续讲公司法律", text: $videoOutro)
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: videoIntro) { _, value in
+                        VideoBrandingStore.save(intro: value, outro: videoOutro)
+                    }
+                    .onChange(of: videoOutro) { _, value in
+                        VideoBrandingStore.save(intro: videoIntro, outro: value)
+                    }
 
                 DisclosureGroup("自定义 TTS 音色（接口预留）", isExpanded: $showCustomTTS) {
                     VStack(alignment: .leading, spacing: 8) {
