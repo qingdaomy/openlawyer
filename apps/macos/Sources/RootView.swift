@@ -62,6 +62,8 @@ struct ContentHubView: View {
                 KnowledgeView()
             case .content:
                 ContentHubViewContent()
+            case .deliverables:
+                DeliverablesView()
             case .settings:
                 SettingsView()
             }

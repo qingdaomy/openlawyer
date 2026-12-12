@@ -10,6 +10,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     case clients
     case knowledge
     case content
+    case deliverables
     case settings
 
     var id: String { rawValue }
@@ -22,6 +23,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .clients: return "客户"
         case .knowledge: return "知识"
         case .content: return "内容"
+        case .deliverables: return "交付"
         case .settings: return "设置"
         }
     }
@@ -34,6 +36,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .clients: return "person.crop.rectangle.stack"
         case .knowledge: return "books.vertical"
         case .content: return "play.rectangle"
+        case .deliverables: return "square.stack.3d.up.fill"
         case .settings: return "gearshape"
         }
     }
@@ -88,6 +91,9 @@ final class AppState: ObservableObject {
     @Published var mcpStatus = "未启动"
     @Published var mcpTools: [MCPTool] = []
     @Published var workflows: [WorkflowTask] = []
+    @Published var h5URL = ""
+    @Published var h5Running = false
+    private let webServer = LocalWebServer()
     private var mcpClient: MCPClient?
     @Published var unreadThreads: Set<String> = []
     private var knownMessageIDs: Set<String> = []
@@ -203,6 +209,20 @@ final class AppState: ObservableObject {
             role: "assistant",
             assistantId: "content",
             text: "✅ \(workflows[index].title)：\(result)",
+            threadId: workflows[index].threadId
+        ))
+    }
+
+    func cancelWorkflow(id: String) {
+        guard let index = workflows.firstIndex(where: { $0.id == id && $0.status == "pending" }) else { return }
+        workflows[index].status = "cancelled"
+        workflows[index].lastChecked = Date()
+        persistWorkflows()
+        if id == "production" { production = nil }
+        appendAssistantMessage(ChatMessage(
+            role: "assistant",
+            assistantId: "content",
+            text: "已取消：\(workflows[index].title)。需要时随时重新开始。",
             threadId: workflows[index].threadId
         ))
     }
@@ -1466,6 +1486,118 @@ final class AppState: ObservableObject {
             return
         }
         NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
+    // MARK: - Deliverables
+
+    private var deliverablesDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/OpenLawyer/deliverables", isDirectory: true)
+    }
+
+    func generatePoster(title: String, subtitle: String) {
+        let prompt = subtitle.isEmpty ? title : "\(title) \(subtitle)"
+        startWorkflow(id: "poster", title: "海报 · \(title)")
+        guard let url = LocalMediaRenderer.generateImage(prompt: prompt, source: nil) else {
+            finishWorkflow(id: "poster", result: "生成失败")
+            showToast("海报生成失败")
+            return
+        }
+        finishWorkflow(id: "poster", result: "已生成，可打开查看")
+        NSWorkspace.shared.open(url)
+        showToast("海报已生成")
+    }
+
+    func generatePPT(title: String, subtitle: String, name: String, firm: String, areas: String, phone: String, email: String) {
+        guard let script = deliverableScript("make-ppt.mjs") else {
+            showToast("PPT 生成工具未安装")
+            return
+        }
+        let out = deliverablesDirectory.appendingPathComponent("profile-\(Int(Date().timeIntervalSince1970)).pptx")
+        startWorkflow(id: "ppt", title: "介绍 PPT · \(title)")
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Self.runNode(script: script, arguments: [
+                    "--title", title, "--name", name, "--firm", firm,
+                    "--areas", areas, "--phone", phone, "--email", email, "--out", out.path
+                ])
+            }.value
+            await MainActor.run {
+                if result, FileManager.default.fileExists(atPath: out.path) {
+                    self.finishWorkflow(id: "ppt", result: "已生成，可打开查看")
+                    NSWorkspace.shared.open(out)
+                    self.showToast("介绍 PPT 已生成")
+                } else {
+                    self.finishWorkflow(id: "ppt", result: "生成失败")
+                    self.showToast("PPT 生成失败")
+                }
+            }
+        }
+    }
+
+    func generateH5(title: String, subtitle: String, name: String, firm: String, areas: String, phone: String, email: String) {
+        guard let script = deliverableScript("make-h5.mjs") else {
+            showToast("H5 生成工具未安装")
+            return
+        }
+        let site = deliverablesDirectory.appendingPathComponent("site", isDirectory: true)
+        startWorkflow(id: "h5", title: "对外 H5 · \(title)")
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Self.runNode(script: script, arguments: [
+                    "--title", title, "--subtitle", subtitle, "--name", name,
+                    "--firm", firm, "--areas", areas, "--phone", phone,
+                    "--email", email, "--outDir", site.path
+                ])
+            }.value
+            await MainActor.run {
+                guard result else {
+                    self.finishWorkflow(id: "h5", result: "生成失败")
+                    self.showToast("H5 生成失败")
+                    return
+                }
+                if let url = self.webServer.start(directory: site) {
+                    self.h5URL = url
+                    self.h5Running = true
+                    self.finishWorkflow(id: "h5", result: "已启动：\(url)")
+                    self.showToast("H5 已启动：\(url)")
+                } else {
+                    self.finishWorkflow(id: "h5", result: "生成成功但服务启动失败")
+                    self.showToast("H5 已生成，但本地服务启动失败")
+                }
+            }
+        }
+    }
+
+    func stopH5() {
+        webServer.stop()
+        h5URL = ""
+        h5Running = false
+        showToast("H5 服务已停止")
+    }
+
+    private func deliverableScript(_ name: String) -> String? {
+        let path = deliverablesDirectory.appendingPathComponent(name).path
+        return FileManager.default.fileExists(atPath: path) ? path : nil
+    }
+
+    nonisolated private static func runNode(script: String, arguments: [String]) -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["node", script] + arguments
+        process.currentDirectoryURL = URL(fileURLWithPath: script).deletingLastPathComponent()
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (environment["PATH"] ?? "/usr/bin:/bin")
+        process.environment = environment
+        process.standardOutput = Pipe()
+        process.standardError = Pipe()
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            return false
+        }
     }
 
     // MARK: - Settings

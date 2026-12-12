@@ -4,7 +4,7 @@ import OpenLawyerCore
 struct SidebarView: View {
     @EnvironmentObject var app: AppState
 
-    private let primarySections: [AppSection] = [.dashboard, .chat, .clients, .knowledge, .content]
+    private let primarySections: [AppSection] = [.dashboard, .chat, .clients, .knowledge, .content, .deliverables]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

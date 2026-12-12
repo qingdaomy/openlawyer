@@ -61,6 +61,7 @@ struct DashboardView: View {
                 }
 
                 socialDataCard
+                workflowPanel
 
                 if let brief = app.brief {
                     LazyVGrid(
@@ -92,6 +93,40 @@ struct DashboardView: View {
         .sheet(isPresented: $showApprovals) {
             ApprovalsOverviewSheet()
                 .environmentObject(app)
+        }
+    }
+
+    private var workflowPanel: some View {
+        let active = app.workflows.filter { $0.status == "pending" }
+        return Group {
+            if !active.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("进行中的工作")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                        Text("\(active.count)")
+                            .font(.mono(10))
+                            .foregroundStyle(Theme.amber)
+                        Spacer()
+                    }
+                    ForEach(active) { task in
+                        HStack {
+                            Circle().fill(Theme.amber).frame(width: 6, height: 6)
+                            Text(task.title)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Theme.text)
+                            Spacer()
+                            Text("已等待 \(Int(Date().timeIntervalSince(task.createdAt) / 60)) 分钟")
+                                .font(.mono(9))
+                                .foregroundStyle(Theme.muted)
+                            Button("取消") { app.cancelWorkflow(id: task.id) }
+                                .buttonStyle(DangerButtonStyle())
+                        }
+                    }
+                }
+                .panel(padding: 14)
+            }
         }
     }
 
