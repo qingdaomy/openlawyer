@@ -358,6 +358,7 @@ final class MobileState: ObservableObject {
                 UserDefaults.standard.set(self.hubToken, forKey: "hubToken")
                 self.hubConnected = true
                 self.hubStatus = "已连接 · \(payload.assistants.count) 位助理"
+                self.startPolling()
                 await self.loadContracts()
                 await self.loadMetrics()
                 await self.loadDeliverables()
@@ -404,6 +405,31 @@ final class MobileState: ObservableObject {
         hubConnected = false
         hubStatus = "未连接"
         reload()
+    }
+
+    private var lastSync = Date.distantPast
+
+    private var pollTimer: Timer?
+
+    func startPolling() {
+        pollTimer?.invalidate()
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 45, repeats: true) { [weak self] _ in
+            self?.lastSync = Date.distantPast
+            self?.syncNow()
+        }
+    }
+
+    func syncNow() {
+        guard hubConnected || !hubURL.isEmpty else { return }
+        let now = Date()
+        guard now.timeIntervalSince(lastSync) > 20 else { return }
+        lastSync = now
+        Task {
+            await refreshFromHub()
+            await loadMetrics()
+            await loadDeliverables()
+            await loadContracts()
+        }
     }
 
     func refreshFromHub() async {

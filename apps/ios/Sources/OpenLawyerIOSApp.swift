@@ -1,14 +1,23 @@
 import SwiftUI
+import UIKit
+import Combine
 
 @main
 struct OpenLawyerIOSApp: App {
     @StateObject private var state = MobileState()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             MobileRootView()
                 .environmentObject(state)
                 .preferredColorScheme(.dark)
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                    state.syncNow()
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { state.syncNow() }
+                }
         }
     }
 }
