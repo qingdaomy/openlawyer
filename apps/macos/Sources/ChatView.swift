@@ -22,6 +22,10 @@ struct ChatView: View {
             return ["直接进成片", "先出文案", "先不做"]
         }
 
+        if text.contains("标题：") && text.count > 100 && !text.contains("分镜脚本") {
+            return ["直接进成片", "再改一版", "先不做"]
+        }
+
         if text.contains("已按配方")
             || (text.contains("合同编号") && text.contains("第一条"))
             || (text.contains("第一条") && (text.contains("合同") || text.contains("协议"))) {

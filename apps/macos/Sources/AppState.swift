@@ -506,7 +506,8 @@ final class AppState: ObservableObject {
             || trimmed == "可拍"
             || (lastIsContentScript && [
                 "批准", "确认这版", "确认文案", "开始制作", "出片",
-                "对，立刻做", "立刻做", "开始做", "进入成片", "开始生成", "确认制作"
+                "对，立刻做", "立刻做", "开始做", "进入成片", "开始生成", "确认制作",
+                "制作吧", "开始制作", "出片"
             ].contains { trimmed.contains($0) })
         if wantsProduction {
             startProduction(script: latestProductionScript())
@@ -926,13 +927,23 @@ final class AppState: ObservableObject {
                 && $0.assistantId == "content"
                 && Calendar.current.isDateInToday($0.createdAt)
         }
-        let withQuote = candidates.last {
+        let clean = candidates.filter {
+            !$0.text.contains("分镜脚本")
+                && !$0.text.contains("| 时间 |")
+                && !$0.text.contains("**分镜")
+        }
+        let withQuote = clean.last {
             $0.text.contains("“") && $0.text.contains("”")
                 && $0.text.count > 30
                 && ($0.text.contains("口播") || $0.text.contains("文案"))
         }
         if let withQuote {
-            return productionScript(from: withQuote.text)
+            let script = productionScript(from: withQuote.text)
+            if script.count >= 8 { return script }
+        }
+        if let titled = clean.last(where: { $0.text.contains("标题：") }) {
+            let script = productionScript(from: titled.text)
+            if script.count >= 8 { return script }
         }
         return productionScript()
     }
@@ -942,20 +953,46 @@ final class AppState: ObservableObject {
             $0.role == "assistant"
                 && $0.assistantId == "content"
                 && Calendar.current.isDateInToday($0.createdAt)
+                && !$0.text.contains("分镜脚本")
+                && !$0.text.contains("| 时间 |")
+        }
+        if let titled = candidates.last(where: { $0.text.contains("标题：") }) {
+            return productionScript(from: titled.text)
         }
         let longest = candidates.max { $0.text.count < $1.text.count }?.text ?? ""
         return productionScript(from: longest)
     }
 
     private func productionScript(from text: String) -> String {
-        if let left = text.range(of: "“"),
-           let right = text.range(of: "”", range: left.upperBound..<text.endIndex) {
-            return String(text[left.upperBound..<right.lowerBound])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+        var body = text
+        if let range = body.range(of: "发布标题") {
+            body = String(body[..<range.lowerBound])
         }
-        return String(text
-            .replacingOccurrences(of: "\n", with: " ")
-            .prefix(800))
+        if let range = body.range(of: "角标字幕") {
+            body = String(body[..<range.lowerBound])
+        }
+        if let range = body.range(of: "分镜脚本") {
+            body = String(body[..<range.lowerBound])
+        }
+        if let left = body.range(of: "“"),
+           let right = body.range(of: "”", range: left.upperBound..<body.endIndex) {
+            let quoted = String(body[left.upperBound..<right.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if quoted.count >= 20 { return quoted }
+        }
+        let lines = body.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { line in
+                !line.isEmpty
+                    && !line.hasPrefix("标题：")
+                    && !line.hasPrefix("发布标题")
+                    && !line.hasPrefix("推荐：")
+                    && !line.hasPrefix("备选")
+            }
+        let result = lines.joined(separator: " ")
+            .replacingOccurrences(of: "*", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(result.prefix(1000))
     }
 
     private func updateContentTask(_ task: String) {
