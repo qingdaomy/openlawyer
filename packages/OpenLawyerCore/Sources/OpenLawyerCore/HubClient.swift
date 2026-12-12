@@ -105,6 +105,29 @@ public struct HubClient: Sendable {
         return payload.results
     }
 
+    public func deliverables() async throws -> [DeliverableItem] {
+        let payload = try await get("/api/deliverables", as: DeliverablesPayload.self)
+        return payload.items
+    }
+
+    public func makePoster(title: String, subtitle: String) async throws -> DeliverableResponse {
+        try await post("/api/deliverables/poster", body: PosterRequest(title: title, subtitle: subtitle), as: DeliverableResponse.self)
+    }
+
+    public func makePPT(title: String, name: String, firm: String, areas: String, phone: String, email: String) async throws -> DeliverableResponse {
+        try await post("/api/deliverables/ppt", body: PPTRequest(title: title, name: name, firm: firm, areas: areas, phone: phone, email: email), as: DeliverableResponse.self)
+    }
+
+    public func makeH5(title: String, subtitle: String, name: String, firm: String, areas: String, phone: String, email: String) async throws -> DeliverableResponse {
+        try await post("/api/deliverables/h5", body: H5Request(title: title, subtitle: subtitle, name: name, firm: firm, areas: areas, phone: phone, email: email), as: DeliverableResponse.self)
+    }
+
+    public func stopH5() async throws {
+        _ = try await post("/api/deliverables/h5/stop", body: EmptyRequest(), as: DeliverableResponse.self)
+    }
+
+    private struct EmptyRequest: Encodable {}
+
     public func socialMetrics() async throws -> SocialMetricsPayload {
         try await get("/api/metrics", as: SocialMetricsPayload.self)
     }

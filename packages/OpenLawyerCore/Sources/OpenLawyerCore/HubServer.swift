@@ -191,6 +191,69 @@ public struct HubMetricsFile: Codable, Sendable {
     public let snapshots: [HubMetricSnapshot]
 }
 
+public struct DeliverableItem: Codable, Sendable, Identifiable {
+    public let id: String
+    public let type: String
+    public let title: String
+    public let path: String?
+    public let url: String?
+    public let createdAt: Date
+    public init(id: String = UUID().uuidString, type: String, title: String, path: String? = nil, url: String? = nil, createdAt: Date = Date()) {
+        self.id = id; self.type = type; self.title = title; self.path = path; self.url = url; self.createdAt = createdAt
+    }
+}
+
+public struct DeliverablesPayload: Codable, Sendable {
+    public let items: [DeliverableItem]
+    public init(items: [DeliverableItem]) { self.items = items }
+}
+
+public struct PosterRequest: Codable, Sendable {
+    public let title: String
+    public let subtitle: String
+    public init(title: String, subtitle: String) {
+        self.title = title
+        self.subtitle = subtitle
+    }
+}
+
+public struct PPTRequest: Codable, Sendable {
+    public let title: String
+    public let name: String
+    public let firm: String
+    public let areas: String
+    public let phone: String
+    public let email: String
+    public init(title: String, name: String, firm: String, areas: String, phone: String, email: String) {
+        self.title = title; self.name = name; self.firm = firm
+        self.areas = areas; self.phone = phone; self.email = email
+    }
+}
+
+public struct H5Request: Codable, Sendable {
+    public let title: String
+    public let subtitle: String
+    public let name: String
+    public let firm: String
+    public let areas: String
+    public let phone: String
+    public let email: String
+    public init(title: String, subtitle: String, name: String, firm: String, areas: String, phone: String, email: String) {
+        self.title = title; self.subtitle = subtitle; self.name = name
+        self.firm = firm; self.areas = areas; self.phone = phone; self.email = email
+    }
+}
+
+public struct DeliverableResponse: Codable, Sendable {
+    public let ok: Bool
+    public let path: String?
+    public let url: String?
+    public let message: String?
+    public init(ok: Bool, path: String? = nil, url: String? = nil, message: String? = nil) {
+        self.ok = ok; self.path = path; self.url = url; self.message = message
+    }
+}
+
 public struct ContentProduceRequest: Codable, Sendable {
     public let title: String?
     public let script: String?
@@ -358,9 +421,14 @@ public final class HubServer {
     private var orchestrator: Orchestrator?
     private var info: HubInfo?
     private var contractTemplates: [HubContractTemplate] = []
+    private var deliverables: [DeliverableItem] = []
     public var contractPDFHandler: ((ContractPDFRequest) -> Data?)?
     public var legalSearchHandler: ((String) -> [LegalSearchResult])?
     public var contentProduceHandler: ((ContentProduceRequest) -> Void)?
+    public var posterHandler: ((PosterRequest) -> String?)?
+    public var pptHandler: ((PPTRequest) -> String?)?
+    public var h5Handler: ((H5Request) -> String?)?
+    public var h5StopHandler: (() -> Void)?
     public var contractSendHandler: ((ContractSendRequest) -> String?)?
 
     public private(set) var isRunning = false
@@ -370,6 +438,10 @@ public final class HubServer {
 
     public func updateContractTemplates(_ templates: [HubContractTemplate]) {
         queue.sync { self.contractTemplates = templates }
+    }
+
+    public func updateDeliverables(_ items: [DeliverableItem]) {
+        queue.sync { self.deliverables = items }
     }
 
     @discardableResult
@@ -484,7 +556,14 @@ public final class HubServer {
                 return
             }
             let ext = (file as NSString).pathExtension.lowercased()
-            let type = ext == "mp4" ? "video/mp4" : ext == "png" ? "image/png" : "image/jpeg"
+            let type: String
+            switch ext {
+            case "mp4": type = "video/mp4"
+            case "png": type = "image/png"
+            case "pptx": type = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            case "pdf": type = "application/pdf"
+            default: type = "image/jpeg"
+            }
             respondRaw(connection, status: 200, data: data, contentType: type)
             return
         }
@@ -514,6 +593,40 @@ public final class HubServer {
             let results = legalSearchHandler?(body.query) ?? []
             respondEncodable(connection, status: 200,
                              value: LegalSearchPayload(results: results))
+
+        case ("POST", "/api/deliverables/poster"):
+            guard let body = try? JSONDecoder().decode(PosterRequest.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误"); return
+            }
+            if let path = posterHandler?(body) {
+                respondEncodable(connection, status: 200, value: DeliverableResponse(ok: true, path: path))
+            } else {
+                respondEncodable(connection, status: 200, value: DeliverableResponse(ok: false, message: "海报生成失败"))
+            }
+
+        case ("POST", "/api/deliverables/ppt"):
+            guard let body = try? JSONDecoder().decode(PPTRequest.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误"); return
+            }
+            if let path = pptHandler?(body) {
+                respondEncodable(connection, status: 200, value: DeliverableResponse(ok: true, path: path))
+            } else {
+                respondEncodable(connection, status: 200, value: DeliverableResponse(ok: false, message: "PPT 生成失败"))
+            }
+
+        case ("POST", "/api/deliverables/h5"):
+            guard let body = try? JSONDecoder().decode(H5Request.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误"); return
+            }
+            if let url = h5Handler?(body) {
+                respondEncodable(connection, status: 200, value: DeliverableResponse(ok: true, url: url))
+            } else {
+                respondEncodable(connection, status: 200, value: DeliverableResponse(ok: false, message: "H5 生成失败"))
+            }
+
+        case ("POST", "/api/deliverables/h5/stop"):
+            h5StopHandler?()
+            respondEncodable(connection, status: 200, value: DeliverableResponse(ok: true))
 
         case ("POST", "/api/content/produce"):
             guard let body = try? JSONDecoder().decode(ContentProduceRequest.self, from: request.body) else {
@@ -561,6 +674,10 @@ public final class HubServer {
                                 byPlatform: byPlatform,
                                 sessions: sessions
                              ))
+
+        case ("GET", "/api/deliverables"):
+            respondEncodable(connection, status: 200,
+                             value: DeliverablesPayload(items: deliverables))
 
         case ("GET", "/api/activities"):
             let contactId = request.query["contactId"] ?? ""

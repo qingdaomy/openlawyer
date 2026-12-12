@@ -34,6 +34,7 @@ final class MobileState: ObservableObject {
     @Published var contractsLoading = false
     @Published var socialMetrics: SocialMetricsPayload?
     @Published var unreadThreads: Set<String> = []
+    @Published var deliverables: [DeliverableItem] = []
     private var knownMessageIDs: Set<String> = []
     private var didLoadMessages = false
 
@@ -73,6 +74,13 @@ final class MobileState: ObservableObject {
             }
         } catch {
             await MainActor.run { contractsLoading = false }
+        }
+    }
+
+    func loadDeliverables() async {
+        guard let client = hubClient else { return }
+        if let items = try? await client.deliverables() {
+            await MainActor.run { deliverables = items }
         }
     }
 
@@ -352,6 +360,7 @@ final class MobileState: ObservableObject {
                 self.hubStatus = "已连接 · \(payload.assistants.count) 位助理"
                 await self.loadContracts()
                 await self.loadMetrics()
+                await self.loadDeliverables()
                 self.show(ToastText: "已连接 Mac")
             } catch {
                 self.hubConnected = false

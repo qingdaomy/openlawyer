@@ -115,6 +115,12 @@ struct MobileMe: View {
 
                 Section("律师工作") {
                     NavigationLink {
+                        MobileDeliverables()
+                            .environmentObject(state)
+                    } label: {
+                        Label("海报 / PPT / 对外 H5", systemImage: "square.stack.3d.up")
+                    }
+                    NavigationLink {
                         MobileKnowledge()
                             .environmentObject(state)
                     } label: {

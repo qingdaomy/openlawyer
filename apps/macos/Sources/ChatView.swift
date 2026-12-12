@@ -276,6 +276,23 @@ struct ChatView: View {
                                 .scaledToFit()
                                 .frame(maxWidth: 300, maxHeight: 200)
                                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        } else if message.mediaKind == "file" {
+                            Button {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "doc.richtext")
+                                        .foregroundStyle(Theme.accent)
+                                    Text("打开文件")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Theme.text)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(Theme.panelAlt)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
                         } else if message.mediaKind == "video" {
                             Button {
                                 NSWorkspace.shared.open(URL(fileURLWithPath: path))

@@ -91,6 +91,7 @@ final class AppState: ObservableObject {
     @Published var mcpStatus = "未启动"
     @Published var mcpTools: [MCPTool] = []
     @Published var workflows: [WorkflowTask] = []
+    @Published var deliverables: [DeliverableItem] = []
     @Published var h5URL = ""
     @Published var h5Running = false
     private let webServer = LocalWebServer()
@@ -129,6 +130,10 @@ final class AppState: ObservableObject {
         if let data = UserDefaults.standard.data(forKey: "openlawyer.workflows"),
            let saved = try? JSONDecoder().decode([WorkflowTask].self, from: data) {
             workflows = saved
+        }
+        if let data = UserDefaults.standard.data(forKey: "openlawyer.deliverables"),
+           let saved = try? JSONDecoder().decode([DeliverableItem].self, from: data) {
+            deliverables = saved
         }
         LegalKnowledge.ensureInstalled()
         installHubContractHandlers()
@@ -346,6 +351,61 @@ final class AppState: ObservableObject {
     }
 
     private func installHubContractHandlers() {
+        HubServer.shared.posterHandler = { request in
+            var path: String?
+            DispatchQueue.main.sync {
+                path = LocalMediaRenderer.generateImage(
+                    prompt: request.subtitle.isEmpty ? request.title : "\(request.title) \(request.subtitle)",
+                    source: nil
+                )?.path
+            }
+            if let path {
+                DispatchQueue.main.async {
+                    self.recordDeliverable(type: "poster", title: "专属海报", path: path)
+                }
+            }
+            return path
+        }
+
+        HubServer.shared.pptHandler = { request in
+            guard let script = self.deliverableScript("make-ppt.mjs") else { return nil }
+            let out = self.deliverablesDirectory
+                .appendingPathComponent("profile-\(Int(Date().timeIntervalSince1970)).pptx")
+            let ok = Self.runNode(script: script, arguments: [
+                "--title", request.title, "--name", request.name, "--firm", request.firm,
+                "--areas", request.areas, "--phone", request.phone, "--email", request.email,
+                "--out", out.path
+            ])
+            guard ok, FileManager.default.fileExists(atPath: out.path) else { return nil }
+            DispatchQueue.main.async {
+                self.recordDeliverable(type: "ppt", title: "介绍 PPT", path: out.path)
+            }
+            return out.path
+        }
+
+        HubServer.shared.h5Handler = { request in
+            guard let script = self.deliverableScript("make-h5.mjs") else { return nil }
+            let site = self.deliverablesDirectory.appendingPathComponent("site", isDirectory: true)
+            let ok = Self.runNode(script: script, arguments: [
+                "--title", request.title, "--subtitle", request.subtitle,
+                "--name", request.name, "--firm", request.firm, "--areas", request.areas,
+                "--phone", request.phone, "--email", request.email, "--outDir", site.path
+            ])
+            guard ok, let url = self.webServer.start(directory: site) else { return nil }
+            DispatchQueue.main.async {
+                self.recordDeliverable(type: "h5", title: "对外 H5", url: url)
+            }
+            return url
+        }
+
+        HubServer.shared.h5StopHandler = {
+            self.webServer.stop()
+            DispatchQueue.main.async {
+                self.h5Running = false
+                self.h5URL = ""
+            }
+        }
+
         HubServer.shared.contentProduceHandler = { request in
             Task { @MainActor in
                 self.startProduction(script: request.script)
@@ -411,6 +471,7 @@ final class AppState: ObservableObject {
             hubRunning = true
             hubError = nil
             syncContractTemplatesToHub()
+            HubServer.shared.updateDeliverables(deliverables)
             refreshQRCode()
         } catch {
             hubRunning = false
@@ -596,6 +657,10 @@ final class AppState: ObservableObject {
             return
         }
 
+        if handleArtifactIntent(trimmed, thread: thread) {
+            return
+        }
+
         if handleMediaIntent(trimmed, imageData: imageData, thread: thread) {
             return
         }
@@ -663,6 +728,114 @@ final class AppState: ObservableObject {
         }.value
     }
 
+    private func handleArtifactIntent(_ text: String, thread: String) -> Bool {
+        let isPPT = text.contains("PPT") || text.contains("ppt") || text.contains("演示文稿")
+        let isH5 = text.contains("H5") || text.contains("h5") || text.contains("展示页")
+        guard isPPT || isH5 else { return false }
+
+        let lawyer = settings.lawyerName
+        let firm = settings.firmName
+        let areas = PracticeAreaStore.load().sorted().joined(separator: "、")
+        let title = isPPT ? "\(lawyer)律师 · 专业服务介绍" : "\(lawyer)律师 · 法律服务"
+        let subtitle = "把复杂法律问题，变成可执行方案"
+
+        if isPPT {
+            startWorkflow(id: "ppt", title: "介绍 PPT · \(title)")
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: "好，我用你的资料直接做一份介绍 PPT，完成后发到这里。",
+                threadId: thread
+            ))
+            Task {
+                let url = await makePPTFile(
+                    title: title, name: lawyer, firm: firm,
+                    areas: areas.isEmpty ? "公司商事、劳动用工" : areas,
+                    phone: "", email: ""
+                )
+                await MainActor.run {
+                    if let url {
+                        self.finishWorkflow(id: "ppt", result: "已生成，可打开查看")
+                        self.recordDeliverable(type: "ppt", title: "介绍 PPT", path: url.path)
+                        self.appendAssistantMessage(ChatMessage(
+                            role: "assistant",
+                            assistantId: "content",
+                            text: "介绍 PPT 已生成，点击打开即可编辑。",
+                            mediaPath: url.path,
+                            mediaKind: "file",
+                            threadId: thread
+                        ))
+                    } else {
+                        self.finishWorkflow(id: "ppt", result: "生成失败")
+                    }
+                }
+            }
+            isThinking = false
+            return true
+        }
+
+        startWorkflow(id: "h5", title: "对外 H5 · \(title)")
+        appendAssistantMessage(ChatMessage(
+            role: "assistant",
+            assistantId: "content",
+            text: "好，我生成一页对外展示 H5，完成后把可演示地址发给你。",
+            threadId: thread
+        ))
+        Task {
+            let url = await makeH5Site(title: title, subtitle: subtitle, name: lawyer, firm: firm, areas: areas)
+            await MainActor.run {
+                if let url {
+                    self.h5URL = url
+                    self.h5Running = true
+                    self.recordDeliverable(type: "h5", title: "对外 H5", url: url)
+                    self.finishWorkflow(id: "h5", result: "已启动：\(url)")
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "content",
+                        text: "H5 已生成并启动，对外演示地址：\n\(url)",
+                        threadId: thread
+                    ))
+                } else {
+                    self.finishWorkflow(id: "h5", result: "生成失败")
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "content",
+                        text: "H5 生成失败，请检查本地服务或 Tailscale。",
+                        threadId: thread
+                    ))
+                }
+            }
+        }
+        isThinking = false
+        return true
+    }
+
+    private func makePPTFile(title: String, name: String, firm: String, areas: String, phone: String, email: String) async -> URL? {
+        guard let script = deliverableScript("make-ppt.mjs") else { return nil }
+        let out = deliverablesDirectory.appendingPathComponent("profile-\(Int(Date().timeIntervalSince1970)).pptx")
+        let ok = await Task.detached(priority: .userInitiated) {
+            Self.runNode(script: script, arguments: [
+                "--title", title, "--name", name, "--firm", firm,
+                "--areas", areas, "--phone", phone, "--email", email, "--out", out.path
+            ])
+        }.value
+        return ok && FileManager.default.fileExists(atPath: out.path) ? out : nil
+    }
+
+    private func makeH5Site(title: String, subtitle: String, name: String, firm: String, areas: String) async -> String? {
+        guard let script = deliverableScript("make-h5.mjs") else { return nil }
+        let site = deliverablesDirectory.appendingPathComponent("site", isDirectory: true)
+        let ok = await Task.detached(priority: .userInitiated) {
+            Self.runNode(script: script, arguments: [
+                "--title", title, "--subtitle", subtitle, "--name", name,
+                "--firm", firm, "--areas", areas, "--phone", "", "--email", "",
+                "--outDir", site.path
+            ])
+        }.value
+        guard ok else { return nil }
+        return webServer.start(directory: site)
+    }
+
     private func handleMediaIntent(_ text: String, imageData: Data?, thread: String) -> Bool {
         let imageWords = ["生成封面", "做一张封面", "文生图", "图生图", "生成图片", "做海报", "封面图"]
         guard imageWords.contains(where: { text.contains($0) }) else { return false }
@@ -675,6 +848,7 @@ final class AppState: ObservableObject {
             let url = generated
             await MainActor.run {
                 if let url {
+                    self.recordDeliverable(type: "poster", title: "专属海报", path: url.path)
                     self.appendAssistantMessage(ChatMessage(
                         role: "assistant",
                         assistantId: "content",
@@ -1490,6 +1664,16 @@ final class AppState: ObservableObject {
 
     // MARK: - Deliverables
 
+    func recordDeliverable(type: String, title: String, path: String? = nil, url: String? = nil) {
+        let item = DeliverableItem(type: type, title: title, path: path, url: url)
+        deliverables.insert(item, at: 0)
+        if deliverables.count > 200 { deliverables = Array(deliverables.prefix(200)) }
+        if let data = try? JSONEncoder().encode(deliverables) {
+            UserDefaults.standard.set(data, forKey: "openlawyer.deliverables")
+        }
+        HubServer.shared.updateDeliverables(deliverables)
+    }
+
     private var deliverablesDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/OpenLawyer/deliverables", isDirectory: true)
@@ -1559,6 +1743,7 @@ final class AppState: ObservableObject {
                 if let url = self.webServer.start(directory: site) {
                     self.h5URL = url
                     self.h5Running = true
+                    self.recordDeliverable(type: "h5", title: "对外 H5", url: url)
                     self.finishWorkflow(id: "h5", result: "已启动：\(url)")
                     self.showToast("H5 已启动：\(url)")
                 } else {

@@ -5,186 +5,118 @@ import OpenLawyerCore
 struct DeliverablesView: View {
     @EnvironmentObject var app: AppState
 
-    @State private var title = "企业法律服务"
-    @State private var subtitle = "把复杂法律问题，变成可执行方案"
-    @State private var name = ""
-    @State private var firm = ""
-    @State private var areas = "公司商事、劳动用工、合同审查"
-    @State private var phone = ""
-    @State private var email = ""
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 PageHeader(
                     title: "交付物",
-                    subtitle: "海报 · 介绍 PPT · 对外 H5，一处生成"
-                )
-
-                profileCard
-
-                HStack(alignment: .top, spacing: 12) {
-                    actionCard(
-                        symbol: "photo.on.rectangle",
-                        tint: Theme.purple,
-                        title: "专属海报",
-                        detail: "竖版 1080×1350，适合朋友圈与公众号封面"
-                    ) {
-                        app.generatePoster(title: title, subtitle: subtitle)
+                    subtitle: "对话里直接生成，这里统一汇总"
+                ) {
+                    Button("去对话生成") {
+                        app.openChat(threadId: "group")
                     }
-
-                    actionCard(
-                        symbol: "rectangle.on.rectangle",
-                        tint: Theme.accent,
-                        title: "介绍 PPT",
-                        detail: "16:9 个人介绍，含服务内容、流程与联系方式"
-                    ) {
-                        app.generatePPT(
-                            title: title, subtitle: subtitle, name: displayedName,
-                            firm: displayedFirm, areas: areas, phone: phone, email: email
-                        )
-                    }
-
-                    actionCard(
-                        symbol: "safari",
-                        tint: Theme.green,
-                        title: "对外 H5",
-                        detail: "生成展示页，通过本地服务 + Tailscale 打开"
-                    ) {
-                        app.generateH5(
-                            title: title, subtitle: subtitle, name: displayedName,
-                            firm: displayedFirm, areas: areas, phone: phone, email: email
-                        )
-                    }
+                    .buttonStyle(PrimaryButtonStyle())
                 }
 
-                if app.h5Running {
-                    h5Card
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("在群聊里直接说：")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.secondary)
+                    Text("“帮我做一张律师个人专属海报”")
+                    Text("“帮我做一份介绍 PPT”")
+                    Text("“帮我做一个对外展示 H5”")
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .panel(padding: 14)
+
+                if app.deliverables.isEmpty {
+                    EmptyHint(
+                        symbol: "square.stack.3d.up",
+                        title: "还没有交付物",
+                        detail: "在对话里让小媒生成海报、PPT 或 H5，完成后会自动汇总到这里"
+                    )
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(app.deliverables) { item in
+                            row(item)
+                        }
+                    }
                 }
             }
             .padding(24)
         }
-        .onAppear {
-            if name.isEmpty { name = app.settings.lawyerName }
-            if firm.isEmpty { firm = app.settings.firmName }
-            if phone.isEmpty { phone = "" }
-        }
     }
 
-    private var displayedName: String { name.isEmpty ? app.settings.lawyerName : name }
-    private var displayedFirm: String { firm.isEmpty ? app.settings.firmName : firm }
+    private func row(_ item: DeliverableItem) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol(item.type))
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(tint(item.type))
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(tint(item.type).opacity(0.12)))
 
-    private var profileCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("展示信息")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.text)
-            Text("这些字段会同时用于海报、PPT 和 H5。")
-                .font(.system(size: 10))
-                .foregroundStyle(Theme.muted)
-
-            HStack(spacing: 10) {
-                field("主标题", $title, "企业法律服务")
-                field("副标题", $subtitle, "把复杂法律问题，变成可执行方案")
-            }
-            HStack(spacing: 10) {
-                field("律师姓名", $name, "王律师")
-                field("律所 / 团队", $firm, "某某律师事务所")
-            }
-            HStack(spacing: 10) {
-                field("执业方向", $areas, "公司商事、劳动用工、合同审查")
-                field("电话", $phone, "13800000000")
-            }
-            field("邮箱", $email, "lawyer@example.com")
-        }
-        .panel(padding: 16)
-    }
-
-    private func field(_ label: String, _ text: Binding<String>, _ placeholder: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(.system(size: 10))
-                .foregroundStyle(Theme.muted)
-            TextField(placeholder, text: text)
-                .textFieldStyle(.roundedBorder)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func actionCard(
-        symbol: String,
-        tint: Color,
-        title: String,
-        detail: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(tint)
-            Text(title)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Theme.text)
-            Text(detail)
-                .font(.system(size: 10.5))
-                .foregroundStyle(Theme.secondary)
-                .lineSpacing(3)
-            Spacer(minLength: 8)
-            Button("生成") { action() }
-                .buttonStyle(PrimaryButtonStyle())
-        }
-        .frame(maxWidth: .infinity, minHeight: 170, alignment: .leading)
-        .panel(padding: 16)
-    }
-
-    private var h5Card: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("H5 对外展示")
-                    .font(.system(size: 13, weight: .semibold))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title)
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Theme.text)
-                Circle().fill(Theme.green).frame(width: 6, height: 6)
-                Spacer()
-                Button("停止服务") { app.stopH5() }
-                    .buttonStyle(DangerButtonStyle())
-            }
-
-            HStack(spacing: 12) {
-                if let qr = AppState.makeQRCode(app.h5URL) {
-                    Image(nsImage: qr)
-                        .interpolation(.none)
-                        .resizable()
-                        .frame(width: 110, height: 110)
-                        .padding(6)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(.white))
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(app.h5URL)
-                        .font(.mono(10))
+                Text("\(typeLabel(item.type)) · \(item.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.mono(9))
+                    .foregroundStyle(Theme.muted)
+                if let url = item.url, !url.isEmpty {
+                    Text(url)
+                        .font(.mono(9))
                         .foregroundStyle(Theme.accent)
                         .textSelection(.enabled)
-                    Text("手机连接同一 Tailscale 网络即可打开。把链接发给客户也能直接演示。")
-                        .font(.system(size: 10))
-                        .foregroundStyle(Theme.muted)
-                    HStack(spacing: 8) {
-                        Button("复制链接") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(app.h5URL, forType: .string)
-                            app.showToast("链接已复制")
-                        }
-                        .buttonStyle(GhostButtonStyle())
-                        Button("在浏览器打开") {
-                            if let url = URL(string: app.h5URL) {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
-                        .buttonStyle(GhostButtonStyle())
-                    }
+                        .lineLimit(1)
                 }
-                Spacer()
+            }
+
+            Spacer()
+
+            if let path = item.path, !path.isEmpty {
+                Button("打开") {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                }
+                .buttonStyle(GhostButtonStyle())
+            }
+            if let url = item.url, !url.isEmpty {
+                Button("复制链接") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(url, forType: .string)
+                    app.showToast("链接已复制")
+                }
+                .buttonStyle(GhostButtonStyle())
             }
         }
-        .panel(padding: 16)
+        .panel(padding: 12)
+    }
+
+    private func symbol(_ type: String) -> String {
+        switch type {
+        case "poster": return "photo.on.rectangle"
+        case "ppt": return "rectangle.on.rectangle"
+        case "h5": return "safari"
+        default: return "doc.text"
+        }
+    }
+
+    private func tint(_ type: String) -> Color {
+        switch type {
+        case "poster": return Theme.purple
+        case "ppt": return Theme.accent
+        case "h5": return Theme.green
+        default: return Theme.secondary
+        }
+    }
+
+    private func typeLabel(_ type: String) -> String {
+        switch type {
+        case "poster": return "海报"
+        case "ppt": return "PPT"
+        case "h5": return "H5"
+        default: return "文件"
+        }
     }
 }
