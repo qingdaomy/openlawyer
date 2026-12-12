@@ -689,18 +689,14 @@ final class AppState: ObservableObject {
             )
             try? store.addApproval(publish)
             reload()
-            if let pendingPublish = pendingApprovals.first(where: { $0.title == "发布：内容成片" }) {
-                try? store.decideApproval(id: pendingPublish.id, status: "approved")
-                reload()
-            }
+            updateContentTask("待选择发布平台")
             appendAssistantMessage(ChatMessage(
                 role: "assistant",
                 assistantId: "content",
-                text: "审片已通过，开始自动发布到已登录平台。每个平台的结果我会发回这里。",
+                text: "审片已通过。请选择要发布的平台，直接输入即可：\n全部发布 / 抖音 / 小红书 / 视频号 / 快手",
                 threadId: thread
             ))
             isThinking = false
-            publishLatestContent()
             return true
         }
 
@@ -715,6 +711,30 @@ final class AppState: ObservableObject {
             isThinking = false
             startProduction()
             return true
+        }
+
+        let publishPending = pendingApprovals.contains {
+            $0.title.contains("发布") && $0.isPending
+        }
+        let askedPlatforms = lastAssistantText.contains("选择要发布的平台")
+            || lastAssistantText.contains("全部发布 /")
+        if publishPending || askedPlatforms {
+            if text.contains("全部发布") || text.contains("全平台") {
+                updateContentTask("正在发布全部平台")
+                publishLatestContent()
+                isThinking = false
+                return true
+            }
+            let mapping: [(String, PlatformTarget)] = [
+                ("抖音", .douyin), ("小红书", .xiaohongshu),
+                ("视频号", .wechat), ("快手", .kuaishou)
+            ]
+            if let match = mapping.first(where: { text.contains($0.0) }) {
+                updateContentTask("正在发布\(match.0)")
+                publishLatestContent(platforms: [match.1])
+                isThinking = false
+                return true
+            }
         }
 
         if text.contains("先不发布") || text.contains("稍后发布") {
@@ -796,7 +816,7 @@ final class AppState: ObservableObject {
         return String(script.prefix(160))
     }
 
-    func publishLatestContent() {
+    func publishLatestContent(platforms: [PlatformTarget]? = nil) {
         guard !contentPublishing else { return }
         guard let video = messages.last(where: {
             $0.mediaKind == "video"
@@ -812,7 +832,7 @@ final class AppState: ObservableObject {
 
         Task {
             var lines: [String] = []
-            for target in PlatformTarget.allCases {
+            for target in (platforms ?? PlatformTarget.allCases) {
                 let session = await PlatformSessionChecker.check(target)
                 guard session.loggedIn else {
                     lines.append("\(target.name)：登录失效，未发布")

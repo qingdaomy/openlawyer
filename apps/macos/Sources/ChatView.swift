@@ -18,6 +18,10 @@ struct ChatView: View {
 
         let text = last.text
 
+        if text.contains("选择要发布的平台") || text.contains("全部发布 /") {
+            return ["全部发布", "抖音", "小红书"]
+        }
+
         if text.contains("还没有可发布的成片") || text.contains("还没有可审的成片") {
             return ["直接进成片", "先出文案", "先不做"]
         }
