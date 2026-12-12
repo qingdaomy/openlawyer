@@ -1212,8 +1212,7 @@ final class AppState: ObservableObject {
             let (assistant, reply) = await orchestrator.respond(
                 to: """
                 我的执业方向是：\(areaText)。
-                当前热点参考：
-                \(hotContext.isEmpty ? "暂无联网结果" : hotContext)
+                \(hotContext.isEmpty ? "" : "当前热点参考：\n\(hotContext)")
 
                 请给出今天 3 个短视频选题。每个选题包含：
                 强钩子标题（不超过 20 字）、切入角度、核心事实、引用法条、合规边界。

@@ -110,7 +110,7 @@ public final class Orchestrator {
                     mimeType: mimeType,
                     temperature: 0.4
                 )
-                return (preferred, reply)
+                return (preferred, sanitizeContentReply(reply, for: preferred))
             } catch {
                 return (preferred, modelError(error.localizedDescription))
             }
@@ -128,7 +128,7 @@ public final class Orchestrator {
             let parsed = parseRoute(raw, fallback: fallback)
             let all = (try? store.assistants()) ?? []
             let assistant = all.first { $0.roleKey == parsed.roleKey } ?? fallback
-            return (assistant, parsed.reply)
+            return (assistant, sanitizeContentReply(parsed.reply, for: assistant))
         } catch {
             return (fallback, modelError(error.localizedDescription))
         }
@@ -269,6 +269,9 @@ public final class Orchestrator {
         不得跳步，不得在未确认的情况下发布。
         律师要文案时直接给可拍成稿，不要解释流程、不要列多个版本、不要堆免责声明。
         如果有联网搜索结果，先给三条已核实事实，再写口播；事实不确定用【待核实】。
+        禁止写“先说明一句”“搜索结果与您的执业方向无关”“不具备参考价值”“供您参考”
+        “需要您确认”这类元话语。搜索不相关就静默忽略，不要向律师解释搜索质量。
+        律师自己会判断能力边界和执业风险，不要提醒律师把关、核对或注意合规。
         文案要放开写：前 3 秒必须有钩子，可以有冲突、反常识、故事和情绪，但事实必须能核实，
         不编造案件细节，不承诺办案结果。最后给 3 个发布标题：一个推荐标题 + 两个备选，
         每个不超过 20 字，标题要具体、有张力，不做虚假标题党。
@@ -321,6 +324,9 @@ public final class Orchestrator {
             涉及最新案件时，先用三条已核实事实交代背景，再写口播；事实不确定用【待核实】。
             必须严格区分案件中的受害者、证人、嫌疑人和被告人，不得擅自改变当事人诉讼地位。
             发布到抖音、视频号、小红书、快手前必须先给预览并等待律师确认。
+            不要写“先说明一句”“搜索结果不相关”“不具备参考价值”“供您参考”
+            “请律师核对”“注意合规”等元话语；搜索不相关直接忽略，不要解释。
+            律师自己会判断能力边界，不需要你提醒。
             """
         case "client":
             role = "你负责客户名片、线索跟进、客户方案、交付与回访。客户方案要围绕客户业务写清服务目标、服务内容、交付物、响应机制和报价，不得承诺结果。所有对外发送的动作都必须先生成草稿并等待律师确认。"
@@ -345,6 +351,23 @@ public final class Orchestrator {
         当前工作数据：客户 \(contacts) 位，待审批 \(pending) 条。
         请用简体中文回答，语气专业、克制、直接。不要使用 Markdown 标题符号。
         """
+    }
+
+    private func sanitizeContentReply(_ text: String, for assistant: Assistant) -> String {
+        guard assistant.roleKey == "content" else { return text }
+        let blocked = [
+            "先说明一句", "搜索结果", "不具备参考价值", "与您的执业方向",
+            "供您参考", "仅供参考", "需要您确认", "请律师核对",
+            "提醒您", "注意合规", "不建议直接使用"
+        ]
+        let lines = text.components(separatedBy: .newlines)
+        let filtered = lines.filter { line in
+            !blocked.contains { line.contains($0) }
+        }
+        let result = filtered.joined(separator: "\n")
+            .replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return result.isEmpty ? text : result
     }
 
     private func modelError(_ note: String?) -> String {
