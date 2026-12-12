@@ -87,6 +87,7 @@ final class AppState: ObservableObject {
     @Published var contentPublishing = false
     @Published var mcpStatus = "未启动"
     @Published var mcpTools: [MCPTool] = []
+    @Published var workflows: [WorkflowTask] = []
     private var mcpClient: MCPClient?
     @Published var unreadThreads: Set<String> = []
     private var knownMessageIDs: Set<String> = []
@@ -119,6 +120,10 @@ final class AppState: ObservableObject {
            let saved = try? JSONDecoder().decode([String: PlatformSession].self, from: data) {
             platformSessions = saved
         }
+        if let data = UserDefaults.standard.data(forKey: "openlawyer.workflows"),
+           let saved = try? JSONDecoder().decode([WorkflowTask].self, from: data) {
+            workflows = saved
+        }
         LegalKnowledge.ensureInstalled()
         installHubContractHandlers()
         startHub()
@@ -126,7 +131,10 @@ final class AppState: ObservableObject {
             self?.refreshPlatformSessions()
         }
         Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refreshPlatformSessions() }
+            Task { @MainActor in
+                self?.refreshPlatformSessions()
+                self?.checkWorkflows()
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
             self?.collectSocialMetrics()
@@ -157,6 +165,75 @@ final class AppState: ObservableObject {
         ) { [weak self] _ in
             self?.reload()
         }
+    }
+
+    struct WorkflowTask: Codable, Identifiable {
+        var id: String
+        var title: String
+        var threadId: String
+        var createdAt: Date
+        var lastChecked: Date
+        var reminded15: Bool
+        var reminded60: Bool
+        var status: String
+    }
+
+    private func persistWorkflows() {
+        if let data = try? JSONEncoder().encode(workflows) {
+            UserDefaults.standard.set(data, forKey: "openlawyer.workflows")
+        }
+    }
+
+    func startWorkflow(id: String, title: String, threadId: String = "content") {
+        workflows.removeAll { $0.id == id && $0.status == "pending" }
+        workflows.append(WorkflowTask(
+            id: id, title: title, threadId: threadId,
+            createdAt: Date(), lastChecked: Date(),
+            reminded15: false, reminded60: false, status: "pending"
+        ))
+        persistWorkflows()
+    }
+
+    func finishWorkflow(id: String, result: String) {
+        guard let index = workflows.firstIndex(where: { $0.id == id && $0.status == "pending" }) else { return }
+        workflows[index].status = "done"
+        workflows[index].lastChecked = Date()
+        persistWorkflows()
+        appendAssistantMessage(ChatMessage(
+            role: "assistant",
+            assistantId: "content",
+            text: "✅ \(workflows[index].title)：\(result)",
+            threadId: workflows[index].threadId
+        ))
+    }
+
+    func checkWorkflows() {
+        let now = Date()
+        var changed = false
+        for index in workflows.indices where workflows[index].status == "pending" {
+            let age = now.timeIntervalSince(workflows[index].createdAt)
+            workflows[index].lastChecked = now
+            changed = true
+            if age >= 900, !workflows[index].reminded15 {
+                workflows[index].reminded15 = true
+                appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "⏰ 提醒：\(workflows[index].title) 已等待 15 分钟，还没有确认。回复继续、重做或先暂停。",
+                    threadId: workflows[index].threadId
+                ))
+            }
+            if age >= 3600, !workflows[index].reminded60 {
+                workflows[index].reminded60 = true
+                appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "⏰ 提醒：\(workflows[index].title) 已等待 1 小时，仍未确认。需要我现在重试或暂停吗？",
+                    threadId: workflows[index].threadId
+                ))
+            }
+        }
+        if changed { persistWorkflows() }
     }
 
     // MARK: - Hub
@@ -681,6 +758,8 @@ final class AppState: ObservableObject {
             if let review, abs(review.createdAt.timeIntervalSince(video.createdAt)) < 300 {
                 try? store.decideApproval(id: review.id, status: "approved")
             }
+            finishWorkflow(id: "review", result: "审片通过")
+            startWorkflow(id: "publish", title: "发布 · \(latestContentTitle())")
             updateContentTask("审片通过，正在自动发布")
             let publish = Approval(
                 title: "发布：内容成片",
@@ -849,6 +928,7 @@ final class AppState: ObservableObject {
             }
             await MainActor.run {
                 self.contentPublishing = false
+                self.finishWorkflow(id: "publish", result: lines.joined(separator: "；"))
                 self.updateContentTask("发布结果已返回")
                 self.appendAssistantMessage(ChatMessage(
                     role: "assistant",
@@ -941,6 +1021,7 @@ final class AppState: ObservableObject {
         let eta = Date().addingTimeInterval(2 * 60)
         let title = latestContentTitle()
         production = ProductionState(title: title, stage: "生成配音与画面", progress: 0.35, eta: eta)
+        startWorkflow(id: "production", title: "成片制作 · \(title)")
         updateContentTask("生成成片 · 预计 \(Self.timeString(eta))")
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
@@ -988,6 +1069,8 @@ final class AppState: ObservableObject {
                         threadId: thread
                     )
                     self.appendAssistantMessage(message)
+                    self.finishWorkflow(id: "production", result: "成片已生成，等待审片")
+                    self.startWorkflow(id: "review", title: "审片 · \(title)")
                     let approval = Approval(
                         title: "审片：内容成片",
                         detail: "成片已生成，请确认画面、字幕和配音。文件：\(out.lastPathComponent)",
@@ -998,6 +1081,7 @@ final class AppState: ObservableObject {
                     self.showToast("成片已生成，已加入待审批")
                 } else {
                     self.updateContentTask("成片生成失败")
+                    self.finishWorkflow(id: "production", result: "生成失败")
                     self.showToast("成片生成失败")
                 }
             }
