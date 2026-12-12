@@ -18,6 +18,10 @@ struct ChatView: View {
 
         let text = last.text
 
+        if text.contains("还没有可发布的成片") || text.contains("还没有可审的成片") {
+            return ["直接进成片", "先出文案", "先不做"]
+        }
+
         if text.contains("已按配方")
             || (text.contains("合同编号") && text.contains("第一条"))
             || (text.contains("第一条") && (text.contains("合同") || text.contains("协议"))) {
@@ -34,7 +38,10 @@ struct ChatView: View {
         if text.contains("审片") && (text.contains("确认") || text.contains("通过")) {
             return ["审片通过", "重做", "先不发布"]
         }
-        if text.contains("发布") && (text.contains("确认") || text.contains("排发布")) {
+        if text.contains("审片已通过")
+            || text.contains("发布已确认")
+            || text.contains("发布：内容成片")
+            || text.contains("发布审批") {
             return ["确认发布", "稍后发布", "先不发布"]
         }
         if text.contains("可拍") && !text.contains("收到") {

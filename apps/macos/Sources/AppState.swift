@@ -530,7 +530,9 @@ final class AppState: ObservableObject {
         }
 
         Task {
-            let preferred = thread == "group" ? self.preferredAssistantId(in: prompt) : thread
+            let preferred = thread == "group"
+                ? (self.preferredAssistantId(in: prompt) ?? self.implicitContentAssistant(in: prompt))
+                : thread
             let history = Array(self.messages.filter { $0.threadId == thread }.dropLast().suffix(12))
             let (assistant, reply) = await orchestrator.respond(
                 to: prompt,
@@ -811,6 +813,14 @@ final class AppState: ObservableObject {
                 showToast("合同生成失败")
             }
         }
+    }
+
+    private func implicitContentAssistant(in text: String) -> String? {
+        let contentWords = ["视频", "口播", "文案", "选题", "成片", "分镜", "封面"]
+        guard contentWords.contains(where: { text.contains($0) }) else { return nil }
+        let otherRoles = ["合同", "律师函", "客户", "日程", "预约", "法规", "案例"]
+        guard !otherRoles.contains(where: { text.contains($0) }) else { return nil }
+        return assistants.first(where: { $0.roleKey == "content" })?.id
     }
 
     private func preferredAssistantId(in text: String) -> String? {
