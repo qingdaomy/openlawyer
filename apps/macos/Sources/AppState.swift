@@ -681,21 +681,26 @@ final class AppState: ObservableObject {
             if let review, abs(review.createdAt.timeIntervalSince(video.createdAt)) < 300 {
                 try? store.decideApproval(id: review.id, status: "approved")
             }
-            updateContentTask("审片通过，待发布")
+            updateContentTask("审片通过，正在自动发布")
             let publish = Approval(
                 title: "发布：内容成片",
-                detail: "审片已通过。请选择发布平台，生成草稿后再确认发布。",
+                detail: "审片已通过，系统自动发布到已登录平台。",
                 kind: "publish"
             )
             try? store.addApproval(publish)
             reload()
+            if let pendingPublish = pendingApprovals.first(where: { $0.title == "发布：内容成片" }) {
+                try? store.decideApproval(id: pendingPublish.id, status: "approved")
+                reload()
+            }
             appendAssistantMessage(ChatMessage(
                 role: "assistant",
                 assistantId: "content",
-                text: "审片已通过。已生成发布审批，请到内容页选择平台并先生成草稿。",
+                text: "审片已通过，开始自动发布到已登录平台。每个平台的结果我会发回这里。",
                 threadId: thread
             ))
             isThinking = false
+            publishLatestContent()
             return true
         }
 
