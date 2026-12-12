@@ -224,22 +224,70 @@ struct MobileChat: View {
 
     private var quickReplies: [String] {
         let last = state.threadMessages.last(where: { $0.role == "assistant" })?.text ?? ""
-        if last.contains("审批") || last.contains("预览") || last.contains("确认") {
-            return ["先预览", "批准", "驳回"]
+
+        if last.contains("选择要发布的平台") || last.contains("全部发布 /") {
+            return ["全部发布", "抖音", "小红书"]
         }
+        if last.contains("还没有可发布的成片") || last.contains("还没有可审的成片") {
+            return ["直接进成片", "先出文案", "先不做"]
+        }
+        if last.contains("标题：") && last.count > 100 && !last.contains("分镜脚本") {
+            return ["直接进成片", "自定义片头片尾", "再改一版"]
+        }
+        if last.contains("已按配方")
+            || (last.contains("合同编号") && last.contains("第一条")) {
+            return ["再改一版", "检查合同风险", "先这样"]
+        }
+        if (last.contains("沿用") && last.contains("文案"))
+            || last.contains("直接进成片") || last.contains("先出文案") {
+            return ["直接进成片", "先出文案", "先暂停"]
+        }
+        if last.contains("替换还是") || (last.contains("是指") && last.contains("替换")) {
+            return ["对，替换", "不是，各出一条", "先不出这条"]
+        }
+        if last.contains("审片") && (last.contains("确认") || last.contains("通过")) {
+            return ["审片通过", "重做", "先不发布"]
+        }
+        if last.contains("审片已通过")
+            || last.contains("发布已确认")
+            || last.contains("发布：内容成片") {
+            return ["确认发布", "稍后发布", "先不发布"]
+        }
+        if last.contains("可拍") && !last.contains("收到") {
+            return ["可拍", "再改一版", "先不拍"]
+        }
+        if last.contains("三组") || last.contains("3 组")
+            || last.contains("三个版本") || last.contains("3 个版本") {
+            return ["用第 1 组", "用第 2 组", "用第 3 组"]
+        }
+        if last.contains("逐字稿") || last.contains("分镜")
+            || last.contains("第二版") || last.contains("第一版") {
+            return ["确认这版", "再改一版", "先不拍"]
+        }
+        if last.contains("确认文案") || (last.contains("文案") && last.contains("确认")) {
+            return ["确认文案", "再改一版", "先看分镜"]
+        }
+        if last.contains("您是指") || last.contains("是指") || last.contains("是不是")
+            || last.contains("是否") || last.contains("对吗") || last.contains("吗？") {
+            return ["对，立刻做", "不是，我再说明", "先算了"]
+        }
+        if last.contains("选题") && (last.contains("1.") || last.contains("第 1")) {
+            return ["按第 1 条做视频", "换一批", "先不拍"]
+        }
+        if last.contains("成片") || last.contains("审片") {
+            return ["确认成片", "重做", "先不发布"]
+        }
+        if last.contains("补充") || last.contains("具体") || last.contains("没太清楚") {
+            return ["我再补充一下", "先看客户", "稍后再说"]
+        }
+
         switch assistant.roleKey {
-        case "content":
-            return ["换一个选题", "直接出文案", "再给 3 个"]
-        case "client":
-            return ["看客户详情", "先预览", "发跟进消息"]
-        case "document":
-            return ["直接出稿", "换成律师函", "检查法条"]
-        case "schedule":
-            return ["排到明天", "加一个提醒", "看本周"]
-        case "intel":
-            return ["转成选题", "继续跟踪", "只看官方的"]
-        default:
-            return ["先做第一步", "帮我拆解", "看今日待办"]
+        case "content": return ["直接出文案", "再给 3 个选题", "换一个角度"]
+        case "client": return ["看客户详情", "先预览", "发跟进消息"]
+        case "document": return ["直接出稿", "检查法条", "再改一版"]
+        case "schedule": return ["排到明天", "加一个提醒", "看本周"]
+        case "intel": return ["转成选题", "继续跟踪", "只看官方的"]
+        default: return ["先做第一步", "帮我拆解", "看今日待办"]
         }
     }
 

@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 public struct MCPTool: Codable, Sendable, Identifiable {
@@ -147,3 +148,5 @@ public final class MCPClient {
         }
     }
 }
+
+#endif
