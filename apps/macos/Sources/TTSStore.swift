@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import OpenLawyerCore
 
 struct TTSVoiceOption: Identifiable, Hashable {
     let id: String
@@ -11,7 +12,7 @@ enum TTSVoiceStore {
     static let defaultVoice = "edge:zh-CN-XiaoxiaoNeural"
     static let defaultRate = 130
 
-    static let options: [TTSVoiceOption] = [
+    static let baseOptions: [TTSVoiceOption] = [
         TTSVoiceOption(id: "edge:zh-CN-XiaoxiaoNeural", label: "晓晓 · 自然女声（推荐）", isNeural: true),
         TTSVoiceOption(id: "edge:zh-CN-YunyangNeural", label: "云扬 · 专业男声", isNeural: true),
         TTSVoiceOption(id: "edge:zh-CN-YunxiNeural", label: "云希 · 阳光男声", isNeural: true),
@@ -23,9 +24,59 @@ enum TTSVoiceStore {
         TTSVoiceOption(id: "Meijia (中文（台湾）)", label: "Meijia · 系统语音", isNeural: false)
     ]
 
+    static var options: [TTSVoiceOption] {
+        var result = baseOptions
+        let custom = customVoiceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !custom.isEmpty, !result.contains(where: { $0.id == custom }) {
+            result.insert(TTSVoiceOption(
+                id: custom,
+                label: "自定义 · \(customLabel)",
+                isNeural: true
+            ), at: 0)
+        }
+        return result
+    }
+
+    static var customVoiceID: String {
+        UserDefaults.standard.string(forKey: "openlawyer.tts_custom_voice") ?? ""
+    }
+
+    static var customProvider: String {
+        UserDefaults.standard.string(forKey: "openlawyer.tts_custom_provider") ?? "Edge TTS"
+    }
+
+    static var customBaseURL: String {
+        UserDefaults.standard.string(forKey: "openlawyer.tts_custom_base_url") ?? ""
+    }
+
+    static var customAPIKey: String {
+        Keychain.get("openlawyer.tts_custom_key") ?? ""
+    }
+
+    static var customLabel: String {
+        let id = customVoiceID
+        if id.hasPrefix("edge:") { return String(id.dropFirst(5)) }
+        return id
+    }
+
+    static func saveCustom(id: String, provider: String, baseURL: String, apiKey: String) {
+        var normalized = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        if provider == "Edge TTS", !normalized.isEmpty, !normalized.hasPrefix("edge:") {
+            normalized = "edge:" + normalized
+        }
+        UserDefaults.standard.set(normalized, forKey: "openlawyer.tts_custom_voice")
+        UserDefaults.standard.set(provider, forKey: "openlawyer.tts_custom_provider")
+        UserDefaults.standard.set(baseURL, forKey: "openlawyer.tts_custom_base_url")
+        if apiKey.isEmpty {
+            Keychain.delete("openlawyer.tts_custom_key")
+        } else {
+            Keychain.set(apiKey, for: "openlawyer.tts_custom_key")
+        }
+    }
+
     static var voice: String {
         let saved = UserDefaults.standard.string(forKey: "openlawyer.tts_voice") ?? ""
-        if !saved.isEmpty, options.contains(where: { $0.id == saved }) { return saved }
+        if !saved.isEmpty { return saved }
         return defaultVoice
     }
 

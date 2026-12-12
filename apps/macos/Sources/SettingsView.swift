@@ -18,6 +18,11 @@ struct SettingsView: View {
     @State private var ttsVoice = TTSVoiceStore.voice
     @State private var ttsRate = TTSVoiceStore.rate
     @State private var ttsVoices = TTSVoiceStore.options
+    @State private var showCustomTTS = false
+    @State private var customVoiceID = TTSVoiceStore.customVoiceID
+    @State private var customProvider = TTSVoiceStore.customProvider
+    @State private var customBaseURL = TTSVoiceStore.customBaseURL
+    @State private var customAPIKey = TTSVoiceStore.customAPIKey
 
     var body: some View {
         ScrollView {
@@ -309,6 +314,47 @@ struct SettingsView: View {
                 Text("神经网络音色需要联网；失败时自动回退系统语音。当前默认「晓晓」。")
                     .font(.system(size: 9.5))
                     .foregroundStyle(Theme.muted)
+
+                DisclosureGroup("自定义 TTS 音色（接口预留）", isExpanded: $showCustomTTS) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("服务商", selection: $customProvider) {
+                            ForEach(["Edge TTS", "OpenAI TTS", "Azure", "ElevenLabs", "自定义"], id: \.self) {
+                                Text($0).tag($0)
+                            }
+                        }
+                        .frame(width: 260)
+
+                        TextField("Voice ID，例如 edge:zh-CN-YunxiNeural", text: $customVoiceID)
+                            .textFieldStyle(.roundedBorder)
+                        TextField("接口地址（云端预留）", text: $customBaseURL)
+                            .textFieldStyle(.roundedBorder)
+                        SecureField("API Key（云端预留）", text: $customAPIKey)
+                            .textFieldStyle(.roundedBorder)
+
+                        HStack {
+                            Text("Edge TTS 自定义 voice ID 可直接用于出片；其他云厂商接口预留。")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(Theme.muted)
+                            Spacer()
+                            Button("保存并应用") {
+                                TTSVoiceStore.saveCustom(
+                                    id: customVoiceID.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    provider: customProvider,
+                                    baseURL: customBaseURL,
+                                    apiKey: customAPIKey
+                                )
+                                ttsVoices = TTSVoiceStore.options
+                                if !TTSVoiceStore.customVoiceID.isEmpty {
+                                    ttsVoice = TTSVoiceStore.customVoiceID
+                                }
+                                app.showToast("自定义音色已保存")
+                            }
+                            .buttonStyle(GhostButtonStyle())
+                        }
+                    }
+                    .padding(.top, 6)
+                }
+                .font(.system(size: 10.5))
             }
             .onChange(of: ttsVoice) { _, value in
                 TTSVoiceStore.save(voice: value, rate: ttsRate)
