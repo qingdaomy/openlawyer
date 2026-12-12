@@ -20,31 +20,20 @@ enum TTSVoiceStore {
         UserDefaults.standard.set(rate, forKey: "openlawyer.tts_rate")
     }
 
+    static let knownVoices = [
+        "Tingting (中文（中国大陆）)",
+        "Flo (中文（中国大陆）)",
+        "Meijia (中文（台湾）)",
+        "Eddy (中文（中国大陆）)",
+        "Reed (中文（中国大陆）)",
+        "Sandy (中文（中国大陆）)",
+        "Shelley (中文（中国大陆）)",
+        "Grandma (中文（中国大陆）)",
+        "Grandpa (中文（中国大陆）)"
+    ]
+
     static func voices() -> [String] {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        process.arguments = ["-v", "?"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = Pipe()
-        do {
-            try process.run()
-            process.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let text = String(data: data, encoding: .utf8) ?? ""
-            var names: [String] = []
-            for line in text.components(separatedBy: .newlines) {
-                guard line.contains("zh_CN") || line.contains("zh_TW") || line.contains("zh_HK") else { continue }
-                if let range = line.range(of: #"\s{2,}zh_(CN|TW|HK)"#, options: .regularExpression) {
-                    let name = String(line[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
-                    if !name.isEmpty { names.append(name) }
-                }
-            }
-            let unique = Array(Set(names)).sorted()
-            return unique.isEmpty ? [defaultVoice, "Tingting"] : unique
-        } catch {
-            return [defaultVoice, "Tingting"]
-        }
+        knownVoices
     }
 
     static func preview(voice: String, rate: Int) {
