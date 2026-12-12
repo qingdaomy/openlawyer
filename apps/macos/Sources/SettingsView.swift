@@ -30,6 +30,7 @@ struct SettingsView: View {
                 automationCard
                 ttsCard
                 mediaCard
+                mcpCard
                 hubCard
                 emailCard
                 dataCard
@@ -360,6 +361,47 @@ struct SettingsView: View {
                 Text("当前本地能力：文生图/图生图使用封面引擎；文生视频使用 TTS + 图文成片；图生视频仍需接云端模型。")
                     .font(.system(size: 9.5))
                     .foregroundStyle(Theme.muted)
+            }
+        }
+    }
+
+    private var mcpCard: some View {
+        settingsCard(title: "MCP 工具", symbol: "point.3.connected.trianglepath.dotted") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(app.mcpStatus.hasPrefix("已连接") ? Theme.green : Theme.amber)
+                        .frame(width: 6, height: 6)
+                    Text(app.mcpStatus)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.text)
+                    Spacer()
+                    Button("重新启动") { app.startMCP() }
+                        .buttonStyle(GhostButtonStyle())
+                }
+
+                if app.mcpTools.isEmpty {
+                    Text("本地 MCP 提供法规检索、联网搜索、封面生成和图文成片工具。")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.muted)
+                } else {
+                    ForEach(app.mcpTools) { tool in
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "wrench.and.screwdriver")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Theme.accent)
+                                .frame(width: 18)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(tool.name)
+                                    .font(.mono(10))
+                                    .foregroundStyle(Theme.text)
+                                Text(tool.description)
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

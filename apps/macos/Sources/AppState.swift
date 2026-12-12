@@ -85,6 +85,9 @@ final class AppState: ObservableObject {
     @Published var platformSessions: [String: PlatformSession] = [:]
     @Published var platformChecking = false
     @Published var contentPublishing = false
+    @Published var mcpStatus = "未启动"
+    @Published var mcpTools: [MCPTool] = []
+    private var mcpClient: MCPClient?
     @Published var unreadThreads: Set<String> = []
     private var knownMessageIDs: Set<String> = []
     private var didLoadMessages = false
@@ -130,6 +133,9 @@ final class AppState: ObservableObject {
         }
         Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.collectSocialMetrics() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            self?.startMCP()
         }
 
         Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
@@ -189,6 +195,31 @@ final class AppState: ObservableObject {
             await MainActor.run {
                 self.reloadSocialMetrics()
                 if ok { self.showToast("新媒体数据已更新") }
+            }
+        }
+    }
+
+    func startMCP() {
+        let path = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/OpenLawyer/mcp/openlawyer-mcp.mjs").path
+        guard FileManager.default.fileExists(atPath: path) else {
+            mcpStatus = "未安装本地 MCP"
+            return
+        }
+        mcpStatus = "启动中…"
+        Task.detached(priority: .utility) {
+            do {
+                let client = MCPClient(scriptPath: path)
+                let tools = try client.start()
+                await MainActor.run {
+                    self.mcpClient = client
+                    self.mcpTools = tools
+                    self.mcpStatus = "已连接 · \(tools.count) 个工具"
+                }
+            } catch {
+                await MainActor.run {
+                    self.mcpStatus = "连接失败：\(error.localizedDescription)"
+                }
             }
         }
     }
@@ -515,12 +546,29 @@ final class AppState: ObservableObject {
         }
     }
 
+    private func callMCPCover(prompt: String) async -> URL? {
+        guard let mcpClient else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            guard let text = try? mcpClient.callTool("generate_cover", arguments: ["prompt": prompt]),
+                  let path = text.components(separatedBy: .newlines).last?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                  FileManager.default.fileExists(atPath: path) else {
+                return nil
+            }
+            return URL(fileURLWithPath: path)
+        }.value
+    }
+
     private func handleMediaIntent(_ text: String, imageData: Data?, thread: String) -> Bool {
         let imageWords = ["生成封面", "做一张封面", "文生图", "图生图", "生成图片", "做海报", "封面图"]
         guard imageWords.contains(where: { text.contains($0) }) else { return false }
         let source = imageData.flatMap { NSImage(data: $0) }
         Task {
-            let url = LocalMediaRenderer.generateImage(prompt: text, source: source)
+            var generated = source == nil ? await callMCPCover(prompt: text) : nil
+            if generated == nil {
+                generated = LocalMediaRenderer.generateImage(prompt: text, source: source)
+            }
+            let url = generated
             await MainActor.run {
                 if let url {
                     self.appendAssistantMessage(ChatMessage(
