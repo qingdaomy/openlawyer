@@ -55,8 +55,12 @@ struct MobileDeliverables: View {
                         .foregroundStyle(MTheme.text)
                     ForEach(state.deliverables) { item in
                         HStack(spacing: 9) {
-                            Image(systemName: item.type == "h5" ? "safari" : "doc.richtext")
-                                .foregroundStyle(MTheme.accent)
+                            if item.type == "poster", let path = item.path {
+                                RemoteImage(path: path, maxWidth: 44, maxHeight: 56)
+                            } else {
+                                Image(systemName: item.type == "h5" ? "safari" : "doc.richtext")
+                                    .foregroundStyle(MTheme.accent)
+                            }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.title)
                                     .font(.system(size: 11.5, weight: .medium))

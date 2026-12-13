@@ -16,6 +16,9 @@ struct MobileChat: View {
     @State private var showAssistants = false
     @State private var previewURL: URL?
     @State private var showPreview = false
+    @State private var previewImage: UIImage?
+    @State private var shareFile: URL?
+    @State private var showShareFile = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -84,11 +87,39 @@ struct MobileChat: View {
             state.chatThread = isGroup ? "group" : assistant.id
             state.selectedAssistantID = assistant.id
         }
+        .sheet(item: Binding(
+            get: { previewImage.map { PreviewImageBox(image: $0) } },
+            set: { if $0 == nil { previewImage = nil } }
+        )) { box in
+            ImageViewerSheet(image: box.image)
+        }
+        .sheet(isPresented: $showShareFile) {
+            if let shareFile {
+                ActivityView(items: [shareFile])
+            }
+        }
         .sheet(item: $selectedMessage) { message in
             MessageDetailSheet(
                 message: message,
                 assistant: state.assistants.first { $0.id == message.assistantId }
             )
+        }
+    }
+
+    private func downloadAndShare(_ path: String) async {
+        guard let client = HubClient(baseURL: state.hubURL, token: state.hubToken) else { return }
+        do {
+            let data = try await client.downloadMedia(path: path)
+            let ext = (path as NSString).pathExtension.isEmpty ? "bin" : (path as NSString).pathExtension
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("chat-\(Int(Date().timeIntervalSince1970)).\(ext)")
+            try data.write(to: url)
+            await MainActor.run {
+                shareFile = url
+                showShareFile = true
+            }
+        } catch {
+            await MainActor.run { state.toast = "文件下载失败" }
         }
     }
 
@@ -199,6 +230,27 @@ struct MobileChat: View {
                                 Label("分享", systemImage: "square.and.arrow.up")
                             }
                         }
+
+                    if let path = message.mediaPath, message.mediaKind == "image" {
+                        RemoteImage(path: path) { image in
+                            previewImage = image
+                        }
+                    } else if let path = message.mediaPath, message.mediaKind == "file" {
+                        Button {
+                            Task { await downloadAndShare(path) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "doc.richtext")
+                                Text("打开 / 分享文件")
+                            }
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(MTheme.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(MTheme.accent.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+                    }
 
                     if let path = message.mediaPath, message.mediaKind == "video" {
                         Button {

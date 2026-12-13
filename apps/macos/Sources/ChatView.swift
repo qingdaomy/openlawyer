@@ -271,11 +271,26 @@ struct ChatView: View {
 
                     if let path = message.mediaPath {
                         if message.mediaKind == "image", let image = NSImage(contentsOfFile: path) {
-                            Image(nsImage: image)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(maxWidth: 300, maxHeight: 200)
-                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            Button {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                            } label: {
+                                Image(nsImage: image)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(maxWidth: 320, maxHeight: 240)
+                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    .overlay(alignment: .bottomTrailing) {
+                                        Text("点击放大")
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(.white.opacity(0.85))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 3)
+                                            .background(Capsule().fill(.black.opacity(0.45)))
+                                            .padding(6)
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .help("打开原图")
                         } else if message.mediaKind == "file" {
                             Button {
                                 NSWorkspace.shared.open(URL(fileURLWithPath: path))

@@ -425,6 +425,9 @@ public final class HubServer {
     public var contractPDFHandler: ((ContractPDFRequest) -> Data?)?
     public var legalSearchHandler: ((String) -> [LegalSearchResult])?
     public var contentProduceHandler: ((ContentProduceRequest) -> Void)?
+    /// Lets the host app intercept a remote chat message (poster/PPT/H5/video
+    /// intents) before the generic model reply. Returning true means handled.
+    public var messageHandler: ((ChatRequest) -> Bool)?
     public var posterHandler: ((PosterRequest) -> String?)?
     public var pptHandler: ((PPTRequest) -> String?)?
     public var h5Handler: ((H5Request) -> String?)?
@@ -756,6 +759,15 @@ public final class HubServer {
                     title: "远程指令 · \(String(firstLine.prefix(36)))",
                     detail: "来自 iPhone"
                 ))
+            }
+
+            if let messageHandler, messageHandler(body) {
+                NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                respondEncodable(connection, status: 200,
+                                 value: ChatResponse(assistantId: body.assistantId ?? "content",
+                                                     text: "已收到，正在执行",
+                                                     messageId: userMessage.id))
+                return
             }
 
             Task {

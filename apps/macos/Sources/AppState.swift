@@ -355,6 +355,36 @@ final class AppState: ObservableObject {
     }
 
     private func installHubContractHandlers() {
+        HubServer.shared.messageHandler = { [weak self] request in
+            guard let self else { return false }
+            var handled = false
+            DispatchQueue.main.sync {
+                let data = request.imageBase64.flatMap { Data(base64Encoded: $0) }
+                let text = request.text
+                // Only claim messages that map to a real skill; everything else
+                // still goes to the model.
+                let wantsImage = ["海报", "封面", "配图", "文生图", "图生图", "生成图片"].contains { text.contains($0) }
+                let wantsDoc = ["PPT", "ppt", "演示文稿", "H5", "h5", "展示页"].contains { text.contains($0) }
+                let wantsVideo = text.contains("出片") || text.contains("成片") || text.contains("开始制作")
+                let wantsBranding = text.contains("片头") || text.contains("片尾")
+                guarded: do {
+                    if wantsBranding, self.handleBrandingResponse(text, thread: request.threadId ?? "group") {
+                        handled = true; break guarded
+                    }
+                    if wantsImage, self.handleMediaIntent(text, imageData: data, thread: request.threadId ?? "group") {
+                        handled = true; break guarded
+                    }
+                    if wantsDoc, self.handleArtifactIntent(text, thread: request.threadId ?? "group") {
+                        handled = true; break guarded
+                    }
+                    if wantsVideo, self.handleContentDecision(text, thread: request.threadId ?? "group") {
+                        handled = true; break guarded
+                    }
+                }
+            }
+            return handled
+        }
+
         HubServer.shared.posterHandler = { request in
             let raw = LocalMediaRenderer.generateImage(
                 prompt: request.subtitle.isEmpty ? request.title : "\(request.title) \(request.subtitle)",
@@ -371,6 +401,14 @@ final class AppState: ObservableObject {
                 let name = request.title.isEmpty ? "专属海报" : request.title
                 DispatchQueue.main.async {
                     self.recordDeliverable(type: "poster", title: name, path: path)
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "content",
+                        text: "海报已完成：\(name)",
+                        mediaPath: path,
+                        mediaKind: "image",
+                        threadId: "group"
+                    ))
                 }
             }
             return path
@@ -387,7 +425,15 @@ final class AppState: ObservableObject {
             ])
             guard ok, FileManager.default.fileExists(atPath: out.path) else { return nil }
             DispatchQueue.main.async {
-                self.recordDeliverable(type: "ppt", title: "介绍 PPT", path: out.path)
+                self.recordDeliverable(type: "ppt", title: request.title, path: out.path)
+                self.appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "介绍 PPT 已完成：\(request.title)",
+                    mediaPath: out.path,
+                    mediaKind: "file",
+                    threadId: "group"
+                ))
             }
             return out.path
         }
@@ -402,7 +448,13 @@ final class AppState: ObservableObject {
             ])
             guard ok, let url = self.webServer.start(directory: site) else { return nil }
             DispatchQueue.main.async {
-                self.recordDeliverable(type: "h5", title: "对外 H5", url: url)
+                self.recordDeliverable(type: "h5", title: request.title, url: url)
+                self.appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "对外 H5 已上线：\(url)",
+                    threadId: "group"
+                ))
             }
             return url
         }
@@ -633,6 +685,13 @@ final class AppState: ObservableObject {
     // MARK: - Chat
 
     func send(_ text: String, imageData: Data? = nil) {
+        send(text, imageData: imageData, thread: chatThread, echoUserMessage: true)
+    }
+
+    func send(_ text: String,
+              imageData: Data?,
+              thread overrideThread: String,
+              echoUserMessage: Bool) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || imageData != nil, !isThinking else { return }
 
@@ -647,10 +706,12 @@ final class AppState: ObservableObject {
         }
         let base64 = imageData?.base64EncodedString()
 
-        let thread = chatThread
-        let userMessage = ChatMessage(role: "user", text: display, threadId: thread)
-        messages.append(userMessage)
-        try? store.appendMessage(userMessage)
+        let thread = overrideThread
+        if echoUserMessage {
+            let userMessage = ChatMessage(role: "user", text: display, threadId: thread)
+            messages.append(userMessage)
+            try? store.appendMessage(userMessage)
+        }
         isThinking = true
 
         if handleBrandingResponse(trimmed, thread: thread) {
@@ -846,24 +907,40 @@ final class AppState: ObservableObject {
     }
 
     private func handleMediaIntent(_ text: String, imageData: Data?, thread: String) -> Bool {
-        let imageWords = ["生成封面", "做一张封面", "文生图", "图生图", "生成图片", "做海报", "封面图"]
+        let imageWords = ["生成封面", "做一张封面", "文生图", "图生图", "生成图片",
+                          "做海报", "封面图", "海报", "生成配图", "配一张图", "做张图"]
         guard imageWords.contains(where: { text.contains($0) }) else { return false }
         let source = imageData.flatMap { NSImage(data: $0) }
+        let personal = text.contains("个人") || text.contains("专属") || text.contains("律师形象")
+        let lawyer = settings.lawyerName
+        let firm = settings.firmName
+        let areas = PracticeAreaStore.load().sorted().prefix(3).joined(separator: " · ")
         Task {
-            var generated = source == nil ? await callMCPCover(prompt: text) : nil
-            if generated == nil {
+            var generated = await Task.detached(priority: .userInitiated) {
+                LocalMediaRenderer.generateImage(prompt: text, source: source)
+            }.value
+            if generated == nil, source == nil {
+                generated = await callMCPCover(prompt: text)
+            }
+            var posterTitle = personal && !lawyer.isEmpty ? "\(lawyer)律师" : "封面"
+            var posterSubtitle = personal && !areas.isEmpty ? areas : ""
+            if personal, let raw = generated {
                 generated = await Task.detached(priority: .userInitiated) {
-                    LocalMediaRenderer.generateImage(prompt: text, source: source)
+                    LocalMediaRenderer.composeCover(background: raw,
+                                                   title: posterTitle,
+                                                   subtitle: posterSubtitle,
+                                                   footer: firm) ?? raw
                 }.value
             }
             let url = generated
             await MainActor.run {
                 if let url {
-                    self.recordDeliverable(type: "poster", title: "专属海报", path: url.path)
+                    let name = personal && !lawyer.isEmpty ? "\(lawyer)律师 · 个人海报" : "封面"
+                    self.recordDeliverable(type: "poster", title: name, path: url.path)
                     self.appendAssistantMessage(ChatMessage(
                         role: "assistant",
                         assistantId: "content",
-                        text: source == nil ? "封面已生成。" : "已基于上传图片生成新封面。",
+                        text: source == nil ? "\(name)已完成。" : "已基于上传图片生成新封面。",
                         mediaPath: url.path,
                         mediaKind: "image",
                         threadId: thread
