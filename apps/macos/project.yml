@@ -26,6 +26,9 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         NSHumanReadableCopyright: "OpenLawyer · Apache-2.0"
         NSHighResolutionCapable: true
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: "连接本机 Hub、局域网 GPU 服务和 Tailscale，数据不经过第三方服务器。"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.openlawyer.desktop

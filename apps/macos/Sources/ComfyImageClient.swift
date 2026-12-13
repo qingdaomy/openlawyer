@@ -175,18 +175,16 @@ enum ComfyImageClient {
 
         if let info = try? getJSON(root.appendingPathComponent("object_info"), timeout: 120) as? [String: Any] {
             unets = options(info, node: "UnetLoaderGGUF", field: "unet_name")
-            clips = options(info, node: "CLIPLoaderGGUF", field: "clip_name")
+            clips = options(info, node: "CLIPLoader", field: "clip_name")
+            if clips.isEmpty { clips = options(info, node: "CLIPLoaderGGUF", field: "clip_name") }
             vaes = options(info, node: "VAELoader", field: "vae_name")
         }
 
-        // Live disk index wins over a stale object_info cache.
+        // Only trust the live file index when it actually lists something; some
+        // deployments answer it from another process and return empty arrays.
         if let disk = try? getJSON(root.appendingPathComponent("api/experiment/models/unet_gguf"), timeout: 30) as? [[String: Any]] {
             let names = disk.compactMap { $0["name"] as? String }
-            if names.isEmpty {
-                unets = []
-            } else {
-                unets = names
-            }
+            if !names.isEmpty { unets = names }
         }
 
         if unets.isEmpty {
@@ -268,15 +266,15 @@ enum ComfyImageClient {
                    "inputs": ["images": ["7", 0], "filename_prefix": "openlawyer"]]
         ] as [String: Any]) : ([
             "1": ["class_type": "UnetLoaderGGUF", "inputs": ["unet_name": unet]],
-            "2": ["class_type": "CLIPLoaderGGUF",
-                  "inputs": ["clip_name": clip, "type": "lumina2"]],
+            "2": ["class_type": "CLIPLoader",
+                  "inputs": ["clip_name": clip, "type": "lumina2", "device": "default"]],
             "3": ["class_type": "VAELoader", "inputs": ["vae_name": vae]],
             "4": ["class_type": "ModelSamplingAuraFlow",
                   "inputs": ["model": ["1", 0], "shift": 3.0]],
             "5": ["class_type": "CLIPTextEncode",
                   "inputs": ["clip": ["2", 0], "text": prompt]],
-            "6": ["class_type": "CLIPTextEncode",
-                  "inputs": ["clip": ["2", 0], "text": negative]],
+            "6": ["class_type": "ConditioningZeroOut",
+                  "inputs": ["conditioning": ["5", 0]]],
             "7": ["class_type": "EmptySD3LatentImage",
                   "inputs": ["width": width, "height": height, "batch_size": 1]],
             "8": ["class_type": "KSampler",
@@ -293,9 +291,19 @@ enum ComfyImageClient {
         ] as [String: Any])
 
         do {
-            let submitted = try postJSON(root.appendingPathComponent("prompt"),
-                                         body: ["prompt": workflow, "client_id": "openlawyer"],
-                                         timeout: 60) as? [String: Any]
+            let payload: [String: Any] = ["prompt": workflow, "client_id": "openlawyer"]
+            var submitted: [String: Any]?
+            do {
+                submitted = try postJSON(root.appendingPathComponent("api/prompt"),
+                                         body: payload, timeout: 60) as? [String: Any]
+            } catch {
+                if let comfy = error as? ComfyError, case let .http(code, _) = comfy, code == 404 || code == 405 {
+                    submitted = try postJSON(root.appendingPathComponent("prompt"),
+                                             body: payload, timeout: 60) as? [String: Any]
+                } else {
+                    throw error
+                }
+            }
             guard let promptID = submitted?["prompt_id"] as? String else {
                 lastError = "服务端没有返回任务编号"
                 return nil

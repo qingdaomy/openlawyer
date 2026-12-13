@@ -73,6 +73,14 @@ enum ContractPDFExporter {
 
     static var contentWidth: CGFloat { pageWidth - marginLeft - marginRight }
 
+    /// Contracts land in App Support so macOS never asks for Desktop/Documents
+    /// access and the lawyer never picks a folder.
+    static var outputDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("OpenLawyer/contracts", isDirectory: true)
+    }
+
     static func export(_ options: Options) -> URL? {
         guard let data = data(options) else { return nil }
         let stamp = Int(Date().timeIntervalSince1970)
@@ -80,8 +88,8 @@ enum ContractPDFExporter {
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
             .prefix(24)
-        let url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Desktop/\(safeTitle)-\(stamp).pdf")
+        try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        let url = outputDirectory.appendingPathComponent("\(safeTitle)-\(stamp).pdf")
         do {
             try data.write(to: url)
             return url

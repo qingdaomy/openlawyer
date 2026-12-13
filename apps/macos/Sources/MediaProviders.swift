@@ -125,8 +125,8 @@ enum LocalMediaRenderer {
             if let url = ComfyImageClient.generate(
                 prompt: visualPrompt(prompt),
                 negative: "文字, 水印, logo, 低清晰度, 变形, 血腥",
-                width: 1080,
-                height: 1350
+                width: 896,
+                height: 1120
             ) {
                 return url
             }
@@ -141,12 +141,15 @@ enum LocalMediaRenderer {
         }
     }
 
-    /// Turns a short Chinese brief into a visual-only prompt (image models
-    /// render text badly, so we ask for layout-friendly abstract imagery).
+    /// Turns a short Chinese brief into a visual-only prompt. The model must
+    /// never be asked to draw words: it renders Chinese text as garbage, so we
+    /// map the topic to a scene and forbid lettering explicitly.
     static func visualPrompt(_ prompt: String) -> String {
-        let cleaned = cleanedPrompt(prompt)
+        let scene = VisualScene.forText(prompt)
         return """
-        专业法律与商业主题视觉背景，抽象构图，深色低饱和色调，柔和辉光，        电影级布光，留出大面积文字排版空间，画面中不要出现任何文字、字母、标志。        主题：\(cleaned)
+        深色极简商业摄影，电影级侧光，低饱和灰蓝调，浅景深，大面积留白便于排版。
+        画面主体：\(scene)。
+        纯视觉画面，画面中不得出现任何文字、汉字、字母、数字、标志、水印、排版稿。
         """
     }
 
@@ -269,5 +272,44 @@ enum LocalMediaRenderer {
         if text.isEmpty { text = "法律服务" }
         return String(text.prefix(48))
     }
+}
 
+enum VisualScene {
+    private static let table: [(keys: [String], scene: String)] = [
+        (["劳动", "工伤", "工资", "辞退", "裁员", "试用期", "社保"],
+         "一间安静的现代办公室，桌面摊开的劳动合同与钢笔，窗外是写字楼玻璃幕墙"),
+        (["合同", "协议", "条款", "违约", "签署"],
+         "深色木桌上的一份文件与金属钢笔特写，纸面只有模糊的横线，没有可读文字"),
+        (["公司", "股权", "股东", "上市", "并购", "董事"],
+         "现代写字楼玻璃幕墙仰拍，冷调光线，几何线条"),
+        (["婚姻", "离婚", "子女", "抚养", "继承", "遗嘱"],
+         "傍晚客厅的一束光落在空沙发上，安静克制"),
+        (["交通事故", "赔偿", "车", "醉驾"],
+         "夜晚城市道路的长曝光光轨，湿漉漉的沥青反光"),
+        (["刑事", "辩护", "取保", "诈骗", "判刑"],
+         "昏暗法庭里的木质法台与法槌特写，背景虚化"),
+        (["知识产权", "商标", "专利", "侵权", "著作权"],
+         "创意工作室的桌面，设计稿与铅笔，暖色台灯"),
+        (["房产", "租赁", "物业", "买房", "二手房"],
+         "住宅楼道里的一扇门与一串钥匙特写，自然光"),
+        (["债", "欠款", "执行", "借贷", "担保"],
+         "账本、计算器与一叠整齐的文件，桌面俯拍"),
+        (["网络", "数据", "隐私", "信息", "算法", "AI"],
+         "服务器机房的冷光通道，细密的数据光线"),
+        (["谣言", "辟谣", "转发", "舆论", "热搜"],
+         "手机屏幕的冷光映在深色桌面上，背景虚化的城市夜景"),
+        (["税务", "发票", "合规", "监管"],
+         "办公桌上摊开的票据与放大镜，俯拍，冷调"),
+        (["医疗", "医院", "事故", "鉴定"],
+         "医院走廊的尽头一束光，安静无人"),
+        (["涉外", "跨境", "出海", "海关"],
+         "港口集装箱与远处的货轮，清晨薄雾")
+    ]
+
+    static func forText(_ text: String) -> String {
+        for entry in table where entry.keys.contains(where: { text.contains($0) }) {
+            return entry.scene
+        }
+        return "抽象的金属天平与柔和光带，深色背景，几何构图"
+    }
 }

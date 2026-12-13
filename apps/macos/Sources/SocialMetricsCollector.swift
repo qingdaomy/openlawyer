@@ -2,8 +2,7 @@ import Foundation
 
 enum SocialMetricsCollector {
     static func collect() -> Bool {
-        let script = "/Users/Apple/Desktop/OpenLawyer/tools/publisher/collect-social.mjs"
-        guard FileManager.default.fileExists(atPath: script) else { return false }
+        guard let script = Toolbox.path("publisher/collect-social.mjs") else { return false }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["node", script]

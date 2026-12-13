@@ -21,7 +21,8 @@ enum LegalKnowledge {
     }
 
     static var repositoryPath: String {
-        "/Users/Apple/Desktop/OpenLawyer/tools/legal-kb/data/laws.db"
+        Toolbox.path("legal-kb/data/laws.db")
+            ?? "/Users/Apple/Desktop/OpenLawyer/tools/legal-kb/data/laws.db"
     }
 
     static var databasePath: String {

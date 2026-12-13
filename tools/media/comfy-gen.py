@@ -85,17 +85,17 @@ def probe(base=None):
     out["clip_types"] = _node_options(info, "CLIPLoaderGGUF", "type") or \
         _node_options(info, "CLIPLoader", "type")
 
-    # A stale object_info cache can list models that are no longer on disk and
-    # miss freshly downloaded ones; ask the live file index when available.
+    # The live file index only wins when it actually reports something: some
+    # deployments answer it from a different process and return empty lists.
     try:
         live = _get(base, "/api/experiment/models/unet_gguf", timeout=20)
-        if isinstance(live, list):
+        if isinstance(live, list) and live:
             out["unet_on_disk"] = [entry.get("name") for entry in live]
     except Exception:  # noqa: BLE001
         pass
     try:
         live = _get(base, "/api/experiment/models/diffusion_models", timeout=20)
-        if isinstance(live, list):
+        if isinstance(live, list) and live:
             out["unet_safetensors_on_disk"] = [entry.get("name") for entry in live]
     except Exception:  # noqa: BLE001
         pass
@@ -166,19 +166,19 @@ def build_workflow(prompt, negative, width, height, steps, cfg, seed, models):
                   "inputs": {"images": ["7", 0], "filename_prefix": "openlawyer"}},
         }
 
-    types = models.get("clip_types") or []
-    clip_type = "lumina2" if "lumina2" in types else (types[0] if types else "lumina2")
+    # Official Z-Image graph: CLIPLoader(lumina2), AuraFlow shift 3, zeroed
+    # negative (cfg=1 ignores it), euler/simple, 8 steps.
     return {
         "1": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": unet}},
-        "2": {"class_type": "CLIPLoaderGGUF",
-              "inputs": {"clip_name": clip, "type": clip_type}},
+        "2": {"class_type": "CLIPLoader",
+              "inputs": {"clip_name": clip, "type": "lumina2", "device": "default"}},
         "3": {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
         "4": {"class_type": "ModelSamplingAuraFlow",
               "inputs": {"model": ["1", 0], "shift": 3.0}},
         "5": {"class_type": "CLIPTextEncode",
               "inputs": {"clip": ["2", 0], "text": prompt}},
-        "6": {"class_type": "CLIPTextEncode",
-              "inputs": {"clip": ["2", 0], "text": negative}},
+        "6": {"class_type": "ConditioningZeroOut",
+              "inputs": {"conditioning": ["5", 0]}},
         "7": {"class_type": "EmptySD3LatentImage",
               "inputs": {"width": width, "height": height, "batch_size": 1}},
         "8": {"class_type": "KSampler",
@@ -212,7 +212,13 @@ def generate(prompt, negative="", width=1024, height=1024, steps=8, cfg=1.0,
         steps = 4
     seed = int(time.time() * 1000) % 2**32 if seed is None else int(seed)
     workflow = build_workflow(prompt, negative, width, height, steps, cfg, seed, models)
-    res = _post(base, "/prompt", {"prompt": workflow, "client_id": "openlawyer"})
+    try:
+        res = _post(base, "/api/prompt", {"prompt": workflow, "client_id": "openlawyer"})
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 405):
+            res = _post(base, "/prompt", {"prompt": workflow, "client_id": "openlawyer"})
+        else:
+            raise
     prompt_id = res.get("prompt_id")
     if not prompt_id:
         raise RuntimeError(f"提交失败：{res}")

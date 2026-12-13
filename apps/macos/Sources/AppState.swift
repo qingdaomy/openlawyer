@@ -114,6 +114,10 @@ final class AppState: ObservableObject {
             loadedStore = try! Store.inMemory()
             path = "内存数据库"
         }
+        // Install helper scripts/databases outside ~/Desktop before anything
+        // tries to run them, so macOS never prompts for folder access.
+        Toolbox.installIfNeeded()
+
         store = loadedStore
         orchestrator = Orchestrator(store: loadedStore)
         dbPath = path
@@ -1228,9 +1232,11 @@ final class AppState: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            let videoScript = Toolbox.path("video/make_video.py")
+                ?? FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Library/Application Support/OpenLawyer/tools/make_video.py").path
             process.arguments = [
-                FileManager.default.homeDirectoryForCurrentUser
-                    .appendingPathComponent("Library/Application Support/OpenLawyer/tools/make_video.py").path,
+                videoScript,
                 "--title", title,
                 "--script", script,
                 "--out", out.path,
@@ -1774,6 +1780,7 @@ final class AppState: ObservableObject {
     }
 
     private func deliverableScript(_ name: String) -> String? {
+        if let installed = Toolbox.path("deliverables/\(name)") { return installed }
         let path = deliverablesDirectory.appendingPathComponent(name).path
         return FileManager.default.fileExists(atPath: path) ? path : nil
     }

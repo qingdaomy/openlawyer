@@ -24,9 +24,16 @@
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>OpenLawyer · Apache-2.0</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>连接本机 Hub、局域网 GPU 服务和 Tailscale，数据不经过第三方服务器。</string>
 </dict>
 </plist>

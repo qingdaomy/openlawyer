@@ -238,8 +238,9 @@ struct SendContractSheet: View {
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
             .prefix(24)
-        let url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Desktop/\(safeTitle)-\(Int(Date().timeIntervalSince1970)).pdf")
+        let folder = ContractPDFExporter.outputDirectory
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("\(safeTitle)-\(Int(Date().timeIntervalSince1970)).pdf")
         do {
             try data.write(to: url)
             NSWorkspace.shared.open(url)
@@ -248,10 +249,10 @@ struct SendContractSheet: View {
                     contactID: contact.id,
                     kind: "document",
                     title: "合同 PDF 下载 · \(title)",
-                    detail: contact.email.isEmpty ? "客户无邮箱，已下载 PDF" : "已下载 PDF"
+                    detail: contact.email.isEmpty ? "客户无邮箱，已保存 PDF" : "已保存 PDF"
                 )
             }
-            app.showToast("PDF 已导出到桌面")
+            app.showToast("PDF 已生成，已打开")
         } catch {
             errorText = "下载失败：\(error.localizedDescription)"
         }

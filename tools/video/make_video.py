@@ -17,9 +17,48 @@ from concurrent.futures import ThreadPoolExecutor
 VOICE = "Tingting (中文（中国大陆）)"
 
 IMAGE_STYLE = (
-    "电影感新闻纪实摄影，深色低饱和色调，柔和侧光，浅景深，"
-    "画面中不要出现任何文字、字母、logo、水印。主题："
+    "深色极简商业摄影，电影级侧光，低饱和灰蓝调，浅景深，大面积留白便于排版。"
+    "画面主体：{scene}。"
+    "纯视觉画面，画面中不得出现任何文字、汉字、字母、数字、标志、水印、排版稿。"
 )
+
+SCENES = [
+    (["劳动", "工伤", "工资", "辞退", "裁员", "试用期", "社保"],
+     "一间安静的现代办公室，桌面摊开的劳动合同与钢笔，窗外是写字楼玻璃幕墙"),
+    (["合同", "协议", "条款", "违约", "签署"],
+     "深色木桌上的一份文件与金属钢笔特写，纸面只有模糊横线，没有可读文字"),
+    (["公司", "股权", "股东", "上市", "并购", "董事"],
+     "现代写字楼玻璃幕墙仰拍，冷调光线，几何线条"),
+    (["婚姻", "离婚", "子女", "抚养", "继承", "遗嘱"],
+     "傍晚客厅的一束光落在空沙发上，安静克制"),
+    (["交通事故", "赔偿", "醉驾"],
+     "夜晚城市道路的长曝光光轨，湿漉漉的沥青反光"),
+    (["刑事", "辩护", "取保", "诈骗", "判刑"],
+     "昏暗法庭里的木质法台与法槌特写，背景虚化"),
+    (["知识产权", "商标", "专利", "侵权", "著作权"],
+     "创意工作室的桌面，设计稿与铅笔，暖色台灯"),
+    (["房产", "租赁", "物业", "买房", "二手房"],
+     "住宅楼道里的一扇门与一串钥匙特写，自然光"),
+    (["债", "欠款", "执行", "借贷", "担保"],
+     "账本、计算器与一叠整齐的文件，桌面俯拍"),
+    (["网络", "数据", "隐私", "信息", "算法"],
+     "服务器机房的冷光通道，细密的数据光线"),
+    (["谣言", "辟谣", "转发", "舆论", "热搜"],
+     "手机屏幕的冷光映在深色桌面上，背景虚化的城市夜景"),
+    (["税务", "发票", "合规", "监管"],
+     "办公桌上摊开的票据与放大镜，俯拍，冷调"),
+    (["医疗", "医院", "事故", "鉴定"],
+     "医院走廊的尽头一束光，安静无人"),
+    (["涉外", "跨境", "出海", "海关"],
+     "港口集装箱与远处的货轮，清晨薄雾"),
+]
+
+
+def scene_for(text):
+    for keys, scene in SCENES:
+        if any(k in text for k in keys):
+            return scene
+    return "抽象的金属天平与柔和光带，深色背景，几何构图"
 
 
 def run(args):
@@ -104,12 +143,12 @@ def make_slide(text, output, size=60, width=14, background=None):
 
 
 def image_prompt(title, sentence):
-    cleaned = re.sub(r"[“”\"']", "", sentence)
-    cleaned = re.sub(r"\s+", "", cleaned)
-    return IMAGE_STYLE + f"{title}。{cleaned[:40]}"
+    # Never pass the headline text through: the model would paint it as glyphs.
+    return IMAGE_STYLE.format(scene=scene_for(title + sentence))
 
 
-def build_images(comfy, endpoint, title, sentences, tmp, timeout, steps):
+def build_images(comfy, endpoint, title, sentences, tmp, timeout, steps,
+                 width=768, height=1344, budget=4):
     """Generate one 1080x1920 background per sentence; failures return None."""
     if comfy is None:
         return []
@@ -126,11 +165,16 @@ def build_images(comfy, endpoint, title, sentences, tmp, timeout, steps):
         print("文生图不可用：服务端没有扩散模型", file=sys.stderr)
         return []
 
-    def one(index_sentence):
-        index, sentence = index_sentence
+    # Rendering on one GPU is slow, so cap the number of pictures and reuse
+    # them across the script instead of paying per sentence.
+    count = max(1, min(budget, len(sentences)))
+    picks = [round(i * (len(sentences) - 1) / max(1, count - 1)) for i in range(count)] if count > 1 else [0]
+    picks = sorted(set(picks))
+
+    def one(index):
         out = os.path.join(tmp, f"bg{index}.png")
         try:
-            comfy.generate(image_prompt(title, sentence), "", 1080, 1920,
+            comfy.generate(image_prompt(title, sentences[index]), "", width, height,
                            steps=steps, out=out, timeout=timeout, base=base,
                            models=probe)
             return index, out
@@ -138,11 +182,17 @@ def build_images(comfy, endpoint, title, sentences, tmp, timeout, steps):
             print(f"第 {index} 张配图失败：{exc}", file=sys.stderr)
             return index, None
 
-    results = {}
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        for index, path in pool.map(one, list(enumerate(sentences))):
-            results[index] = path
-    return [results.get(i) for i in range(len(sentences))]
+    rendered = {}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for index, path in pool.map(one, picks):
+            rendered[index] = path
+
+    # Map every sentence to the closest rendered picture.
+    backgrounds = []
+    for i in range(len(sentences)):
+        nearest = min(rendered, key=lambda p: abs(p - i)) if rendered else None
+        backgrounds.append(rendered.get(nearest) if nearest is not None else None)
+    return backgrounds
 
 
 def main():
@@ -158,6 +208,9 @@ def main():
     parser.add_argument("--image-endpoint", default="")
     parser.add_argument("--image-steps", type=int, default=8)
     parser.add_argument("--image-timeout", type=int, default=420)
+    parser.add_argument("--image-budget", type=int, default=4)
+    parser.add_argument("--image-width", type=int, default=768)
+    parser.add_argument("--image-height", type=int, default=1344)
     args = parser.parse_args()
 
     tmp = tempfile.mkdtemp(prefix="openlawyer-video-")
@@ -177,7 +230,7 @@ def main():
                 probe = comfy.probe(args.image_endpoint or None)
                 if probe.get("reachable") and (probe.get("unet_on_disk") or probe.get("unet")):
                     comfy.generate(
-                        IMAGE_STYLE + args.title, "", 1080, 1920,
+                        image_prompt(args.title, ""), "", args.image_width, args.image_height,
                         steps=args.image_steps, out=title_bg_path,
                         timeout=args.image_timeout,
                         base=args.image_endpoint or None, models=probe,
@@ -192,6 +245,8 @@ def main():
             backgrounds = build_images(
                 comfy, args.image_endpoint, args.title, sentences, tmp,
                 args.image_timeout, args.image_steps,
+                width=args.image_width, height=args.image_height,
+                budget=args.image_budget,
             )
             backgrounds = (backgrounds + [None] * len(sentences))[:len(sentences)]
 

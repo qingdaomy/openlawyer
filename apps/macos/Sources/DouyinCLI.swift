@@ -31,7 +31,9 @@ enum DouyinCLI {
             }
         }
 
-        let candidates = [
+        var candidates: [URL] = []
+        if let installed = Toolbox.url("douyin-open-cli") { candidates.append(installed) }
+        candidates += [
             FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support/OpenLawyer/douyin-open-cli"),
             URL(fileURLWithPath: "/Users/Apple/Desktop/OpenLawyer/tools/douyin-open-cli"),

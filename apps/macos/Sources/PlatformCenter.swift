@@ -84,7 +84,8 @@ struct PlatformLogo: View {
 
 enum PlatformAdapter {
     static func scriptURL() -> URL {
-        URL(fileURLWithPath: "/Users/Apple/Desktop/OpenLawyer/tools/publisher/multi-publish.mjs")
+        Toolbox.url("publisher/multi-publish.mjs")
+            ?? URL(fileURLWithPath: "/Users/Apple/Desktop/OpenLawyer/tools/publisher/multi-publish.mjs")
     }
 
     static func run(arguments: [String]) -> (code: Int32, output: String) {
