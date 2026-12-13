@@ -191,20 +191,24 @@ enum LocalMediaRenderer {
 
         let text = cleanedPrompt(prompt)
         drawText(text,
-                 in: CGRect(x: 90, y: 330, width: 900, height: 700),
+                 x: 90,
+                 top: CGFloat(height) * 0.36,
+                 width: 900,
                  fontSize: 76,
                  weight: .semibold,
                  color: CGColor(red: 1, green: 1, blue: 1, alpha: 1),
                  context: ctx,
-                 height: height)
+                 canvasHeight: CGFloat(height))
 
         drawText("AI 生成封面",
-                 in: CGRect(x: 90, y: 90, width: 600, height: 50),
+                 x: 90,
+                 top: CGFloat(height) - 130,
+                 width: 600,
                  fontSize: 28,
                  weight: .regular,
                  color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.45),
                  context: ctx,
-                 height: height)
+                 canvasHeight: CGFloat(height))
 
         guard let image = ctx.makeImage() else { return nil }
         try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
@@ -253,46 +257,48 @@ enum LocalMediaRenderer {
         }
 
         let margin: CGFloat = CGFloat(width) * 0.085
-        var cursorY: CGFloat = CGFloat(height) * 0.30
+        let contentWidth = CGFloat(width) - margin * 2
+        let canvasH = CGFloat(height)
 
-        // Accent rule
+        // Accent rule sits above the headline.
         ctx.setFillColor(CGColor(red: 0.55, green: 0.62, blue: 1, alpha: 1))
-        ctx.fill(CGRect(x: margin, y: cursorY + CGFloat(height) * 0.115,
-                        width: CGFloat(width) * 0.16, height: 6))
+        ctx.fill(CGRect(x: margin,
+                        y: canvasH * 0.455,
+                        width: CGFloat(width) * 0.14,
+                        height: 6))
 
         drawText(title,
-                 in: CGRect(x: margin, y: cursorY, width: CGFloat(width) - margin * 2,
-                            height: CGFloat(height) * 0.16),
-                 fontSize: CGFloat(width) * 0.082,
+                 x: margin,
+                 top: canvasH * 0.485,
+                 width: contentWidth,
+                 fontSize: CGFloat(width) * 0.085,
                  weight: .semibold,
                  color: CGColor(red: 1, green: 1, blue: 1, alpha: 1),
                  context: ctx,
-                 height: height)
-
-        cursorY -= CGFloat(height) * 0.02
+                 canvasHeight: canvasH)
 
         if !subtitle.isEmpty {
             drawText(subtitle,
-                     in: CGRect(x: margin, y: cursorY - CGFloat(height) * 0.11,
-                                width: CGFloat(width) - margin * 2,
-                                height: CGFloat(height) * 0.11),
+                     x: margin,
+                     top: canvasH * 0.665,
+                     width: contentWidth,
                      fontSize: CGFloat(width) * 0.038,
                      weight: .regular,
-                     color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.78),
+                     color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.80),
                      context: ctx,
-                     height: height)
+                     canvasHeight: canvasH)
         }
 
         if !footer.isEmpty {
             drawText(footer,
-                     in: CGRect(x: margin, y: CGFloat(height) * 0.05,
-                                width: CGFloat(width) - margin * 2,
-                                height: CGFloat(height) * 0.06),
+                     x: margin,
+                     top: canvasH * 0.915,
+                     width: contentWidth,
                      fontSize: CGFloat(width) * 0.026,
                      weight: .regular,
                      color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.45),
                      context: ctx,
-                     height: height)
+                     canvasHeight: canvasH)
         }
 
         guard let composed = ctx.makeImage() else { return nil }
@@ -318,18 +324,24 @@ enum LocalMediaRenderer {
         context.draw(image, in: drawRect)
     }
 
+    /// Draws a paragraph whose first line starts `top` points below the canvas
+    /// top edge. CoreText flows downward from a rect's maxY, so the path spans
+    /// from the bottom of the canvas up to that line.
     private static func drawText(_ text: String,
-                                 in rect: CGRect,
+                                 x: CGFloat,
+                                 top: CGFloat,
+                                 width: CGFloat,
                                  fontSize: CGFloat,
                                  weight: NSFont.Weight,
                                  color: CGColor,
                                  context ctx: CGContext,
-                                 height: Int) {
+                                 canvasHeight: CGFloat) {
+        guard width > 0, top < canvasHeight else { return }
         let font = NSFont(name: weight == .semibold ? "PingFangSC-Semibold" : "PingFangSC-Regular",
                           size: fontSize)
             ?? NSFont.systemFont(ofSize: fontSize, weight: weight)
         let style = NSMutableParagraphStyle()
-        style.lineSpacing = 18
+        style.lineSpacing = fontSize * 0.28
         style.lineBreakMode = .byWordWrapping
         let attributed = NSAttributedString(string: text, attributes: [
             .font: font,
@@ -338,12 +350,8 @@ enum LocalMediaRenderer {
         ])
 
         let framesetter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)
-        // CoreText draws bottom-up; flip the rect into the bitmap coordinate space.
-        let flipped = CGRect(x: rect.minX,
-                             y: CGFloat(height) - rect.maxY,
-                             width: rect.width,
-                             height: rect.height)
-        let path = CGPath(rect: flipped, transform: nil)
+        let rect = CGRect(x: x, y: 0, width: width, height: canvasHeight - top)
+        let path = CGPath(rect: rect, transform: nil)
         let frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0), path, nil)
         ctx.saveGState()
         ctx.textMatrix = .identity
