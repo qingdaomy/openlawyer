@@ -368,8 +368,9 @@ final class AppState: ObservableObject {
             }
             let path = (composed ?? raw)?.path
             if let path {
+                let name = request.title.isEmpty ? "专属海报" : request.title
                 DispatchQueue.main.async {
-                    self.recordDeliverable(type: "poster", title: "专属海报", path: path)
+                    self.recordDeliverable(type: "poster", title: name, path: path)
                 }
             }
             return path

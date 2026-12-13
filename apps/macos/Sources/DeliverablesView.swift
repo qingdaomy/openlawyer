@@ -12,6 +12,10 @@ struct DeliverablesView: View {
                     title: "交付物",
                     subtitle: "对话里直接生成，这里统一汇总"
                 ) {
+                    Button("打开文件夹") {
+                        NSWorkspace.shared.open(DeliverablesFolder.url)
+                    }
+                    .buttonStyle(GhostButtonStyle())
                     Button("去对话生成") {
                         app.openChat(threadId: "group")
                     }
@@ -50,12 +54,8 @@ struct DeliverablesView: View {
     }
 
     private func row(_ item: DeliverableItem) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol(item.type))
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(tint(item.type))
-                .frame(width: 32, height: 32)
-                .background(Circle().fill(tint(item.type).opacity(0.12)))
+        HStack(spacing: 12) {
+            thumbnail(item)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.title)
@@ -80,6 +80,10 @@ struct DeliverablesView: View {
                     NSWorkspace.shared.open(URL(fileURLWithPath: path))
                 }
                 .buttonStyle(GhostButtonStyle())
+                Button("在 Finder 显示") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                }
+                .buttonStyle(GhostButtonStyle())
             }
             if let url = item.url, !url.isEmpty {
                 Button("复制链接") {
@@ -91,6 +95,27 @@ struct DeliverablesView: View {
             }
         }
         .panel(padding: 12)
+    }
+
+    @ViewBuilder
+    private func thumbnail(_ item: DeliverableItem) -> some View {
+        if item.type == "poster",
+           let path = item.path,
+           let image = NSImage(contentsOfFile: path) {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 46, height: 58)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(Theme.border, lineWidth: 1))
+        } else {
+            Image(systemName: symbol(item.type))
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(tint(item.type))
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(tint(item.type).opacity(0.12)))
+        }
     }
 
     private func symbol(_ type: String) -> String {
