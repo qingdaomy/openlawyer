@@ -352,13 +352,10 @@ final class AppState: ObservableObject {
 
     private func installHubContractHandlers() {
         HubServer.shared.posterHandler = { request in
-            var path: String?
-            DispatchQueue.main.sync {
-                path = LocalMediaRenderer.generateImage(
-                    prompt: request.subtitle.isEmpty ? request.title : "\(request.title) \(request.subtitle)",
-                    source: nil
-                )?.path
-            }
+            let path = LocalMediaRenderer.generateImage(
+                prompt: request.subtitle.isEmpty ? request.title : "\(request.title) \(request.subtitle)",
+                source: nil
+            )?.path
             if let path {
                 DispatchQueue.main.async {
                     self.recordDeliverable(type: "poster", title: "专属海报", path: path)
@@ -843,7 +840,9 @@ final class AppState: ObservableObject {
         Task {
             var generated = source == nil ? await callMCPCover(prompt: text) : nil
             if generated == nil {
-                generated = LocalMediaRenderer.generateImage(prompt: text, source: source)
+                generated = await Task.detached(priority: .userInitiated) {
+                    LocalMediaRenderer.generateImage(prompt: text, source: source)
+                }.value
             }
             let url = generated
             await MainActor.run {
@@ -858,10 +857,13 @@ final class AppState: ObservableObject {
                         threadId: thread
                     ))
                 } else {
+                    let reason = ComfyImageClient.lastError
                     self.appendAssistantMessage(ChatMessage(
                         role: "assistant",
                         assistantId: "content",
-                        text: "封面生成失败，请检查图片素材或稍后重试。",
+                        text: reason.isEmpty
+                            ? "封面生成失败，请检查图片素材或稍后重试。"
+                            : "封面生成失败：\(reason)",
                         threadId: thread
                     ))
                 }
@@ -1235,7 +1237,9 @@ final class AppState: ObservableObject {
                 "--voice", TTSVoiceStore.voice,
                 "--rate", "\(TTSVoiceStore.rate)",
                 "--intro", VideoBrandingStore.intro,
-                "--outro", VideoBrandingStore.outro
+                "--outro", VideoBrandingStore.outro,
+                "--images", MediaProviderStore.selected(.textToImage) == MediaProviderStore.comfyImage ? "auto" : "off",
+                "--image-endpoint", ComfyImageStore.endpoint
             ]
             process.standardOutput = Pipe()
             process.standardError = Pipe()
@@ -1682,14 +1686,22 @@ final class AppState: ObservableObject {
     func generatePoster(title: String, subtitle: String) {
         let prompt = subtitle.isEmpty ? title : "\(title) \(subtitle)"
         startWorkflow(id: "poster", title: "海报 · \(title)")
-        guard let url = LocalMediaRenderer.generateImage(prompt: prompt, source: nil) else {
-            finishWorkflow(id: "poster", result: "生成失败")
-            showToast("海报生成失败")
-            return
+        Task {
+            let url = await Task.detached(priority: .userInitiated) {
+                LocalMediaRenderer.generateImage(prompt: prompt, source: nil)
+            }.value
+            await MainActor.run {
+                guard let url else {
+                    self.finishWorkflow(id: "poster", result: "生成失败")
+                    self.showToast("海报生成失败")
+                    return
+                }
+                self.recordDeliverable(type: "poster", title: title, path: url.path)
+                self.finishWorkflow(id: "poster", result: "已生成，可打开查看")
+                NSWorkspace.shared.open(url)
+                self.showToast("海报已生成")
+            }
         }
-        finishWorkflow(id: "poster", result: "已生成，可打开查看")
-        NSWorkspace.shared.open(url)
-        showToast("海报已生成")
     }
 
     func generatePPT(title: String, subtitle: String, name: String, firm: String, areas: String, phone: String, email: String) {

@@ -25,6 +25,9 @@ struct SettingsView: View {
     @State private var customAPIKey = TTSVoiceStore.customAPIKey
     @State private var videoIntro = VideoBrandingStore.intro
     @State private var videoOutro = VideoBrandingStore.outro
+    @State private var imageEndpoint = ComfyImageStore.endpoint
+    @State private var imageProbe: ComfyProbeResult?
+    @State private var imageProbing = false
 
     var body: some View {
         ScrollView {
@@ -424,11 +427,90 @@ struct SettingsView: View {
                     }
                 }
 
-                Text("当前本地能力：文生图/图生图使用封面引擎；文生视频使用 TTS + 图文成片；图生视频仍需接云端模型。")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(Theme.muted)
+                Divider().opacity(0.25).padding(.vertical, 2)
+
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("远程文生图服务")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text("ComfyUI 地址。成片会把每句口播配一张 AI 画面，生图失败自动退回纯文字卡。")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Theme.muted)
+                        .lineSpacing(2)
+                    HStack(spacing: 8) {
+                        TextField("http://100.118.184.70:8189", text: $imageEndpoint)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(Theme.panelAlt)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .frame(width: 300)
+                            .onSubmit { saveImageEndpoint() }
+
+                        Button(imageProbing ? "检测中…" : "检测") {
+                            saveImageEndpoint()
+                            imageProbing = true
+                            let target = imageEndpoint
+                            Task.detached(priority: .userInitiated) {
+                                let result = ComfyImageClient.probe(endpoint: target)
+                                await MainActor.run {
+                                    imageProbe = result
+                                    imageProbing = false
+                                }
+                            }
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                        .disabled(imageProbing)
+
+                        Button("设为文生图") {
+                            MediaProviderStore.select(MediaProviderStore.comfyImage, for: .textToImage)
+                            app.showToast("文生图已切换到远程服务")
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                    }
+
+                    if let probe = imageProbe {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(probe.ok ? Theme.green : Theme.amber)
+                                .frame(width: 6, height: 6)
+                            Text(probe.message)
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(probe.ok ? Theme.secondary : Theme.amber)
+                                .lineLimit(3)
+                        }
+                        if !probe.unets.isEmpty {
+                            Text("模型：" + probe.unets.joined(separator: "、"))
+                                .font(.mono(9))
+                                .foregroundStyle(Theme.muted)
+                                .lineLimit(2)
+                        }
+                    }
+                }
             }
         }
+        .onAppear {
+            imageEndpoint = ComfyImageStore.endpoint
+            if imageProbe == nil, !imageProbing {
+                imageProbing = true
+                let target = imageEndpoint
+                Task.detached(priority: .userInitiated) {
+                    let result = ComfyImageClient.probe(endpoint: target)
+                    await MainActor.run {
+                        imageProbe = result
+                        imageProbing = false
+                    }
+                }
+            }
+        }
+    }
+
+    private func saveImageEndpoint() {
+        let trimmed = imageEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        imageEndpoint = trimmed
+        ComfyImageStore.save(endpoint: trimmed)
+        app.showToast("文生图地址已保存")
     }
 
     private var mcpCard: some View {
