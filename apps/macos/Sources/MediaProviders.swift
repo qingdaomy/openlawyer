@@ -216,6 +216,95 @@ enum LocalMediaRenderer {
         return CGImageDestinationFinalize(dest) ? url : nil
     }
 
+    /// Composites our own typography over an AI background so the poster is
+    /// readable and never shows model-generated glyphs.
+    static func composeCover(background: URL,
+                             title: String,
+                             subtitle: String,
+                             footer: String = "") -> URL? {
+        guard let source = CGImageSourceCreateWithURL(background as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+        let width = image.width
+        let height = image.height
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: width, height: height,
+                                  bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return nil
+        }
+
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
+        ctx.draw(image, in: bounds)
+
+        // Bottom scrim so the type stays legible on any photo.
+        let scrimHeight = CGFloat(height) * 0.52
+        let colors = [
+            CGColor(red: 0, green: 0, blue: 0, alpha: 0.0),
+            CGColor(red: 0, green: 0, blue: 0, alpha: 0.82)
+        ] as CFArray
+        if let gradient = CGGradient(colorsSpace: space, colors: colors, locations: [0, 1]) {
+            ctx.drawLinearGradient(gradient,
+                                   start: CGPoint(x: 0, y: scrimHeight),
+                                   end: CGPoint(x: 0, y: 0),
+                                   options: [])
+        }
+
+        let margin: CGFloat = CGFloat(width) * 0.085
+        var cursorY: CGFloat = CGFloat(height) * 0.30
+
+        // Accent rule
+        ctx.setFillColor(CGColor(red: 0.55, green: 0.62, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: margin, y: cursorY + CGFloat(height) * 0.115,
+                        width: CGFloat(width) * 0.16, height: 6))
+
+        drawText(title,
+                 in: CGRect(x: margin, y: cursorY, width: CGFloat(width) - margin * 2,
+                            height: CGFloat(height) * 0.16),
+                 fontSize: CGFloat(width) * 0.082,
+                 weight: .semibold,
+                 color: CGColor(red: 1, green: 1, blue: 1, alpha: 1),
+                 context: ctx,
+                 height: height)
+
+        cursorY -= CGFloat(height) * 0.02
+
+        if !subtitle.isEmpty {
+            drawText(subtitle,
+                     in: CGRect(x: margin, y: cursorY - CGFloat(height) * 0.11,
+                                width: CGFloat(width) - margin * 2,
+                                height: CGFloat(height) * 0.11),
+                     fontSize: CGFloat(width) * 0.038,
+                     weight: .regular,
+                     color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.78),
+                     context: ctx,
+                     height: height)
+        }
+
+        if !footer.isEmpty {
+            drawText(footer,
+                     in: CGRect(x: margin, y: CGFloat(height) * 0.05,
+                                width: CGFloat(width) - margin * 2,
+                                height: CGFloat(height) * 0.06),
+                     fontSize: CGFloat(width) * 0.026,
+                     weight: .regular,
+                     color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.45),
+                     context: ctx,
+                     height: height)
+        }
+
+        guard let composed = ctx.makeImage() else { return nil }
+        try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        let url = outputDirectory.appendingPathComponent("poster-\(Int(Date().timeIntervalSince1970)).png")
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, composed, nil)
+        return CGImageDestinationFinalize(dest) ? url : nil
+    }
+
     private static func drawAspectFill(_ image: CGImage, in rect: CGRect, context: CGContext) {
         let imageWidth = CGFloat(image.width)
         let imageHeight = CGFloat(image.height)
@@ -277,9 +366,9 @@ enum LocalMediaRenderer {
 enum VisualScene {
     private static let table: [(keys: [String], scene: String)] = [
         (["劳动", "工伤", "工资", "辞退", "裁员", "试用期", "社保"],
-         "一间安静的现代办公室，桌面摊开的劳动合同与钢笔，窗外是写字楼玻璃幕墙"),
+         "一间安静的现代办公室，空着的办公椅与深色桌面，窗外是写字楼玻璃幕墙"),
         (["合同", "协议", "条款", "违约", "签署"],
-         "深色木桌上的一份文件与金属钢笔特写，纸面只有模糊的横线，没有可读文字"),
+         "深色木桌上合着的皮质文件夹与一支金属钢笔，窗边自然光，背景虚化"),
         (["公司", "股权", "股东", "上市", "并购", "董事"],
          "现代写字楼玻璃幕墙仰拍，冷调光线，几何线条"),
         (["婚姻", "离婚", "子女", "抚养", "继承", "遗嘱"],

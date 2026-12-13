@@ -356,10 +356,17 @@ final class AppState: ObservableObject {
 
     private func installHubContractHandlers() {
         HubServer.shared.posterHandler = { request in
-            let path = LocalMediaRenderer.generateImage(
+            let raw = LocalMediaRenderer.generateImage(
                 prompt: request.subtitle.isEmpty ? request.title : "\(request.title) \(request.subtitle)",
                 source: nil
-            )?.path
+            )
+            let composed = raw.flatMap {
+                LocalMediaRenderer.composeCover(background: $0,
+                                                title: request.title,
+                                                subtitle: request.subtitle,
+                                                footer: self.settings.firmName)
+            }
+            let path = (composed ?? raw)?.path
             if let path {
                 DispatchQueue.main.async {
                     self.recordDeliverable(type: "poster", title: "专属海报", path: path)
@@ -1693,8 +1700,14 @@ final class AppState: ObservableObject {
         let prompt = subtitle.isEmpty ? title : "\(title) \(subtitle)"
         startWorkflow(id: "poster", title: "海报 · \(title)")
         Task {
-            let url = await Task.detached(priority: .userInitiated) {
-                LocalMediaRenderer.generateImage(prompt: prompt, source: nil)
+            let firm = settings.firmName
+            let url = await Task.detached(priority: .userInitiated) { () -> URL? in
+                let raw = LocalMediaRenderer.generateImage(prompt: prompt, source: nil)
+                guard let raw else { return nil }
+                return LocalMediaRenderer.composeCover(background: raw,
+                                                       title: title,
+                                                       subtitle: subtitle,
+                                                       footer: firm) ?? raw
             }.value
             await MainActor.run {
                 guard let url else {
