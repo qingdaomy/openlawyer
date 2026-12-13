@@ -247,7 +247,7 @@ enum LocalMediaRenderer {
         let scrimHeight = CGFloat(height) * 0.52
         let colors = [
             CGColor(red: 0, green: 0, blue: 0, alpha: 0.0),
-            CGColor(red: 0, green: 0, blue: 0, alpha: 0.82)
+            CGColor(red: 0, green: 0, blue: 0, alpha: 0.88)
         ] as CFArray
         if let gradient = CGGradient(colorsSpace: space, colors: colors, locations: [0, 1]) {
             ctx.drawLinearGradient(gradient,
@@ -263,7 +263,7 @@ enum LocalMediaRenderer {
         // Accent rule sits above the headline.
         ctx.setFillColor(CGColor(red: 0.55, green: 0.62, blue: 1, alpha: 1))
         ctx.fill(CGRect(x: margin,
-                        y: canvasH * 0.455,
+                        y: canvasH * 0.536,
                         width: CGFloat(width) * 0.14,
                         height: 6))
 
