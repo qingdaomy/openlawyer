@@ -4,6 +4,8 @@ import OpenLawyerCore
 
 struct DeliverablesView: View {
     @EnvironmentObject var app: AppState
+    @State private var viewerImage: NSImage?
+    @State private var viewerTitle = ""
 
     var body: some View {
         ScrollView {
@@ -50,6 +52,14 @@ struct DeliverablesView: View {
                 }
             }
             .padding(24)
+        }
+        .overlay {
+            if let viewerImage {
+                ImagePreviewOverlay(image: viewerImage, title: viewerTitle) {
+                    self.viewerImage = nil
+                }
+                .zIndex(10)
+            }
         }
     }
 

@@ -8,6 +8,8 @@ struct ChatView: View {
     @State private var input = ""
     @State private var imageData: Data?
     @State private var imagePreview: NSImage?
+    @State private var viewerImage: NSImage?
+    @State private var viewerTitle: String = ""
     @State private var mentionQuery: String?
     @FocusState private var inputFocused: Bool
 
@@ -95,6 +97,14 @@ struct ChatView: View {
             composer
         }
         .background(Theme.bg)
+        .overlay {
+            if let viewerImage {
+                ImagePreviewOverlay(image: viewerImage, title: viewerTitle) {
+                    self.viewerImage = nil
+                }
+                .zIndex(10)
+            }
+        }
     }
 
     private var header: some View {
@@ -272,7 +282,8 @@ struct ChatView: View {
                     if let path = message.mediaPath {
                         if message.mediaKind == "image", let image = NSImage(contentsOfFile: path) {
                             Button {
-                                NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                                viewerTitle = (path as NSString).lastPathComponent
+                                viewerImage = image
                             } label: {
                                 Image(nsImage: image)
                                     .resizable()

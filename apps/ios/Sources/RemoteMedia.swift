@@ -96,7 +96,9 @@ struct ImageViewerSheet: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color.black
+                .ignoresSafeArea()
+                .onTapGesture { dismiss() }
             Image(uiImage: image)
                 .resizable()
                 .scaledToFit()
@@ -125,6 +127,9 @@ struct ImageViewerSheet: View {
 
             VStack {
                 HStack {
+                    Text("点击空白处返回")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.5))
                     Spacer()
                     Button {
                         dismiss()
