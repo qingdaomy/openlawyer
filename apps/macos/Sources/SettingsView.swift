@@ -324,7 +324,7 @@ struct SettingsView: View {
                 Text("片头片尾")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                Text("留空则使用内容标题作为片头，不显示额外片尾。小媒会在出片前询问是否自定义。")
+                Text("留空则片头用内容标题，片尾自动生成律师专属关注页。成片默认使用墨金律师视觉（深墨蓝 + 香槟金 + 宋体标题），小媒会在出片前询问是否自定义片头片尾。")
                     .font(.system(size: 9.5))
                     .foregroundStyle(Theme.muted)
                 TextField("片头文字，例如：注册资本一千万", text: $videoIntro)

@@ -363,21 +363,23 @@ final class AppState: ObservableObject {
                 let text = request.text
                 // Only claim messages that map to a real skill; everything else
                 // still goes to the model.
+                let thread = request.threadId ?? "group"
                 let wantsImage = ["海报", "封面", "配图", "文生图", "图生图", "生成图片"].contains { text.contains($0) }
                 let wantsDoc = ["PPT", "ppt", "演示文稿", "H5", "h5", "展示页"].contains { text.contains($0) }
-                let wantsVideo = text.contains("出片") || text.contains("成片") || text.contains("开始制作")
-                let wantsBranding = text.contains("片头") || text.contains("片尾")
                 guarded: do {
-                    if wantsBranding, self.handleBrandingResponse(text, thread: request.threadId ?? "group") {
+                    if self.handleBrandingResponse(text, thread: thread) {
                         handled = true; break guarded
                     }
-                    if wantsImage, self.handleMediaIntent(text, imageData: data, thread: request.threadId ?? "group") {
+                    if self.handleContentDecision(text, thread: thread) {
                         handled = true; break guarded
                     }
-                    if wantsDoc, self.handleArtifactIntent(text, thread: request.threadId ?? "group") {
+                    if wantsImage, self.handleMediaIntent(text, imageData: data, thread: thread) {
                         handled = true; break guarded
                     }
-                    if wantsVideo, self.handleContentDecision(text, thread: request.threadId ?? "group") {
+                    if wantsDoc, self.handleArtifactIntent(text, thread: thread) {
+                        handled = true; break guarded
+                    }
+                    if self.handleProductionIntent(text, thread: thread) {
                         handled = true; break guarded
                     }
                 }
@@ -469,7 +471,7 @@ final class AppState: ObservableObject {
 
         HubServer.shared.contentProduceHandler = { request in
             Task { @MainActor in
-                self.startProduction(script: request.script)
+                self.startProduction(script: request.script, thread: "group")
             }
         }
 
@@ -735,34 +737,7 @@ final class AppState: ObservableObject {
             return
         }
 
-        let lastAssistant = messages.last(where: { $0.role == "assistant" })
-        let lastIsContentScript = lastAssistant?.assistantId == "content"
-            && ["文案", "口播", "逐字稿", "分镜"].contains { lastAssistant?.text.contains($0) == true }
-        let wantsProduction = trimmed.contains("直接进成片")
-            || trimmed == "可拍"
-            || (lastIsContentScript && [
-                "批准", "确认这版", "确认文案", "开始制作", "出片",
-                "对，立刻做", "立刻做", "开始做", "进入成片", "开始生成", "确认制作",
-                "制作吧", "开始制作", "出片"
-            ].contains { trimmed.contains($0) })
-        if wantsProduction {
-            startProduction(script: latestProductionScript())
-            if production != nil {
-                appendAssistantMessage(ChatMessage(
-                    role: "assistant",
-                    assistantId: "content",
-                    text: "开始制作成片，完成后我第一时间发到这里，请你审片。",
-                    threadId: thread
-                ))
-            } else {
-                appendAssistantMessage(ChatMessage(
-                    role: "assistant",
-                    assistantId: "content",
-                    text: "没有找到可用文案，暂时不能出片。",
-                    threadId: thread
-                ))
-            }
-            isThinking = false
+        if handleProductionIntent(trimmed, thread: thread) {
             return
         }
 
@@ -962,6 +937,39 @@ final class AppState: ObservableObject {
         return true
     }
 
+    private func handleProductionIntent(_ text: String, thread: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lastAssistant = messages.last(where: { $0.role == "assistant" })
+        let lastIsContentScript = lastAssistant?.assistantId == "content"
+            && ["文案", "口播", "逐字稿", "分镜"].contains { lastAssistant?.text.contains($0) == true }
+        let wantsProduction = trimmed.contains("直接进成片")
+            || trimmed == "可拍"
+            || (lastIsContentScript && [
+                "批准", "确认这版", "确认文案", "开始制作", "出片",
+                "对，立刻做", "立刻做", "开始做", "进入成片", "开始生成", "确认制作",
+                "制作吧", "开始制作"
+            ].contains { trimmed.contains($0) })
+        guard wantsProduction else { return false }
+        startProduction(script: latestProductionScript(), thread: thread)
+        if production != nil {
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: "开始按律师专属墨金风格制作成片，完成后我第一时间发到这里，请你审片。",
+                threadId: thread
+            ))
+        } else {
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: "没有找到可用文案，暂时不能出片。",
+                threadId: thread
+            ))
+        }
+        isThinking = false
+        return true
+    }
+
     private func handleBrandingResponse(_ text: String, thread: String) -> Bool {
         let last = messages.last(where: { $0.role == "assistant" })?.text ?? ""
         let asked = last.contains("片头片尾") || text.contains("片头") || text.contains("片尾")
@@ -972,7 +980,7 @@ final class AppState: ObservableObject {
             appendAssistantMessage(ChatMessage(
                 role: "assistant",
                 assistantId: "content",
-                text: "好的，使用默认片头片尾。回复「直接进成片」开始制作。",
+                text: "好的，片头用本期标题，片尾用律师专属关注页。回复「直接进成片」开始制作。",
                 threadId: thread
             ))
             isThinking = false
@@ -1003,7 +1011,7 @@ final class AppState: ObservableObject {
                 appendAssistantMessage(ChatMessage(
                     role: "assistant",
                     assistantId: "content",
-                    text: "片头片尾已记录。回复「直接进成片」开始制作。",
+                    text: "片头片尾已记录，画面继续使用律师专属墨金风格。回复「直接进成片」开始制作。",
                     threadId: thread
                 ))
             }
@@ -1034,7 +1042,7 @@ final class AppState: ObservableObject {
                     threadId: thread
                 ))
                 isThinking = false
-                startProduction(script: latestProductionScript())
+                startProduction(script: latestProductionScript(), thread: thread)
                 return true
             }
             let review = pendingApprovals
@@ -1064,7 +1072,8 @@ final class AppState: ObservableObject {
             return true
         }
 
-        if text == "重做" || text.contains("重新做") {
+        let isMediaRequest = ["海报", "封面", "图片", "PPT", "ppt", "H5", "h5", "合同", "文档"].contains { text.contains($0) }
+        if (text == "重做" || text.contains("重新做") || text.contains("重新生成")) && !isMediaRequest {
             updateContentTask("重新生成成片")
             appendAssistantMessage(ChatMessage(
                 role: "assistant",
@@ -1073,7 +1082,7 @@ final class AppState: ObservableObject {
                 threadId: thread
             ))
             isThinking = false
-            startProduction()
+            startProduction(thread: thread)
             return true
         }
 
@@ -1162,17 +1171,38 @@ final class AppState: ObservableObject {
     private func latestContentTitle() -> String {
         let candidates = messages.filter { $0.role == "assistant" && $0.assistantId == "content" }
         for message in candidates.reversed() {
-            for line in message.text.components(separatedBy: .newlines) {
-                let clean = line.replacingOccurrences(of: "*", with: "")
+            for rawLine in message.text.components(separatedBy: .newlines) {
+                let clean = rawLine.replacingOccurrences(of: "**", with: "")
                     .trimmingCharacters(in: .whitespaces)
-                for prefix in ["推荐：", "标题：", "推荐标题："] where clean.hasPrefix(prefix) {
+                for prefix in ["推荐：", "标题：", "推荐标题：", "备选标题："] where clean.hasPrefix(prefix) {
                     let title = String(clean.dropFirst(prefix.count))
                         .trimmingCharacters(in: .whitespaces)
+                        .replacingOccurrences(of: "《", with: "")
+                        .replacingOccurrences(of: "》", with: "")
                     if !title.isEmpty { return String(title.prefix(30)) }
                 }
+                if clean.hasPrefix("《") && clean.hasSuffix("》") {
+                    let title = String(clean.dropFirst().dropLast())
+                        .trimmingCharacters(in: .whitespaces)
+                    if title.count >= 4 { return String(title.prefix(30)) }
+                }
+                if clean.contains("口播稿"),
+                   let start = clean.range(of: "《"),
+                   let end = clean.range(of: "》", range: start.upperBound..<clean.endIndex) {
+                    let title = String(clean[start.upperBound..<end.lowerBound])
+                        .trimmingCharacters(in: .whitespaces)
+                    if title.count >= 4 { return String(title.prefix(30)) }
+                }
+            }
+            let head = String(message.text.prefix(120))
+            if let start = head.range(of: "《"),
+               let end = head.range(of: "》", range: start.upperBound..<head.endIndex) {
+                let title = String(head[start.upperBound..<end.lowerBound])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if title.count >= 4 && title.count <= 30 { return title }
             }
         }
-        return "法律科普"
+        return "律师说法"
     }
 
     private func latestContentDescription() -> String {
@@ -1294,7 +1324,7 @@ final class AppState: ObservableObject {
         var eta: Date
     }
 
-    func startProduction(script providedScript: String? = nil) {
+    func startProduction(script providedScript: String? = nil, thread overrideThread: String? = nil) {
         guard production == nil else { return }
         let script = (providedScript ?? productionScript())
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1303,16 +1333,20 @@ final class AppState: ObservableObject {
             showToast("没有找到完整口播文案")
             return
         }
-        let eta = Date().addingTimeInterval(2 * 60)
+        let eta = Date().addingTimeInterval(3 * 60)
         let title = latestContentTitle()
-        production = ProductionState(title: title, stage: "生成配音与画面", progress: 0.35, eta: eta)
+        production = ProductionState(title: title, stage: "律师风格画面与配音合成", progress: 0.35, eta: eta)
         startWorkflow(id: "production", title: "成片制作 · \(title)")
-        updateContentTask("生成成片 · 预计 \(Self.timeString(eta))")
+        updateContentTask("生成墨金律师风格成片 · 预计 \(Self.timeString(eta))")
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         let videoDir = base.appendingPathComponent("OpenLawyer/videos", isDirectory: true)
         try? FileManager.default.createDirectory(at: videoDir, withIntermediateDirectories: true)
         let out = videoDir.appendingPathComponent("OpenLawyer-\(Int(Date().timeIntervalSince1970)).mp4")
+        let lawyerName = settings.lawyerName
+        let firmName = settings.firmName
+        let areas = PracticeAreaStore.load().sorted().prefix(3).joined(separator: " · ")
+        let replyThread = overrideThread ?? (chatThread == "content" ? "content" : "group")
 
         DispatchQueue.global(qos: .userInitiated).async {
             let process = Process()
@@ -1330,7 +1364,11 @@ final class AppState: ObservableObject {
                 "--intro", VideoBrandingStore.intro,
                 "--outro", VideoBrandingStore.outro,
                 "--images", MediaProviderStore.selected(.textToImage) == MediaProviderStore.comfyImage ? "auto" : "off",
-                "--image-endpoint", ComfyImageStore.endpoint
+                "--image-endpoint", ComfyImageStore.endpoint,
+                "--lawyer", lawyerName,
+                "--firm", firmName,
+                "--areas", areas,
+                "--style", "gold"
             ]
             process.standardOutput = Pipe()
             process.standardError = Pipe()
@@ -1348,11 +1386,11 @@ final class AppState: ObservableObject {
                 self.production = nil
                 if ok {
                     self.updateContentTask("成片已生成，等待审片")
-                    let thread = self.chatThread == "content" ? "content" : "group"
+                    let thread = replyThread
                     let message = ChatMessage(
                         role: "assistant",
                         assistantId: "content",
-                        text: "成片已生成，请审片。确认通过后我再安排发布。",
+                        text: "成片已生成（墨金律师风格），请审片。确认通过后我再安排发布。",
                         mediaPath: out.path,
                         mediaKind: "video",
                         threadId: thread
@@ -1377,78 +1415,124 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func latestProductionScript() -> String {
-        let candidates = messages.filter {
-            $0.role == "assistant"
-                && $0.assistantId == "content"
-                && Calendar.current.isDateInToday($0.createdAt)
-        }
-        let clean = candidates.filter {
-            !$0.text.contains("分镜脚本")
-                && !$0.text.contains("| 时间 |")
-                && !$0.text.contains("**分镜")
-        }
-        let withQuote = clean.last {
-            $0.text.contains("“") && $0.text.contains("”")
-                && $0.text.count > 30
-                && ($0.text.contains("口播") || $0.text.contains("文案"))
-        }
-        if let withQuote {
-            let script = productionScript(from: withQuote.text)
-            if script.count >= 8 { return script }
-        }
-        if let titled = clean.last(where: { $0.text.contains("标题：") }) {
-            let script = productionScript(from: titled.text)
-            if script.count >= 8 { return script }
-        }
-        return productionScript()
+    private func isContentStatusText(_ text: String) -> Bool {
+        let statusMarkers = [
+            "成片已生成", "请审片", "开始按律师专属墨金风格", "已收到，正在执行",
+            "片头用本期标题", "片头片尾已记录", "回复「直接进成片」",
+            "审片已通过", "已暂停发布", "发布已确认", "当前还没有可审", "没有找到可用文案",
+            "重新生成一版成片", "⏰", "✅ 成片制作", "已发布", "发布失败", "正在上传",
+            "请选择要发布的平台", "选择要发布的平台"
+        ]
+        if statusMarkers.contains(where: { text.contains($0) }) { return true }
+        if text.contains("回复「") { return true }
+        return false
     }
 
-    private func productionScript() -> String {
+    private func scriptLikeScore(_ text: String) -> Int {
+        var score = 0
+        if text.contains("发布标题") { score += 4 }
+        if text.contains("推荐：") { score += 2 }
+        if text.contains("备选：") { score += 1 }
+        if text.contains("标题：") || text.contains("标题:") { score += 3 }
+        if text.contains("口播") || text.contains("逐字稿") { score += 2 }
+        if text.contains("文案") { score += 1 }
+        if text.contains("。") { score += 1 }
+        if text.count >= 80 { score += 1 }
+        return score
+    }
+
+    private func latestScriptMessage() -> ChatMessage? {
         let candidates = messages.filter {
             $0.role == "assistant"
                 && $0.assistantId == "content"
-                && Calendar.current.isDateInToday($0.createdAt)
+                && !isContentStatusText($0.text)
                 && !$0.text.contains("分镜脚本")
                 && !$0.text.contains("| 时间 |")
         }
-        if let titled = candidates.last(where: { $0.text.contains("标题：") }) {
-            return productionScript(from: titled.text)
+        if let latest = candidates.last(where: { scriptLikeScore($0.text) >= 4 }) {
+            return latest
         }
-        let longest = candidates.max { $0.text.count < $1.text.count }?.text ?? ""
-        return productionScript(from: longest)
+        return candidates.last(where: { $0.text.count > 60 && $0.text.contains("。") })
+    }
+
+    private func latestProductionScript() -> String {
+        guard let message = latestScriptMessage() else { return "" }
+        let script = productionScript(from: message.text)
+        return script.count >= 8 ? script : ""
+    }
+
+    private func productionScript() -> String {
+        guard let message = latestScriptMessage() else { return "" }
+        return productionScript(from: message.text)
     }
 
     private func productionScript(from text: String) -> String {
         var body = text
-        if let range = body.range(of: "发布标题") {
-            body = String(body[..<range.lowerBound])
-        }
-        if let range = body.range(of: "角标字幕") {
-            body = String(body[..<range.lowerBound])
-        }
-        if let range = body.range(of: "分镜脚本") {
-            body = String(body[..<range.lowerBound])
-        }
-        if let left = body.range(of: "“"),
-           let right = body.range(of: "”", range: left.upperBound..<body.endIndex) {
-            let quoted = String(body[left.upperBound..<right.lowerBound])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if quoted.count >= 20 { return quoted }
-        }
-        let lines = body.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { line in
-                !line.isEmpty
-                    && !line.hasPrefix("标题：")
-                    && !line.hasPrefix("发布标题")
-                    && !line.hasPrefix("推荐：")
-                    && !line.hasPrefix("备选")
+        for marker in ["发布标题", "角标字幕", "分镜脚本", "备选标题", "推荐标题"] {
+            if let range = body.range(of: marker) {
+                body = String(body[..<range.lowerBound])
             }
-        let result = lines.joined(separator: " ")
-            .replacingOccurrences(of: "*", with: "")
+        }
+        let rawLines = body.components(separatedBy: .newlines)
+        var cleaned: [String] = []
+        for raw in rawLines {
+            var line = raw.trimmingCharacters(in: .whitespaces)
+            line = line.replacingOccurrences(of: "**", with: "")
+                .replacingOccurrences(of: "__", with: "")
+                .replacingOccurrences(of: "#", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            for prefix in ["标题：", "标题:", "推荐：", "推荐标题：", "备选：", "备选标题：",
+                           "角标字幕：", "分镜脚本：", "口播稿：", "口播文案：", "文案：", "逐字稿："] {
+                if line.hasPrefix(prefix) {
+                    line = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+                    if line.hasPrefix("《") || line.hasPrefix("“") || line.hasPrefix("\"") { break }
+                    if prefix.contains("标题") || prefix.contains("推荐") || prefix.contains("备选")
+                        || prefix.contains("字幕") || prefix.contains("分镜") {
+                        line = ""
+                    }
+                    break
+                }
+            }
+            guard !line.isEmpty else { continue }
+            // Meta lines such as “王律师，第 1 条口播稿：” or inline title.
+            if line.contains("口播稿") {
+                if let colon = line.firstIndex(where: { $0 == "：" || $0 == ":" }) {
+                    let tail = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+                    line = tail
+                } else {
+                    line = ""
+                }
+            }
+            // A standalone title in book quotes is not narration.
+            if line.hasPrefix("《") && line.hasSuffix("》") { continue }
+            if line.hasPrefix("“") && line.hasSuffix("”") && line.count > 2 {
+                line = String(line.dropFirst().dropLast())
+            }
+            if line.hasPrefix("\"") && line.hasSuffix("\"") && line.count > 2 {
+                line = String(line.dropFirst().dropLast())
+            }
+            line = line.replacingOccurrences(of: "**", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            guard line.count > 1 else { continue }
+            cleaned.append(line)
+        }
+        var merged = cleaned.joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return String(result.prefix(1000))
+        // If the script body is wrapped in quotes by the model, unwrap it.
+        if let left = merged.range(of: "“"),
+           let right = merged.range(of: "”", range: left.upperBound..<merged.endIndex) {
+            let quoted = String(merged[left.upperBound..<right.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let prefix = String(merged[..<left.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if quoted.count >= 20 && (prefix.count <= 16 || prefix.hasSuffix("：") || prefix.hasSuffix(":")) {
+                merged = quoted
+            }
+        }
+        let flat = merged.replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(flat.prefix(1200))
     }
 
     private func updateContentTask(_ task: String) {
