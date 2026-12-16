@@ -3,40 +3,33 @@ import OpenLawyerCore
 
 struct MobileDashboard: View {
     @EnvironmentObject var state: MobileState
-    @State private var selectedApproval: Approval?
-    @State private var selectedSection: BriefSection?
     @State private var showApprovals = false
+
+    private var calendar: Calendar { Calendar.current }
+
+    private var todayEvents: [WorkEvent] {
+        state.events
+            .filter { $0.status != "cancelled" && calendar.isDateInToday($0.start) }
+            .sorted { $0.start < $1.start }
+    }
 
     private var nextEvent: WorkEvent? {
         let now = Date()
         return state.events
-            .filter { $0.end >= now }
+            .filter { $0.status != "cancelled" && $0.end >= now }
             .sorted { $0.start < $1.start }
             .first
     }
 
-    private var leadCount: Int {
-        state.contacts.filter {
-            $0.tags.contains("线索") || $0.source.contains("抖音") || $0.note.contains("线索")
-        }.count
+    private var maintenanceContacts: [Contact] {
+        let end = calendar.date(byAdding: .day, value: 7, to: calendar.startOfDay(for: Date())) ?? Date()
+        return state.contacts
+            .filter { ($0.nextFollowupAt ?? .distantFuture) <= end }
+            .sorted { ($0.nextFollowupAt ?? .distantFuture) < ($1.nextFollowupAt ?? .distantFuture) }
     }
 
-    private var totalPlays: Int {
-        state.socialMetrics?.latest?.items.reduce(0) { $0 + $1.stats.play_count } ?? 0
-    }
-    private var totalLikes: Int {
-        state.socialMetrics?.latest?.items.reduce(0) { $0 + $1.stats.digg_count } ?? 0
-    }
-    private var totalComments: Int {
-        state.socialMetrics?.latest?.items.reduce(0) { $0 + $1.stats.comment_count } ?? 0
-    }
-
-    private var briefSections: [BriefSection] {
-        let entryKinds: Set<String> = ["schedule", "approval", "lead"]
-        let entryTitles: Set<String> = ["今日日程", "待你审批", "客户与线索"]
-        return state.brief?.sections.filter {
-            !entryKinds.contains($0.kind) && !entryTitles.contains($0.title)
-        } ?? []
+    private var activeMatters: [Matter] {
+        state.matters.filter(\.isActive)
     }
 
     var body: some View {
@@ -55,11 +48,39 @@ struct MobileDashboard: View {
                             DashboardEntryCard(
                                 symbol: "calendar",
                                 tint: MTheme.teal,
-                                title: "日程",
+                                title: "今日日程",
                                 detail: nextEvent.map {
                                     "\($0.start.formatted(date: .omitted, time: .shortened)) · \($0.title)"
                                 } ?? "今天没有安排，点开查看完整日历",
-                                badge: "\(state.events.filter { Calendar.current.isDateInToday($0.start) }.count) 项"
+                                badge: "\(todayEvents.count) 项"
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            state.tab = .clients
+                        } label: {
+                            DashboardEntryCard(
+                                symbol: "person.crop.circle.badge.clock",
+                                tint: maintenanceContacts.contains(where: { $0.isFollowupDue }) ? MTheme.amber : MTheme.green,
+                                title: "本周待维护客户",
+                                detail: maintenanceContacts.first.map {
+                                    "\($0.name) · 下次 \(($0.nextFollowupAt ?? Date()).formatted(date: .abbreviated, time: .omitted))"
+                                } ?? "本周没有到期维护",
+                                badge: "\(maintenanceContacts.count) 位"
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            state.tab = .clients
+                        } label: {
+                            DashboardEntryCard(
+                                symbol: "briefcase",
+                                tint: MTheme.accent,
+                                title: "在办事项",
+                                detail: activeMatters.first?.title ?? "暂无在办事项，在客户页建立",
+                                badge: "\(activeMatters.count) 件"
                             )
                         }
                         .buttonStyle(.plain)
@@ -70,56 +91,83 @@ struct MobileDashboard: View {
                             DashboardEntryCard(
                                 symbol: "checkmark.shield",
                                 tint: MTheme.amber,
-                                title: "待审批",
-                                detail: state.pending.first?.title ?? "没有待审批事项",
+                                title: "待处理事项",
+                                detail: state.pending.first?.title ?? "没有待处理事项",
                                 badge: "\(state.pending.count) 条"
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            state.tab = .clients
-                        } label: {
-                            DashboardEntryCard(
-                                symbol: "person.2",
-                                tint: MTheme.green,
-                                title: "客户与线索",
-                                detail: "\(state.contacts.count) 位客户 · \(leadCount) 条线索",
-                                badge: "查看"
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        NavigationLink {
-                            MobileSocialMetrics()
-                                .environmentObject(state)
-                        } label: {
-                            DashboardEntryCard(
-                                symbol: "chart.bar.xaxis",
-                                tint: MTheme.accent,
-                                title: "新媒体数据",
-                                detail: state.socialMetrics?.latest == nil
-                                    ? "等待 Mac 采集抖音数据"
-                                    : "\(totalPlays) 播放 · \(totalLikes) 赞 · \(totalComments) 评论",
-                                badge: "抖音"
                             )
                         }
                         .buttonStyle(.plain)
                     }
 
-                    if !briefSections.isEmpty {
-                        Text("资讯与进展")
+                    if !todayEvents.isEmpty {
+                        Text("今日日程")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(MTheme.text)
                             .padding(.top, 2)
 
-                        ForEach(briefSections) { section in
-                            Button {
-                                selectedSection = section
-                            } label: {
-                                MSectionCard(section: section)
+                        VStack(spacing: 8) {
+                            ForEach(todayEvents) { event in
+                                HStack(alignment: .top, spacing: 10) {
+                                    Button {
+                                        var updated = event
+                                        updated.status = event.isDone ? "scheduled" : "done"
+                                        state.updateEvent(updated)
+                                    } label: {
+                                        Image(systemName: event.isDone ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 15))
+                                            .foregroundStyle(event.isDone ? MTheme.green : MTheme.muted)
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(event.title)
+                                            .font(.system(size: 12.5, weight: .medium))
+                                            .foregroundStyle(event.isDone ? MTheme.muted : MTheme.text)
+                                            .strikethrough(event.isDone)
+                                        HStack(spacing: 6) {
+                                            Text("\(event.start.formatted(date: .omitted, time: .shortened))–\(event.end.formatted(date: .omitted, time: .shortened))")
+                                                .font(.mono(9))
+                                                .foregroundStyle(MTheme.secondary)
+                                            if let contact = state.contacts.first(where: { $0.id == event.contactId }) {
+                                                Text(contact.name)
+                                                    .font(.system(size: 10))
+                                                    .foregroundStyle(MTheme.accent)
+                                            }
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .mCard(padding: 11)
                             }
-                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    if !maintenanceContacts.isEmpty {
+                        Text("本周待维护")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(MTheme.text)
+                            .padding(.top, 2)
+
+                        VStack(spacing: 8) {
+                            ForEach(maintenanceContacts.prefix(6)) { contact in
+                                HStack(spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(contact.name)
+                                            .font(.system(size: 12.5, weight: .medium))
+                                            .foregroundStyle(MTheme.text)
+                                        Text("每 \(contact.followupCycleDays) 天维护 · \(contact.isFollowupDue ? "已到期" : (contact.nextFollowupAt?.formatted(date: .abbreviated, time: .omitted) ?? "—"))")
+                                            .font(.mono(9))
+                                            .foregroundStyle(contact.isFollowupDue ? MTheme.amber : MTheme.muted)
+                                    }
+                                    Spacer()
+                                    Button("已联系") {
+                                        state.recordContact(contact, note: "手机端快捷记录")
+                                    }
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(MTheme.accent)
+                                }
+                                .mCard(padding: 11)
+                            }
                         }
                     }
                 }
@@ -131,11 +179,6 @@ struct MobileDashboard: View {
             .refreshable { await refresh() }
             .navigationTitle("工作台")
             .navigationBarTitleDisplayMode(.inline)
-            .onAppear { Task { await state.loadMetrics() } }
-            .sheet(item: $selectedSection) { section in
-                BriefDetailSheet(section: section)
-                    .environmentObject(state)
-            }
             .sheet(isPresented: $showApprovals) {
                 NavigationStack {
                     MobileApprovalsList()
@@ -149,11 +192,10 @@ struct MobileDashboard: View {
         if state.hubConnected {
             await state.refreshFromHub()
         } else {
-            state.brief = BriefBuilder.build(store: state.store, settings: state.settings)
+            state.reload()
         }
         state.toast = "已刷新"
     }
-
 }
 
 struct DashboardEntryCard: View {

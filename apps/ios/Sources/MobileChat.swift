@@ -337,7 +337,7 @@ struct MobileChat: View {
         case "content": return ["直接出文案", "再给 3 个选题", "换一个角度"]
         case "client": return ["看客户详情", "先预览", "发跟进消息"]
         case "document": return ["直接出稿", "检查法条", "再改一版"]
-        case "schedule": return ["排到明天", "加一个提醒", "看本周"]
+        case "schedule": return ["排到明天", "加个日程", "看本周"]
         case "intel": return ["转成选题", "继续跟踪", "只看官方的"]
         default: return ["先做第一步", "帮我拆解", "看今日待办"]
         }

@@ -18,8 +18,11 @@ struct AddContactSheet: View {
     @State private var source = "手动录入"
     @State private var customSource = ""
     @State private var selectedTags: Set<String> = []
+    @State private var stage = "潜在客户"
+    @State private var cycleDays = 30
 
     private let types = ["个人客户", "企业客户", "同行", "其他"]
+    private let stages = ["潜在客户", "在谈", "在办", "已结案", "长期维护"]
     private let sources = ["手动录入", "电子名片扫码", "抖音内容", "转介绍", "线下活动", "公众号", "其他"]
     private let tagOptions = [
         "劳动纠纷", "合同纠纷", "婚姻家事", "刑事辩护", "公司法务",
@@ -74,6 +77,32 @@ struct AddContactSheet: View {
 
             if source == "其他" {
                 LabeledInput(label: "自定义来源", text: $customSource, placeholder: "例如：老客户转介")
+            }
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("客户阶段")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Theme.secondary)
+                    Picker("", selection: $stage) {
+                        ForEach(stages, id: \.self) { Text($0).tag($0) }
+                    }
+                    .labelsHidden()
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("维护周期（天）")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Theme.secondary)
+                    HStack(spacing: 8) {
+                        TextField("30", value: $cycleDays, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 70)
+                        Text("天")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.secondary)
+                        Spacer()
+                    }
+                }
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -138,7 +167,9 @@ struct AddContactSheet: View {
                         source: source == "其他"
                             ? (customSource.trimmingCharacters(in: .whitespaces).isEmpty ? "其他" : customSource)
                             : source,
-                        note: note
+                        note: note,
+                        stage: stage,
+                        followupCycleDays: max(1, min(cycleDays, 3650))
                     ))
                     dismiss()
                 }

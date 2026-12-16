@@ -67,8 +67,57 @@ public struct HubClient: Sendable {
         _ = try await post("/api/contacts", body: contact, as: Contact.self)
     }
 
+    public func updateContact(_ contact: Contact) async throws -> Contact {
+        try await post("/api/contacts/update", body: contact, as: Contact.self)
+    }
+
+    public func recordContact(contactId: String, note: String = "") async throws -> Contact {
+        try await post("/api/contacts/contact",
+                       body: RecordContactRequest(contactId: contactId, note: note),
+                       as: Contact.self)
+    }
+
+    public func deleteContact(id: String) async throws {
+        _ = try await post("/api/contacts/delete", body: IDRequest(id: id), as: EmptyResponse.self)
+    }
+
+    public func matters(contactId: String? = nil) async throws -> [Matter] {
+        guard var components = URLComponents(
+            url: baseURL.appendingPathComponent("api/matters"),
+            resolvingAgainstBaseURL: false
+        ) else { throw HubError.invalidURL }
+        if let contactId, !contactId.isEmpty {
+            components.queryItems = [URLQueryItem(name: "contactId", value: contactId)]
+        }
+        guard let url = components.url else { throw HubError.invalidURL }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw HubError.http((response as? HTTPURLResponse)?.statusCode ?? 0, "")
+        }
+        return try JSONDecoder().decode(MatterListPayload.self, from: data).matters
+    }
+
+    public func saveMatter(_ matter: Matter) async throws -> Matter {
+        try await post("/api/matters", body: matter, as: Matter.self)
+    }
+
+    public func deleteMatter(id: String) async throws {
+        _ = try await post("/api/matters/delete", body: IDRequest(id: id), as: EmptyResponse.self)
+    }
+
     public func addEvent(_ event: WorkEvent) async throws {
         _ = try await post("/api/events", body: event, as: WorkEvent.self)
+    }
+
+    public func updateEvent(_ event: WorkEvent) async throws -> WorkEvent {
+        try await post("/api/events/update", body: event, as: WorkEvent.self)
+    }
+
+    public func deleteEvent(id: String) async throws {
+        _ = try await post("/api/events/delete", body: IDRequest(id: id), as: EmptyResponse.self)
     }
 
     public func downloadMedia(path: String) async throws -> Data {

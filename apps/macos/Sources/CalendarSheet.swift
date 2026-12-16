@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import UserNotifications
 import OpenLawyerCore
 
 private enum DesktopCalendarMode: String, CaseIterable, Identifiable {
@@ -19,8 +18,8 @@ struct DesktopCalendarView: View {
     @State private var mode: DesktopCalendarMode = .month
     @State private var selectedDate = Date()
     @State private var visibleMonth = Date()
-    @State private var reminderOn = UserDefaults.standard.bool(forKey: "calendar_reminder_mac")
     @State private var selectedEvent: WorkEvent?
+    @State private var showNewEvent = false
 
     private let calendar = Calendar.current
     private let weekdays = ["日", "一", "二", "三", "四", "五", "六"]
@@ -53,11 +52,12 @@ struct DesktopCalendarView: View {
         }
         .frame(width: 940, height: 700)
         .background(Theme.bg)
-        .onChange(of: app.events.count) { _, _ in
-            if reminderOn { scheduleReminders() }
-        }
         .sheet(item: $selectedEvent) { event in
             MacEventDetailView(event: event)
+                .environmentObject(app)
+        }
+        .sheet(isPresented: $showNewEvent) {
+            EventEditorSheet(existing: nil, defaultDate: selectedDate)
                 .environmentObject(app)
         }
     }
@@ -86,12 +86,12 @@ struct DesktopCalendarView: View {
             .buttonStyle(GhostButtonStyle())
 
             Button {
-                toggleReminder()
+                showNewEvent = true
             } label: {
-                Image(systemName: reminderOn ? "bell.fill" : "bell")
+                Label("新建日程", systemImage: "plus")
+                    .font(.system(size: 11.5, weight: .medium))
             }
-            .buttonStyle(GhostButtonStyle())
-            .help(reminderOn ? "关闭铃声提醒" : "开启铃声提醒")
+            .buttonStyle(PrimaryButtonStyle())
 
             Button("关闭") { dismiss() }
                 .buttonStyle(GhostButtonStyle())
@@ -333,7 +333,7 @@ struct DesktopCalendarView: View {
 
     private var dayEvents: [WorkEvent] {
         app.events
-            .filter { calendar.isDate($0.start, inSameDayAs: selectedDate) }
+            .filter { $0.status != "cancelled" && calendar.isDate($0.start, inSameDayAs: selectedDate) }
             .sorted { $0.start < $1.start }
     }
 
@@ -381,7 +381,13 @@ struct DesktopCalendarView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(event.title)
                                         .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(Theme.text)
+                                        .foregroundStyle(event.isDone ? Theme.muted : Theme.text)
+                                        .strikethrough(event.isDone)
+                                    if let contact = app.contacts.first(where: { $0.id == event.contactId }) {
+                                        Text(contact.name)
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(Theme.accent)
+                                    }
                                     if !event.detail.isEmpty {
                                         Text(event.detail)
                                             .font(.system(size: 10))
@@ -409,53 +415,6 @@ struct DesktopCalendarView: View {
         .panel(padding: 14)
     }
 
-    // MARK: - Reminders
-
-    private func toggleReminder() {
-        if reminderOn {
-            reminderOn = false
-            UserDefaults.standard.set(false, forKey: "calendar_reminder_mac")
-            UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
-            app.toast = "已关闭铃声提醒"
-            return
-        }
-
-        Task {
-            let center = UNUserNotificationCenter.current()
-            let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
-            if granted {
-                reminderOn = true
-                UserDefaults.standard.set(true, forKey: "calendar_reminder_mac")
-                scheduleReminders()
-                app.toast = "已开启铃声提醒 · 会前 15 分钟"
-            } else {
-                app.toast = "请在系统设置中允许通知"
-            }
-        }
-    }
-
-    private func scheduleReminders() {
-        let center = UNUserNotificationCenter.current()
-        center.removeAllPendingNotificationRequests()
-
-        for event in app.events {
-            let fire = event.start.addingTimeInterval(-15 * 60)
-            guard fire > Date() else { continue }
-
-            let content = UNMutableNotificationContent()
-            content.title = event.title
-            content.body = "15 分钟后开始 · \(eventKindLabel(event.kind))"
-            content.sound = .default
-
-            let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
-            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
-            center.add(UNNotificationRequest(
-                identifier: "ol.mac.event.\(event.id)",
-                content: content,
-                trigger: trigger
-            ))
-        }
-    }
 }
 
 func eventTint(_ kind: String) -> Color {
@@ -485,44 +444,82 @@ struct MacEventDetailView: View {
     let event: WorkEvent
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
+    @State private var showEdit = false
+
+    private var current: WorkEvent {
+        app.events.first { $0.id == event.id } ?? event
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(eventKindLabel(event.kind))
+                Text(eventKindLabel(current.kind))
                     .font(.mono(9))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
-                    .background(Capsule().fill(eventTint(event.kind).opacity(0.14)))
-                    .foregroundStyle(eventTint(event.kind))
+                    .background(Capsule().fill(eventTint(current.kind).opacity(0.14)))
+                    .foregroundStyle(eventTint(current.kind))
+                if current.isDone {
+                    Text("已完成")
+                        .font(.mono(9))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Theme.green.opacity(0.14)))
+                        .foregroundStyle(Theme.green)
+                }
                 Spacer()
                 Button("关闭") { dismiss() }
                     .buttonStyle(GhostButtonStyle())
             }
 
-            Text(event.title)
+            Text(current.title)
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(Theme.text)
 
-            Text("\(event.start.formatted(date: .abbreviated, time: .shortened)) – \(event.end.formatted(date: .omitted, time: .shortened))")
+            Text("\(current.start.formatted(date: .abbreviated, time: .shortened)) – \(current.end.formatted(date: .omitted, time: .shortened))")
                 .font(.mono(10))
                 .foregroundStyle(Theme.secondary)
 
-            if !event.detail.isEmpty {
-                Text(event.detail)
+            if !current.location.isEmpty {
+                detailLine("地点", current.location)
+            }
+            if let contact = app.contacts.first(where: { $0.id == current.contactId }) {
+                detailLine("客户", contact.name)
+            }
+            if let matter = app.matters.first(where: { $0.id == current.matterId }) {
+                detailLine("事项", matter.title)
+            }
+            if !current.detail.isEmpty {
+                Text(current.detail)
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.secondary)
                     .lineSpacing(4)
             }
 
-            if let assistant = app.assistants.first(where: { $0.id == event.assistantId }) {
+            HStack(spacing: 8) {
+                Button(current.isDone ? "恢复待办" : "标记完成") {
+                    app.toggleEventDone(current)
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                Button("编辑") { showEdit = true }
+                    .buttonStyle(GhostButtonStyle())
+                Spacer()
+                Button("删除") {
+                    app.deleteEvent(current)
+                    dismiss()
+                }
+                .buttonStyle(DangerButtonStyle())
+            }
+
+            if let assistant = app.assistants.first(where: { $0.id == current.assistantId }),
+               current.source == "ai" {
                 HStack(spacing: 10) {
                     AssistantAvatar(assistant: assistant, size: 30)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(assistant.name)
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Theme.text)
-                        Text("负责这件事的助理")
+                        Text("由助理从对话加入日历")
                             .font(.system(size: 10))
                             .foregroundStyle(Theme.muted)
                     }
@@ -544,5 +541,22 @@ struct MacEventDetailView: View {
         .padding(22)
         .frame(width: 480)
         .background(Theme.bg)
+        .sheet(isPresented: $showEdit) {
+            EventEditorSheet(existing: current, defaultDate: current.start)
+                .environmentObject(app)
+        }
+    }
+
+    private func detailLine(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundStyle(Theme.muted)
+                .frame(width: 34, alignment: .leading)
+            Text(value)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.text)
+            Spacer(minLength: 0)
+        }
     }
 }

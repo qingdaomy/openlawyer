@@ -16,6 +16,7 @@ final class MobileState: ObservableObject {
     @Published var contacts: [Contact] = []
     @Published var approvals: [Approval] = []
     @Published var events: [WorkEvent] = []
+    @Published var matters: [Matter] = []
     @Published var brief: Brief?
     @Published var messages: [ChatMessage] = []
     @Published var settings: AppSettings = .default
@@ -99,6 +100,7 @@ final class MobileState: ObservableObject {
         contacts = (try? store.contacts()) ?? []
         approvals = (try? store.approvals()) ?? []
         events = (try? store.events()) ?? []
+        matters = (try? store.matters()) ?? []
         messages = (try? store.messages()) ?? []
         settings = (try? store.loadSettings()) ?? .default
         teamConfigured = (try? store.teamConfigured()) ?? false
@@ -264,6 +266,122 @@ final class MobileState: ObservableObject {
         try? store.addContact(contact)
         reload()
         show(ToastText: "客户已添加")
+    }
+
+    func updateContact(_ contact: Contact) {
+        if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
+            Task {
+                do {
+                    _ = try await client.updateContact(contact)
+                    await self.refreshFromHub()
+                    self.show(ToastText: "客户资料已更新")
+                } catch {
+                    self.hubStatus = "更新失败：\(error.localizedDescription)"
+                }
+            }
+            return
+        }
+        try? store.updateContact(contact)
+        reload()
+        show(ToastText: "客户资料已更新")
+    }
+
+    func recordContact(_ contact: Contact, note: String = "") {
+        if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
+            Task {
+                do {
+                    let updated = try await client.recordContact(contactId: contact.id, note: note)
+                    await self.refreshFromHub()
+                    let next = updated.nextFollowupAt?.formatted(date: .abbreviated, time: .omitted) ?? "—"
+                    self.show(ToastText: "已记录联系 · 下次维护 \(next)")
+                } catch {
+                    self.hubStatus = "记录失败：\(error.localizedDescription)"
+                }
+            }
+            return
+        }
+        if let updated = try? store.recordContact(contactId: contact.id, note: note) {
+            reload()
+            let next = updated.nextFollowupAt?.formatted(date: .abbreviated, time: .omitted) ?? "—"
+            show(ToastText: "已记录联系 · 下次维护 \(next)")
+        }
+    }
+
+    func matters(for contactId: String) -> [Matter] {
+        matters.filter { $0.contactId == contactId }
+    }
+
+    func saveMatter(_ matter: Matter) {
+        if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
+            Task {
+                do {
+                    _ = try await client.saveMatter(matter)
+                    await self.refreshFromHub()
+                    self.show(ToastText: "事项已保存")
+                } catch {
+                    self.hubStatus = "保存失败：\(error.localizedDescription)"
+                }
+            }
+            return
+        }
+        let existing = (try? store.matters())?.contains { $0.id == matter.id } ?? false
+        if existing { try? store.updateMatter(matter) } else { try? store.addMatter(matter) }
+        reload()
+        show(ToastText: "事项已保存")
+    }
+
+    func deleteMatter(_ matter: Matter) {
+        if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
+            Task {
+                do {
+                    try await client.deleteMatter(id: matter.id)
+                    await self.refreshFromHub()
+                    self.show(ToastText: "事项已删除")
+                } catch {
+                    self.hubStatus = "删除失败：\(error.localizedDescription)"
+                }
+            }
+            return
+        }
+        try? store.deleteMatter(id: matter.id)
+        reload()
+        show(ToastText: "事项已删除")
+    }
+
+    func updateEvent(_ event: WorkEvent) {
+        if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
+            Task {
+                do {
+                    _ = try await client.updateEvent(event)
+                    await self.refreshFromHub()
+                    self.show(ToastText: "日程已更新")
+                } catch {
+                    self.hubStatus = "更新失败：\(error.localizedDescription)"
+                }
+            }
+            return
+        }
+        try? store.updateEvent(event)
+        reload()
+        show(ToastText: "日程已更新")
+    }
+
+    func deleteEvent(_ event: WorkEvent) {
+        if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
+            Task {
+                do {
+                    try await client.deleteEvent(id: event.id)
+                    await self.refreshFromHub()
+                    self.show(ToastText: "日程已删除")
+                } catch {
+                    self.hubStatus = "删除失败：\(error.localizedDescription)"
+                }
+            }
+            return
+        }
+        try? store.deleteEvent(id: event.id)
+        reload()
+        show(ToastText: "日程已删除")
     }
 
     func rename(_ assistant: Assistant, to name: String) {
@@ -447,6 +565,7 @@ final class MobileState: ObservableObject {
         contacts = payload.contacts
         approvals = payload.approvals
         events = payload.events
+        matters = payload.matters
         brief = payload.brief
         let loaded = payload.messages
         if didLoadMessages {

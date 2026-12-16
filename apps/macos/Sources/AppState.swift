@@ -53,6 +53,7 @@ final class AppState: ObservableObject {
     @Published var recipes: [Recipe] = []
     @Published var approvals: [Approval] = []
     @Published var events: [WorkEvent] = []
+    @Published var matters: [Matter] = []
     @Published var douyinMetrics: DouyinMetricsSummary?
     @Published var platformMetrics: [String: HubMetricSnapshot] = [:]
     @Published var production: ProductionState?
@@ -135,10 +136,14 @@ final class AppState: ObservableObject {
            let saved = try? JSONDecoder().decode([WorkflowTask].self, from: data) {
             workflows = saved
         }
-        if let data = UserDefaults.standard.data(forKey: "openlawyer.deliverables"),
-           let saved = try? JSONDecoder().decode([DeliverableItem].self, from: data) {
-            deliverables = saved
+        deliverables = (try? loadedStore.deliverables()) ?? []
+        if deliverables.isEmpty,
+           let data = UserDefaults.standard.data(forKey: "openlawyer.deliverables"),
+           let saved = try? JSONDecoder().decode([DeliverableItem].self, from: data), !saved.isEmpty {
+            for item in saved { try? loadedStore.addDeliverable(item) }
+            deliverables = (try? loadedStore.deliverables()) ?? saved
         }
+        HubServer.shared.updateDeliverables(deliverables)
         LegalKnowledge.ensureInstalled()
         installHubContractHandlers()
         startHub()
@@ -148,7 +153,6 @@ final class AppState: ObservableObject {
         Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshPlatformSessions()
-                self?.checkWorkflows()
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
@@ -167,12 +171,6 @@ final class AppState: ObservableObject {
             }
         }
 
-        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.checkScheduledTopics()
-            }
-        }
-
         NotificationCenter.default.addObserver(
             forName: .openLawyerDataChanged,
             object: nil,
@@ -188,8 +186,6 @@ final class AppState: ObservableObject {
         var threadId: String
         var createdAt: Date
         var lastChecked: Date
-        var reminded15: Bool
-        var reminded60: Bool
         var status: String
     }
 
@@ -203,8 +199,7 @@ final class AppState: ObservableObject {
         workflows.removeAll { $0.id == id && $0.status == "pending" }
         workflows.append(WorkflowTask(
             id: id, title: title, threadId: threadId,
-            createdAt: Date(), lastChecked: Date(),
-            reminded15: false, reminded60: false, status: "pending"
+            createdAt: Date(), lastChecked: Date(), status: "pending"
         ))
         persistWorkflows()
     }
@@ -234,35 +229,6 @@ final class AppState: ObservableObject {
             text: "已取消：\(workflows[index].title)。需要时随时重新开始。",
             threadId: workflows[index].threadId
         ))
-    }
-
-    func checkWorkflows() {
-        let now = Date()
-        var changed = false
-        for index in workflows.indices where workflows[index].status == "pending" {
-            let age = now.timeIntervalSince(workflows[index].createdAt)
-            workflows[index].lastChecked = now
-            changed = true
-            if age >= 900, !workflows[index].reminded15 {
-                workflows[index].reminded15 = true
-                appendAssistantMessage(ChatMessage(
-                    role: "assistant",
-                    assistantId: "content",
-                    text: "⏰ 提醒：\(workflows[index].title) 已等待 15 分钟，还没有确认。回复继续、重做或先暂停。",
-                    threadId: workflows[index].threadId
-                ))
-            }
-            if age >= 3600, !workflows[index].reminded60 {
-                workflows[index].reminded60 = true
-                appendAssistantMessage(ChatMessage(
-                    role: "assistant",
-                    assistantId: "content",
-                    text: "⏰ 提醒：\(workflows[index].title) 已等待 1 小时，仍未确认。需要我现在重试或暂停吗？",
-                    threadId: workflows[index].threadId
-                ))
-            }
-        }
-        if changed { persistWorkflows() }
     }
 
     // MARK: - Hub
@@ -619,6 +585,8 @@ final class AppState: ObservableObject {
         recipes = (try? store.recipes()) ?? []
         approvals = (try? store.approvals()) ?? []
         events = (try? store.events()) ?? []
+        matters = (try? store.matters()) ?? []
+        deliverables = (try? store.deliverables()) ?? deliverables
         reloadSocialMetrics()
         runs = (try? store.runs()) ?? []
         let loadedMessages = (try? store.messages()) ?? []
@@ -639,6 +607,9 @@ final class AppState: ObservableObject {
         }
         if selectedAssistantID == nil || !assistants.contains(where: { $0.id == selectedAssistantID }) {
             selectedAssistantID = assistants.first?.id
+        }
+        if !isThinking {
+            brief = BriefBuilder.build(store: store, settings: settings)
         }
     }
 
@@ -738,6 +709,20 @@ final class AppState: ObservableObject {
         }
 
         if handleProductionIntent(trimmed, thread: thread) {
+            return
+        }
+
+        if let outcome = WorkbenchActions.handle(text: trimmed, store: store) {
+            let replyMessage = ChatMessage(
+                role: "assistant",
+                assistantId: outcome.assistantId,
+                text: outcome.reply,
+                threadId: thread
+            )
+            appendAssistantMessage(replyMessage)
+            isThinking = false
+            reload()
+            selectedAssistantID = outcome.assistantId
             return
         }
 
@@ -1595,10 +1580,98 @@ final class AppState: ObservableObject {
         showToast("客户已添加")
     }
 
+    func updateContact(_ contact: Contact) {
+        try? store.updateContact(contact)
+        reload()
+        showToast("客户资料已更新")
+    }
+
+    func recordContact(_ contact: Contact, note: String = "") {
+        guard let updated = try? store.recordContact(contactId: contact.id, note: note) else { return }
+        reload()
+        let next = updated.nextFollowupAt.map { BriefBuilder.displayDate($0) } ?? "—"
+        showToast("已记录联系 · 下次维护 \(next)")
+    }
+
     func deleteContact(_ contact: Contact) {
         try? store.deleteContact(id: contact.id)
         reload()
         showToast("客户已删除")
+    }
+
+    // MARK: - Matters
+
+    func addMatter(_ matter: Matter) {
+        try? store.addMatter(matter)
+        reload()
+        showToast("事项已建立")
+    }
+
+    func updateMatter(_ matter: Matter) {
+        try? store.updateMatter(matter)
+        reload()
+        showToast("事项已更新")
+    }
+
+    func deleteMatter(_ matter: Matter) {
+        try? store.deleteMatter(id: matter.id)
+        reload()
+        showToast("事项已删除")
+    }
+
+    func matters(for contactID: String) -> [Matter] {
+        matters.filter { $0.contactId == contactID }
+    }
+
+    // MARK: - Events
+
+    func addEvent(_ event: WorkEvent) {
+        try? store.addEvent(event)
+        reload()
+        showToast("已加入日历")
+    }
+
+    func updateEvent(_ event: WorkEvent) {
+        try? store.updateEvent(event)
+        reload()
+        showToast(event.status == "done" ? "日程已完成" : "日程已更新")
+    }
+
+    func deleteEvent(_ event: WorkEvent) {
+        try? store.deleteEvent(id: event.id)
+        reload()
+        showToast("日程已删除")
+    }
+
+    func toggleEventDone(_ event: WorkEvent) {
+        var updated = event
+        updated.status = event.status == "done" ? "scheduled" : "done"
+        try? store.updateEvent(updated)
+        reload()
+    }
+
+    /// 工作台快速指令：能结构化执行就直接落库，否则交给对话里的模型处理。
+    @discardableResult
+    func quickCommand(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if let outcome = WorkbenchActions.handle(text: trimmed, store: store, defaultContactId: selectedContactID) {
+            let userMessage = ChatMessage(role: "user", text: trimmed, threadId: "group")
+            messages.append(userMessage)
+            try? store.appendMessage(userMessage)
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: outcome.assistantId,
+                text: outcome.reply,
+                threadId: "group"
+            ))
+            reload()
+            showToast(String(outcome.reply.prefix(42)))
+            return true
+        }
+        send(trimmed, imageData: nil, thread: "group", echoUserMessage: true)
+        openChat(threadId: "group")
+        return false
     }
 
     // MARK: - Knowledge
@@ -1814,19 +1887,6 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func checkScheduledTopics() {
-        let now = Date()
-        let calendar = Calendar.current
-        guard calendar.component(.hour, from: now) == 8,
-              calendar.component(.minute, from: now) == 0 else { return }
-
-        let today = BriefBuilder.dateKey(now)
-        let key = "last_topic_generation"
-        guard UserDefaults.standard.string(forKey: key) != today else { return }
-        UserDefaults.standard.set(today, forKey: key)
-        generateTopics(scheduled: true)
-    }
-
     func previewMedia(kind: String) {
         let candidates = messages.filter {
             $0.mediaKind == kind
@@ -1843,13 +1903,17 @@ final class AppState: ObservableObject {
 
     // MARK: - Deliverables
 
-    func recordDeliverable(type: String, title: String, path: String? = nil, url: String? = nil) {
-        let item = DeliverableItem(type: type, title: title, path: path, url: url)
-        deliverables.insert(item, at: 0)
-        if deliverables.count > 200 { deliverables = Array(deliverables.prefix(200)) }
-        if let data = try? JSONEncoder().encode(deliverables) {
-            UserDefaults.standard.set(data, forKey: "openlawyer.deliverables")
-        }
+    func recordDeliverable(
+        type: String,
+        title: String,
+        path: String? = nil,
+        url: String? = nil,
+        contactID: String? = nil
+    ) {
+        let item = DeliverableItem(type: type, title: title, path: path, url: url,
+                                   contactId: contactID, createdAt: Date())
+        try? store.addDeliverable(item)
+        deliverables = (try? store.deliverables()) ?? [item]
         HubServer.shared.updateDeliverables(deliverables)
     }
 

@@ -14,6 +14,11 @@ let package = Package(
         .target(
             name: "OpenLawyerCore",
             path: "Sources/OpenLawyerCore"
+        ),
+        .testTarget(
+            name: "OpenLawyerCoreTests",
+            dependencies: ["OpenLawyerCore"],
+            path: "Tests/OpenLawyerCoreTests"
         )
     ]
 )

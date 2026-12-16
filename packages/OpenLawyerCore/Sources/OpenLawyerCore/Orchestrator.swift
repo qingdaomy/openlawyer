@@ -30,7 +30,7 @@ public final class Orchestrator {
         if contains(text, ["文书", "合同", "律师函", "意见书", "答辩", "起草", "审查", "范本", "配方", "法条", "条款", "法律依据", "司法解释"]) {
             return find("document") ?? fallback()
         }
-        if contains(text, ["日程", "预约", "日历", "提醒", "开会", "晨报", "安排时间"]) {
+        if contains(text, ["日程", "预约", "日历", "期限", "开庭", "面谈", "开会", "安排时间"]) {
             return find("schedule") ?? fallback()
         }
         return fallback()
@@ -256,7 +256,7 @@ public final class Orchestrator {
         - 选题、文案、视频、成片、发布、评论、抖音、视频号、小红书、快手、多平台 → content
         - 客户、名片、线索、跟进、交付、回访、客户方案、报价、演示 → client
         - 文书、合同、律师函、意见书、起草、审查、范本、配方、法条、法律依据 → document
-        - 日程、预约、提醒、开会 → schedule
+        - 日程、预约、开庭、面谈、期限、开会 → schedule
         - 新闻、新规、案例、热点、行业 → intel
         - 其他 → chief
 
@@ -336,7 +336,7 @@ public final class Orchestrator {
         case "document":
             role = "你负责法律文书起草、合同审查、法条检索与引文核验。合同任务必须先明确客户；禁止虚构法条，禁止承诺结果，结论必须区分确定、存在争议、需进一步核实。"
         case "schedule":
-            role = "你负责日历、预约、提醒与每日汇报。输出要简洁，直接给时间与动作。"
+            role = "你负责日历、预约、期限与每日安排。输出要简洁，直接给时间与动作。"
         case "intel":
             role = "你负责法律资讯与行业热度。只做事实与程序梳理，不对未决案件发表倾向性意见，标注来源与时间。"
         default:

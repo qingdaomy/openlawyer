@@ -13,7 +13,6 @@ public final class Store {
         if try db.scalar("SELECT COUNT(*) FROM assistants") == 0 {
             try SeedData.apply(to: self)
         }
-        try SeedData.seedEvents(self)
     }
 
     public static func defaultPath() throws -> String {
@@ -58,7 +57,12 @@ public final class Store {
             tags TEXT NOT NULL DEFAULT '',
             source TEXT NOT NULL DEFAULT '',
             note TEXT NOT NULL DEFAULT '',
-            created_at REAL NOT NULL
+            created_at REAL NOT NULL,
+            stage TEXT NOT NULL DEFAULT '潜在客户',
+            followup_cycle_days INTEGER NOT NULL DEFAULT 30,
+            last_contact_at REAL,
+            next_followup_at REAL,
+            updated_at REAL
         );
 
         CREATE TABLE IF NOT EXISTS documents (
@@ -137,7 +141,38 @@ public final class Store {
             kind TEXT NOT NULL DEFAULT 'schedule',
             assistant_id TEXT NOT NULL DEFAULT '',
             start REAL NOT NULL,
-            end REAL NOT NULL
+            end REAL NOT NULL,
+            contact_id TEXT NOT NULL DEFAULT '',
+            matter_id TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'scheduled',
+            location TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL DEFAULT 'manual'
+        );
+
+        CREATE TABLE IF NOT EXISTS matters (
+            id TEXT PRIMARY KEY,
+            contact_id TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT '其他',
+            stage TEXT NOT NULL DEFAULT '在办',
+            status TEXT NOT NULL DEFAULT 'active',
+            court TEXT NOT NULL DEFAULT '',
+            case_no TEXT NOT NULL DEFAULT '',
+            summary TEXT NOT NULL DEFAULT '',
+            next_deadline_at REAL,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            closed_at REAL
+        );
+
+        CREATE TABLE IF NOT EXISTS deliverables (
+            id TEXT PRIMARY KEY,
+            type TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL DEFAULT '',
+            path TEXT,
+            url TEXT,
+            contact_id TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL
         );
         """)
 
@@ -152,32 +187,54 @@ public final class Store {
             "ALTER TABLE assistants ADD COLUMN auto_cadence TEXT NOT NULL DEFAULT '每小时'",
             "ALTER TABLE messages ADD COLUMN media_path TEXT",
             "ALTER TABLE messages ADD COLUMN media_kind TEXT",
-            "ALTER TABLE messages ADD COLUMN thread_id TEXT NOT NULL DEFAULT 'group'"
+            "ALTER TABLE messages ADD COLUMN thread_id TEXT NOT NULL DEFAULT 'group'",
+            "ALTER TABLE contacts ADD COLUMN stage TEXT NOT NULL DEFAULT '潜在客户'",
+            "ALTER TABLE contacts ADD COLUMN followup_cycle_days INTEGER NOT NULL DEFAULT 30",
+            "ALTER TABLE contacts ADD COLUMN last_contact_at REAL",
+            "ALTER TABLE contacts ADD COLUMN next_followup_at REAL",
+            "ALTER TABLE contacts ADD COLUMN updated_at REAL",
+            "ALTER TABLE events ADD COLUMN contact_id TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE events ADD COLUMN matter_id TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE events ADD COLUMN status TEXT NOT NULL DEFAULT 'scheduled'",
+            "ALTER TABLE events ADD COLUMN location TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE events ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'"
         ]
         for sql in alters {
             try? db.exec(sql)
         }
 
-        let activity: [(String, String, String)] = [
-            ("chief", "整理今日待办", "等待你的下一步指令"),
-            ("content", "监控昨日视频数据", "08:00 选题确认"),
-            ("client", "跟进张伟的仲裁材料", "10:00 提醒李娜"),
-            ("document", "为张伟准备律师函", "等待你确认发送"),
-            ("schedule", "检查今日日程冲突", "16:30 提醒选题会"),
-            ("intel", "抓取今日法规动态", "12:30 推送快讯")
-        ]
+        // 补齐旧数据的客户阶段/维护日期与事件状态。
         try? db.exec("""
-        INSERT INTO activities (id, contact_id, kind, title, detail, created_at)
-        SELECT hex(randomblob(16)), id, 'note', '创建客户', '来源：' || source, created_at
-        FROM contacts
-        WHERE id NOT IN (SELECT contact_id FROM activities)
+        UPDATE contacts SET stage = CASE WHEN stage = '' OR stage IS NULL THEN '潜在客户' ELSE stage END,
+               followup_cycle_days = CASE WHEN followup_cycle_days IS NULL OR followup_cycle_days < 1 THEN 30 ELSE followup_cycle_days END,
+               updated_at = COALESCE(updated_at, last_contact_at, created_at),
+               next_followup_at = COALESCE(next_followup_at,
+                   (CAST(COALESCE(last_contact_at, created_at) + followup_cycle_days * 86400 AS REAL)))
+        WHERE next_followup_at IS NULL
+        """)
+        try? db.exec("""
+        UPDATE events SET status = 'scheduled' WHERE status IS NULL OR status = '';
+        UPDATE events SET source = 'manual' WHERE source IS NULL OR source = '';
         """)
 
-        for (id, current, next) in activity {
-            try? db.run(
-                "UPDATE assistants SET current_task = ?, next_task = ? WHERE id = ? AND current_task = ''",
-                [current, next, id]
-            )
+        // 一次性清理早期版本写入的演示数据，避免假客户/假日程出现在真实工作台。
+        if try db.scalar("SELECT COUNT(*) FROM settings WHERE key = 'demo_cleanup_v2'") == 0 {
+            let seededContacts = try db.query("SELECT id FROM contacts WHERE (name = '张伟' AND phone = '138-0000-1234') OR (name = '李娜' AND phone = '139-0000-5678') OR (name = '陈建国' AND company = '陈氏餐饮管理有限公司')") { $0.string(0) }
+            for id in seededContacts {
+                try? db.run("DELETE FROM activities WHERE contact_id = ?", [id])
+                try? db.run("DELETE FROM contacts WHERE id = ?", [id])
+            }
+            for title in ["发送邮件：劳动仲裁材料", "发布今日视频：调岗降薪，员工能拒绝吗", "客户跟进：李娜 3 天未回复"] {
+                try? db.run("DELETE FROM approvals WHERE title = ? AND status = 'pending'", [title])
+            }
+            for title in ["客户面谈 · 张伟", "内容选题确认", "律师函出稿 · 张伟", "合同审查 · 陈氏餐饮", "视频审片", "日终总结", "李娜面谈", "仲裁开庭准备", "法规更新检索"] {
+                try? db.run("DELETE FROM events WHERE title = ? AND detail NOT LIKE '%用户%'", [title])
+            }
+            try? db.run("DELETE FROM messages WHERE role = 'assistant' AND assistant_id = 'chief' AND text LIKE '早上好。我是小律，你的总控助理。%'")
+            for (id, _) in [("chief", ""), ("content", ""), ("client", ""), ("document", ""), ("schedule", ""), ("intel", "")] {
+                try? db.run("UPDATE assistants SET current_task = '', next_task = '' WHERE id = ? AND current_task NOT LIKE '%成片%'", [id])
+            }
+            try? db.run("INSERT INTO settings (key, value) VALUES ('demo_cleanup_v2', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value")
         }
     }
 
@@ -240,10 +297,12 @@ public final class Store {
 
     public func contacts() throws -> [Contact] {
         try db.query("""
-        SELECT id, name, company, phone, wechat, email, type, tags, source, note, created_at
+        SELECT id, name, company, phone, wechat, email, type, tags, source, note, created_at,
+               stage, followup_cycle_days, last_contact_at, next_followup_at, updated_at
         FROM contacts ORDER BY created_at DESC
         """) { row in
-            Contact(
+            let createdAt = row.date(10)
+            return Contact(
                 id: row.string(0),
                 name: row.string(1),
                 company: row.string(2),
@@ -254,27 +313,80 @@ public final class Store {
                 tags: row.string(7),
                 source: row.string(8),
                 note: row.string(9),
-                createdAt: row.date(10)
+                createdAt: createdAt,
+                stage: row.string(11).isEmpty ? "潜在客户" : row.string(11),
+                followupCycleDays: max(1, row.int(12) == 0 ? 30 : row.int(12)),
+                lastContactAt: row.optionalDouble(13).map(Date.init(timeIntervalSince1970:)),
+                nextFollowupAt: row.optionalDouble(14).map(Date.init(timeIntervalSince1970:)),
+                updatedAt: row.optionalDouble(15).map(Date.init(timeIntervalSince1970:)) ?? createdAt
             )
         }
     }
 
+    public func contact(id: String) throws -> Contact? {
+        try contacts().first { $0.id == id }
+    }
+
     public func addContact(_ contact: Contact) throws {
+        var normalized = contact
+        if normalized.nextFollowupAt == nil {
+            let base = normalized.lastContactAt ?? normalized.createdAt
+            normalized.nextFollowupAt = Calendar.current.date(byAdding: .day, value: normalized.followupCycleDays, to: base)
+        }
+        normalized.updatedAt = normalized.updatedAt == normalized.createdAt ? Date() : normalized.updatedAt
         try db.run("""
-        INSERT INTO contacts (id, name, company, phone, wechat, email, type, tags, source, note, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO contacts (id, name, company, phone, wechat, email, type, tags, source, note, created_at,
+                              stage, followup_cycle_days, last_contact_at, next_followup_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, [
-            contact.id, contact.name, contact.company, contact.phone, contact.wechat,
-            contact.email, contact.type, contact.tags, contact.source, contact.note,
-            contact.createdAt
+            normalized.id, normalized.name, normalized.company, normalized.phone, normalized.wechat,
+            normalized.email, normalized.type, normalized.tags, normalized.source, normalized.note,
+            normalized.createdAt, normalized.stage, normalized.followupCycleDays,
+            normalized.lastContactAt, normalized.nextFollowupAt, normalized.updatedAt
         ])
         try addActivity(ClientActivity(
-            contactId: contact.id,
+            contactId: normalized.id,
             kind: "note",
             title: "创建客户",
-            detail: "来源：\(contact.source)",
-            createdAt: contact.createdAt
+            detail: "来源：\(normalized.source)",
+            createdAt: normalized.createdAt
         ))
+    }
+
+    public func updateContact(_ contact: Contact) throws {
+        var normalized = contact
+        normalized.followupCycleDays = max(1, normalized.followupCycleDays)
+        normalized.updatedAt = Date()
+        try db.run("""
+        UPDATE contacts SET name = ?, company = ?, phone = ?, wechat = ?, email = ?,
+               type = ?, tags = ?, source = ?, note = ?, stage = ?,
+               followup_cycle_days = ?, last_contact_at = ?, next_followup_at = ?, updated_at = ?
+        WHERE id = ?
+        """, [
+            normalized.name, normalized.company, normalized.phone, normalized.wechat,
+            normalized.email, normalized.type, normalized.tags, normalized.source,
+            normalized.note, normalized.stage, normalized.followupCycleDays,
+            normalized.lastContactAt, normalized.nextFollowupAt, normalized.updatedAt,
+            normalized.id
+        ])
+    }
+
+    /// 记录一次有效联系：刷新最近联系时间，并按维护周期滚动下次维护日期。
+    @discardableResult
+    public func recordContact(contactId: String, note: String = "", at date: Date = Date()) throws -> Contact? {
+        guard var contact = try contact(id: contactId) else { return nil }
+        contact.lastContactAt = date
+        contact.nextFollowupAt = Calendar.current.date(byAdding: .day, value: contact.followupCycleDays, to: date)
+        contact.updatedAt = date
+        try updateContact(contact)
+        try addActivity(ClientActivity(
+            contactId: contactId,
+            kind: "contact",
+            title: note.isEmpty ? "记录联系" : "联系客户",
+            detail: note,
+            createdAt: date
+        ))
+        return contact
     }
 
     // MARK: - Activities
@@ -306,7 +418,118 @@ public final class Store {
     }
 
     public func deleteContact(id: String) throws {
+        try db.run("DELETE FROM activities WHERE contact_id = ?", [id])
+        try db.run("DELETE FROM matters WHERE contact_id = ?", [id])
         try db.run("DELETE FROM contacts WHERE id = ?", [id])
+    }
+
+    // MARK: - Matters
+
+    public func matters(contactId: String? = nil) throws -> [Matter] {
+        let sql = """
+        SELECT id, contact_id, title, category, stage, status, court, case_no, summary,
+               next_deadline_at, created_at, updated_at, closed_at
+        FROM matters
+        \(contactId == nil ? "" : "WHERE contact_id = ?")
+        ORDER BY CASE WHEN status = 'closed' THEN 1 ELSE 0 END, COALESCE(next_deadline_at, 9e18) ASC, created_at DESC
+        """
+        return try db.query(sql, contactId.map { [$0] } ?? []) { row in
+            let createdAt = row.date(10)
+            return Matter(
+                id: row.string(0),
+                contactId: row.string(1),
+                title: row.string(2),
+                category: row.string(3),
+                stage: row.string(4),
+                status: row.string(5),
+                court: row.string(6),
+                caseNo: row.string(7),
+                summary: row.string(8),
+                nextDeadlineAt: row.optionalDouble(9).map(Date.init(timeIntervalSince1970:)),
+                createdAt: createdAt,
+                updatedAt: row.optionalDouble(11).map(Date.init(timeIntervalSince1970:)) ?? createdAt,
+                closedAt: row.optionalDouble(12).map(Date.init(timeIntervalSince1970:))
+            )
+        }
+    }
+
+    public func addMatter(_ matter: Matter) throws {
+        try db.run("""
+        INSERT INTO matters (id, contact_id, title, category, stage, status, court, case_no, summary,
+                             next_deadline_at, created_at, updated_at, closed_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, [
+            matter.id, matter.contactId, matter.title, matter.category, matter.stage,
+            matter.status, matter.court, matter.caseNo, matter.summary,
+            matter.nextDeadlineAt, matter.createdAt, matter.updatedAt, matter.closedAt
+        ])
+        if !matter.contactId.isEmpty {
+            try? addActivity(ClientActivity(
+                contactId: matter.contactId,
+                kind: "note",
+                title: "新建事项 · \(matter.title)",
+                detail: matter.category + (matter.summary.isEmpty ? "" : " · \(matter.summary)"),
+                createdAt: matter.createdAt
+            ))
+        }
+    }
+
+    public func updateMatter(_ matter: Matter) throws {
+        var updated = matter
+        updated.updatedAt = Date()
+        if updated.status == "closed" && updated.closedAt == nil {
+            updated.closedAt = Date()
+        }
+        try db.run("""
+        UPDATE matters SET contact_id = ?, title = ?, category = ?, stage = ?, status = ?,
+               court = ?, case_no = ?, summary = ?, next_deadline_at = ?,
+               updated_at = ?, closed_at = ?
+        WHERE id = ?
+        """, [
+            updated.contactId, updated.title, updated.category, updated.stage, updated.status,
+            updated.court, updated.caseNo, updated.summary, updated.nextDeadlineAt,
+            updated.updatedAt, updated.closedAt, updated.id
+        ])
+    }
+
+    public func deleteMatter(id: String) throws {
+        try db.run("DELETE FROM matters WHERE id = ?", [id])
+    }
+
+    // MARK: - Deliverables
+
+    public func deliverables(limit: Int = 200) throws -> [DeliverableItem] {
+        try db.query("""
+        SELECT id, type, title, path, url, contact_id, created_at
+        FROM deliverables ORDER BY created_at DESC LIMIT ?
+        """, [limit]) { row in
+            DeliverableItem(
+                id: row.string(0),
+                type: row.string(1),
+                title: row.string(2),
+                path: row.optionalString(3),
+                url: row.optionalString(4),
+                contactId: row.string(5).isEmpty ? nil : row.string(5),
+                createdAt: row.date(6)
+            )
+        }
+    }
+
+    public func addDeliverable(_ item: DeliverableItem) throws {
+        try db.run("""
+        INSERT INTO deliverables (id, type, title, path, url, contact_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            type = excluded.type, title = excluded.title, path = excluded.path,
+            url = excluded.url, contact_id = excluded.contact_id
+        """, [
+            item.id, item.type, item.title, item.path, item.url,
+            item.contactId ?? "", item.createdAt
+        ])
+    }
+
+    public func deleteDeliverable(id: String) throws {
+        try db.run("DELETE FROM deliverables WHERE id = ?", [id])
     }
 
     // MARK: - Documents
@@ -403,7 +626,8 @@ public final class Store {
 
     public func events() throws -> [WorkEvent] {
         try db.query("""
-        SELECT id, title, detail, kind, assistant_id, start, end
+        SELECT id, title, detail, kind, assistant_id, start, end,
+               contact_id, matter_id, status, location, source
         FROM events ORDER BY start ASC
         """) { row in
             WorkEvent(
@@ -413,16 +637,42 @@ public final class Store {
                 kind: row.string(3),
                 assistantId: row.string(4),
                 start: row.date(5),
-                end: row.date(6)
+                end: row.date(6),
+                contactId: row.string(7),
+                matterId: row.string(8),
+                status: row.string(9).isEmpty ? "scheduled" : row.string(9),
+                location: row.string(10),
+                source: row.string(11).isEmpty ? "manual" : row.string(11)
             )
         }
     }
 
     public func addEvent(_ event: WorkEvent) throws {
         try db.run("""
-        INSERT INTO events (id, title, detail, kind, assistant_id, start, end)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, [event.id, event.title, event.detail, event.kind, event.assistantId, event.start, event.end])
+        INSERT INTO events (id, title, detail, kind, assistant_id, start, end,
+                            contact_id, matter_id, status, location, source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, [
+            event.id, event.title, event.detail, event.kind, event.assistantId,
+            event.start, event.end, event.contactId, event.matterId,
+            event.status, event.location, event.source
+        ])
+    }
+
+    public func updateEvent(_ event: WorkEvent) throws {
+        try db.run("""
+        UPDATE events SET title = ?, detail = ?, kind = ?, assistant_id = ?, start = ?, end = ?,
+               contact_id = ?, matter_id = ?, status = ?, location = ?, source = ?
+        WHERE id = ?
+        """, [
+            event.title, event.detail, event.kind, event.assistantId, event.start, event.end,
+            event.contactId, event.matterId, event.status, event.location, event.source,
+            event.id
+        ])
+    }
+
+    public func deleteEvent(id: String) throws {
+        try db.run("DELETE FROM events WHERE id = ?", [id])
     }
 
     // MARK: - Approvals

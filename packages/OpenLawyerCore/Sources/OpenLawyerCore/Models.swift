@@ -93,6 +93,15 @@ public struct Contact: Identifiable, Codable, Hashable, Sendable {
     public var source: String
     public var note: String
     public var createdAt: Date
+    /// 客户阶段：潜在客户 / 在谈 / 在办 / 已结案 / 长期维护
+    public var stage: String
+    /// 维护周期（天）：每 N 天需要主动维护一次
+    public var followupCycleDays: Int
+    /// 最近一次有效联系时间
+    public var lastContactAt: Date?
+    /// 下次维护日期，由最近联系时间 + 维护周期计算并持久化
+    public var nextFollowupAt: Date?
+    public var updatedAt: Date
 
     public init(
         id: String = UUID().uuidString,
@@ -105,7 +114,12 @@ public struct Contact: Identifiable, Codable, Hashable, Sendable {
         tags: String = "",
         source: String = "手动录入",
         note: String = "",
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        stage: String = "潜在客户",
+        followupCycleDays: Int = 30,
+        lastContactAt: Date? = nil,
+        nextFollowupAt: Date? = nil,
+        updatedAt: Date? = nil
     ) {
         self.id = id
         self.name = name
@@ -118,11 +132,80 @@ public struct Contact: Identifiable, Codable, Hashable, Sendable {
         self.source = source
         self.note = note
         self.createdAt = createdAt
+        self.stage = stage
+        self.followupCycleDays = max(1, followupCycleDays)
+        self.lastContactAt = lastContactAt
+        if let nextFollowupAt {
+            self.nextFollowupAt = nextFollowupAt
+        } else {
+            let base = lastContactAt ?? createdAt
+            self.nextFollowupAt = Calendar.current.date(byAdding: .day, value: max(1, followupCycleDays), to: base)
+        }
+        self.updatedAt = updatedAt ?? createdAt
     }
 
     public var displayCompany: String {
         company.isEmpty ? "—" : company
     }
+
+    public var isFollowupDue: Bool {
+        guard let nextFollowupAt else { return false }
+        return nextFollowupAt <= Date()
+    }
+
+    public var effectiveLastContact: Date {
+        lastContactAt ?? createdAt
+    }
+}
+
+public struct Matter: Identifiable, Codable, Hashable, Sendable {
+    public var id: String
+    public var contactId: String
+    public var title: String
+    public var category: String
+    /// 咨询 / 在谈 / 在办 / 待开庭 / 已结案
+    public var stage: String
+    /// active / closed
+    public var status: String
+    public var court: String
+    public var caseNo: String
+    public var summary: String
+    public var nextDeadlineAt: Date?
+    public var createdAt: Date
+    public var updatedAt: Date
+    public var closedAt: Date?
+
+    public init(
+        id: String = UUID().uuidString,
+        contactId: String = "",
+        title: String,
+        category: String = "其他",
+        stage: String = "在办",
+        status: String = "active",
+        court: String = "",
+        caseNo: String = "",
+        summary: String = "",
+        nextDeadlineAt: Date? = nil,
+        createdAt: Date = Date(),
+        updatedAt: Date? = nil,
+        closedAt: Date? = nil
+    ) {
+        self.id = id
+        self.contactId = contactId
+        self.title = title
+        self.category = category
+        self.stage = stage
+        self.status = status
+        self.court = court
+        self.caseNo = caseNo
+        self.summary = summary
+        self.nextDeadlineAt = nextDeadlineAt
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt ?? createdAt
+        self.closedAt = closedAt
+    }
+
+    public var isActive: Bool { status != "closed" }
 }
 
 // MARK: - Knowledge
@@ -240,6 +323,13 @@ public struct WorkEvent: Identifiable, Codable, Hashable, Sendable {
     public var assistantId: String
     public var start: Date
     public var end: Date
+    public var contactId: String
+    public var matterId: String
+    /// scheduled / done / cancelled
+    public var status: String
+    public var location: String
+    /// manual / ai / contract
+    public var source: String
 
     public init(
         id: String = UUID().uuidString,
@@ -248,7 +338,12 @@ public struct WorkEvent: Identifiable, Codable, Hashable, Sendable {
         kind: String = "schedule",
         assistantId: String = "schedule",
         start: Date,
-        end: Date
+        end: Date,
+        contactId: String = "",
+        matterId: String = "",
+        status: String = "scheduled",
+        location: String = "",
+        source: String = "manual"
     ) {
         self.id = id
         self.title = title
@@ -257,7 +352,15 @@ public struct WorkEvent: Identifiable, Codable, Hashable, Sendable {
         self.assistantId = assistantId
         self.start = start
         self.end = end
+        self.contactId = contactId
+        self.matterId = matterId
+        self.status = status
+        self.location = location
+        self.source = source
     }
+
+    public var isDone: Bool { status == "done" }
+    public var isCancelled: Bool { status == "cancelled" }
 }
 
 public struct Approval: Identifiable, Codable, Hashable, Sendable {

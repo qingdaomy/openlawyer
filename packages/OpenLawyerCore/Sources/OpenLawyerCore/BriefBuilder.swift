@@ -15,66 +15,92 @@ public enum BriefBuilder {
         return formatter.string(from: date)
     }
 
+    private static func time(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+
+    private static func shortDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日"
+        return formatter.string(from: date)
+    }
+
     public static func build(store: Store, settings: AppSettings) -> Brief {
-        let approvals = (try? store.approvals())?.filter(\.isPending) ?? []
+        let now = Date()
+        let calendar = Calendar.current
         let contacts = (try? store.contacts()) ?? []
-        let counts = (try? store.counts()) ?? (contacts: 0, documents: 0, recipes: 0)
+        let matters = (try? store.matters()) ?? []
+        let events = (try? store.events()) ?? []
+        let approvals = ((try? store.approvals()) ?? []).filter(\.isPending)
+
+        let todayEvents = events
+            .filter { $0.status != "cancelled" && calendar.isDate($0.start, inSameDayAs: now) }
+            .sorted { $0.start < $1.start }
+        let scheduleBody: String
+        if todayEvents.isEmpty {
+            scheduleBody = "今天暂无日程安排。"
+        } else {
+            scheduleBody = todayEvents.map { event in
+                let client = contacts.first { $0.id == event.contactId }?.name
+                let suffix = client.map { " · \($0)" } ?? ""
+                let done = event.status == "done" ? "（已完成）" : ""
+                return "\(time(event.start))–\(time(event.end))  \(event.title)\(suffix)\(done)"
+            }.joined(separator: "\n")
+        }
+
+        let weekEnd = calendar.date(byAdding: .day, value: 7, to: calendar.startOfDay(for: now)) ?? now
+        let maintenanceContacts = contacts
+            .filter { contact in
+                guard let next = contact.nextFollowupAt else { return false }
+                return next <= weekEnd
+            }
+            .sorted { ($0.nextFollowupAt ?? .distantFuture) < ($1.nextFollowupAt ?? .distantFuture) }
+        let maintenanceBody: String
+        if maintenanceContacts.isEmpty {
+            maintenanceBody = "未来 7 天没有到期的客户维护。"
+        } else {
+            maintenanceBody = maintenanceContacts.prefix(8).map { contact in
+                let next = contact.nextFollowupAt.map(shortDate) ?? "—"
+                let overdue = contact.isFollowupDue ? "已到期" : "\(next)"
+                let company = contact.company.isEmpty ? "" : " · \(contact.company)"
+                return "\(contact.name)\(company)  \(overdue)  · 每 \(contact.followupCycleDays) 天维护"
+            }.joined(separator: "\n")
+        }
+
+        let activeMatters = matters.filter(\.isActive)
+        let mattersBody: String
+        if activeMatters.isEmpty {
+            mattersBody = "暂无在办事项。"
+        } else {
+            mattersBody = activeMatters.prefix(8).map { matter in
+                let client = contacts.first { $0.id == matter.contactId }?.name
+                let owner = client.map { " · \($0)" } ?? ""
+                let deadline = matter.nextDeadlineAt.map { "  · 期限 \(shortDate($0))" } ?? ""
+                return "\(matter.title)\(owner)  · \(matter.stage)\(deadline)"
+            }.joined(separator: "\n")
+        }
 
         let approvalBody: String
         if approvals.isEmpty {
-            approvalBody = "暂无待审批事项。"
+            approvalBody = "暂无待处理事项。"
         } else {
             approvalBody = approvals.prefix(5).enumerated().map { index, item in
                 "\(index + 1). \(item.title)\n   \(item.detail)"
             }.joined(separator: "\n")
         }
 
-        let recentContacts = contacts.prefix(3).map { contact in
-            "\(contact.name) · \(contact.displayCompany)"
-        }.joined(separator: "、")
-
-        let leadBody = """
-        客户 \(counts.contacts) 位 · 知识文档 \(counts.documents) 份 · 交付配方 \(counts.recipes) 个
-        最近：\(recentContacts.isEmpty ? "暂无" : recentContacts)
-        本周新增线索 2 条，其中 1 条来自抖音内容。
-        """
-
-        let intelBody = """
-        · 最高法发布劳动争议司法解释（二）答记者问（官方 · 2 源）
-        · 某地法院：外卖骑手劳动关系认定案一审宣判（裁判 · 1 源）
-        · 市场监管总局就直播带货新规征求意见（官方 · 1 源）
-        """
-
-        let contentBody = """
-        选题：待确认（3 个候选）
-        文案：10:00 生成
-        成片：12:00 待审
-        发布：确认后 12:30 定时
-        账号：抖音已连接 · 今日剩余发布 3 条
-        """
-
-        let scheduleBody = """
-        09:30  客户面谈 · 张伟（劳动仲裁）
-        14:00  合同审查 · 陈氏餐饮
-        16:30  内容选题确认
-        18:30  日终总结
-        """
-
-        let goalBody = """
-        本月获客 4 / 10 · 涨粉 120 / 500 · 发布 9 / 20
-        内容带来扫码 6 次，留资 3 条，转化咨询 2 次。
-        """
-
         let sections: [BriefSection] = [
             BriefSection(title: "今日日程", body: scheduleBody, kind: "schedule"),
-            BriefSection(title: "待你审批", body: approvalBody, kind: "approval"),
-            BriefSection(title: "客户与线索", body: leadBody, kind: "lead"),
-            BriefSection(title: "资讯简报", body: intelBody, kind: "intel"),
-            BriefSection(title: "今日内容", body: contentBody, kind: "content"),
-            BriefSection(title: "目标进度", body: goalBody, kind: "goal")
+            BriefSection(title: "客户维护", body: maintenanceBody, kind: "maintenance"),
+            BriefSection(title: "在办事项", body: mattersBody, kind: "matters"),
+            BriefSection(title: "待处理事项", body: approvalBody, kind: "approval")
         ]
 
-        let brief = Brief(date: dateKey(), sections: sections)
+        let brief = Brief(date: dateKey(now), sections: sections)
         try? store.saveBrief(brief)
         return brief
     }

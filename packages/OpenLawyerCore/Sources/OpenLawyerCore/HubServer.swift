@@ -22,6 +22,7 @@ public struct BootstrapPayload: Codable, Sendable {
     public var contacts: [Contact]
     public var approvals: [Approval]
     public var events: [WorkEvent]
+    public var matters: [Matter]
     public var brief: Brief?
     public var messages: [ChatMessage]
     public var settings: AppSettings
@@ -31,6 +32,7 @@ public struct BootstrapPayload: Codable, Sendable {
         contacts: [Contact],
         approvals: [Approval],
         events: [WorkEvent],
+        matters: [Matter] = [],
         brief: Brief?,
         messages: [ChatMessage],
         settings: AppSettings
@@ -39,6 +41,7 @@ public struct BootstrapPayload: Codable, Sendable {
         self.contacts = contacts
         self.approvals = approvals
         self.events = events
+        self.matters = matters
         self.brief = brief
         self.messages = messages
         self.settings = settings
@@ -197,9 +200,38 @@ public struct DeliverableItem: Codable, Sendable, Identifiable {
     public let title: String
     public let path: String?
     public let url: String?
+    public let contactId: String?
     public let createdAt: Date
-    public init(id: String = UUID().uuidString, type: String, title: String, path: String? = nil, url: String? = nil, createdAt: Date = Date()) {
-        self.id = id; self.type = type; self.title = title; self.path = path; self.url = url; self.createdAt = createdAt
+    public init(
+        id: String = UUID().uuidString,
+        type: String,
+        title: String,
+        path: String? = nil,
+        url: String? = nil,
+        contactId: String? = nil,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.type = type
+        self.title = title
+        self.path = path
+        self.url = url
+        self.contactId = contactId
+        self.createdAt = createdAt
+    }
+}
+
+public struct IDRequest: Codable, Sendable {
+    public let id: String
+    public init(id: String) { self.id = id }
+}
+
+public struct RecordContactRequest: Codable, Sendable {
+    public let contactId: String
+    public let note: String?
+    public init(contactId: String, note: String? = nil) {
+        self.contactId = contactId
+        self.note = note
     }
 }
 
@@ -331,6 +363,11 @@ public struct SocialMetricsPayload: Codable, Sendable {
         self.byPlatform = byPlatform
         self.sessions = sessions
     }
+}
+
+public struct MatterListPayload: Codable, Sendable {
+    public let matters: [Matter]
+    public init(matters: [Matter]) { self.matters = matters }
 }
 
 public struct ClientActivitiesPayload: Codable, Sendable {
@@ -582,6 +619,7 @@ public final class HubServer {
                 contacts: (try? store.contacts()) ?? [],
                 approvals: (try? store.approvals()) ?? [],
                 events: (try? store.events()) ?? [],
+                matters: (try? store.matters()) ?? [],
                 brief: brief,
                 messages: (try? store.messages()) ?? [],
                 settings: safeSettings
@@ -679,8 +717,17 @@ public final class HubServer {
                              ))
 
         case ("GET", "/api/deliverables"):
+            let stored = (try? store.deliverables()) ?? []
             respondEncodable(connection, status: 200,
-                             value: DeliverablesPayload(items: deliverables))
+                             value: DeliverablesPayload(items: stored))
+
+        case ("POST", "/api/deliverables/delete"):
+            guard let body = try? JSONDecoder().decode(IDRequest.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误"); return
+            }
+            try? store.deleteDeliverable(id: body.id)
+            NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+            respondJSON(connection, status: 200, value: ["ok": true])
 
         case ("GET", "/api/activities"):
             let contactId = request.query["contactId"] ?? ""
@@ -759,6 +806,22 @@ public final class HubServer {
                     title: "远程指令 · \(String(firstLine.prefix(36)))",
                     detail: "来自 iPhone"
                 ))
+            }
+
+            if let outcome = WorkbenchActions.handle(text: body.text, store: store) {
+                let replyMessage = ChatMessage(
+                    role: "assistant",
+                    assistantId: outcome.assistantId,
+                    text: outcome.reply,
+                    threadId: thread
+                )
+                try? store.appendMessage(replyMessage)
+                NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                respondEncodable(connection, status: 200,
+                                 value: ChatResponse(assistantId: outcome.assistantId,
+                                                     text: outcome.reply,
+                                                     messageId: replyMessage.id))
+                return
             }
 
             if let messageHandler, messageHandler(body) {
@@ -847,10 +910,81 @@ public final class HubServer {
             do {
                 try store.addContact(contact)
                 NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                let saved = (try? store.contact(id: contact.id)) ?? contact
+                respondEncodable(connection, status: 200, value: saved)
+            } catch {
+                respondError(connection, status: 500, message: error.localizedDescription)
+            }
+
+        case ("POST", "/api/contacts/update"):
+            guard let contact = try? JSONDecoder().decode(Contact.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            do {
+                try store.updateContact(contact)
+                NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
                 respondEncodable(connection, status: 200, value: contact)
             } catch {
                 respondError(connection, status: 500, message: error.localizedDescription)
             }
+
+        case ("POST", "/api/contacts/contact"):
+            guard let body = try? JSONDecoder().decode(RecordContactRequest.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            do {
+                guard let updated = try store.recordContact(contactId: body.contactId, note: body.note ?? "") else {
+                    respondError(connection, status: 404, message: "客户不存在")
+                    return
+                }
+                NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                respondEncodable(connection, status: 200, value: updated)
+            } catch {
+                respondError(connection, status: 500, message: error.localizedDescription)
+            }
+
+        case ("POST", "/api/contacts/delete"):
+            guard let body = try? JSONDecoder().decode(IDRequest.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            try? store.deleteContact(id: body.id)
+            NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+            respondJSON(connection, status: 200, value: ["ok": true])
+
+        case ("GET", "/api/matters"):
+            let contactId = request.query["contactId"]
+            let items = (try? store.matters(contactId: (contactId?.isEmpty ?? true) ? nil : contactId)) ?? []
+            respondEncodable(connection, status: 200, value: MatterListPayload(matters: items))
+
+        case ("POST", "/api/matters"):
+            guard let matter = try? JSONDecoder().decode(Matter.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            do {
+                let existing = (try? store.matters())?.contains { $0.id == matter.id } ?? false
+                if existing {
+                    try store.updateMatter(matter)
+                } else {
+                    try store.addMatter(matter)
+                }
+                NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                respondEncodable(connection, status: 200, value: matter)
+            } catch {
+                respondError(connection, status: 500, message: error.localizedDescription)
+            }
+
+        case ("POST", "/api/matters/delete"):
+            guard let body = try? JSONDecoder().decode(IDRequest.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            try? store.deleteMatter(id: body.id)
+            NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+            respondJSON(connection, status: 200, value: ["ok": true])
 
         case ("POST", "/api/events"):
             guard let event = try? JSONDecoder().decode(WorkEvent.self, from: request.body) else {
@@ -864,6 +998,28 @@ public final class HubServer {
             } catch {
                 respondError(connection, status: 500, message: error.localizedDescription)
             }
+
+        case ("POST", "/api/events/update"):
+            guard let event = try? JSONDecoder().decode(WorkEvent.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            do {
+                try store.updateEvent(event)
+                NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                respondEncodable(connection, status: 200, value: event)
+            } catch {
+                respondError(connection, status: 500, message: error.localizedDescription)
+            }
+
+        case ("POST", "/api/events/delete"):
+            guard let body = try? JSONDecoder().decode(IDRequest.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            try? store.deleteEvent(id: body.id)
+            NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+            respondJSON(connection, status: 200, value: ["ok": true])
 
         case ("GET", "/api/brief"):
             let settings = (try? store.loadSettings()) ?? .default

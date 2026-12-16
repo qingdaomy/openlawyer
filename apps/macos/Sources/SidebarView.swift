@@ -17,7 +17,7 @@ struct SidebarView: View {
                         navRow(item)
                     }
 
-                    sectionLabel("团队")
+                    sectionLabel("助理")
                         .padding(.top, 14)
 
                     ForEach(app.assistants) { assistant in

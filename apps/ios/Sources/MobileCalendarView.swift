@@ -1,6 +1,5 @@
 import SwiftUI
 import OpenLawyerCore
-import UserNotifications
 
 enum CalendarMode: String, CaseIterable, Identifiable {
     case month = "月"
@@ -19,7 +18,6 @@ struct MobileCalendarView: View {
     @State private var visibleMonth = Date()
     @State private var showAdd = false
     @State private var selectedEvent: WorkEvent?
-    @State private var reminderOn = UserDefaults.standard.bool(forKey: "calendar_reminder")
 
     private let calendar = Calendar.current
     private let weekdays = ["日", "一", "二", "三", "四", "五", "六"]
@@ -66,17 +64,10 @@ struct MobileCalendarView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 14) {
-                    Button {
-                        toggleReminder()
-                    } label: {
-                        Image(systemName: reminderOn ? "bell.fill" : "bell")
-                    }
-                    Button {
-                        showAdd = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
+                Button {
+                    showAdd = true
+                } label: {
+                    Image(systemName: "plus")
                 }
             }
         }
@@ -87,11 +78,6 @@ struct MobileCalendarView: View {
         .sheet(item: $selectedEvent) { event in
             EventDetailSheet(event: event)
                 .environmentObject(state)
-        }
-        .onChange(of: state.events.count) { _, _ in
-            if reminderOn {
-                ReminderScheduler.schedule(events: state.events)
-            }
         }
     }
 
@@ -375,29 +361,6 @@ struct MobileCalendarView: View {
         .mCard(padding: 12)
     }
 
-    // MARK: - Reminders
-
-    private func toggleReminder() {
-        if reminderOn {
-            reminderOn = false
-            UserDefaults.standard.set(false, forKey: "calendar_reminder")
-            ReminderScheduler.clear()
-            state.toast = "已关闭铃声提醒"
-            return
-        }
-
-        Task {
-            let granted = await ReminderScheduler.requestPermission()
-            if granted {
-                reminderOn = true
-                UserDefaults.standard.set(true, forKey: "calendar_reminder")
-                ReminderScheduler.schedule(events: state.events)
-                state.toast = "已开启铃声提醒 · 会前 15 分钟"
-            } else {
-                state.toast = "请在系统设置中允许通知"
-            }
-        }
-    }
 }
 
 struct EventDetailSheet: View {
@@ -405,8 +368,12 @@ struct EventDetailSheet: View {
     @EnvironmentObject var state: MobileState
     @Environment(\.dismiss) private var dismiss
 
+    private var current: WorkEvent {
+        state.events.first { $0.id == event.id } ?? event
+    }
+
     private var assistant: Assistant? {
-        state.assistants.first { $0.id == event.assistantId }
+        state.assistants.first { $0.id == current.assistantId }
     }
 
     var body: some View {
@@ -414,19 +381,19 @@ struct EventDetailSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 8) {
-                        Text(eventKindLabel(event.kind))
+                        Text(eventKindLabel(current.kind))
                             .font(.mono(9))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 4)
-                            .background(Capsule().fill(eventTint(event.kind).opacity(0.14)))
-                            .foregroundStyle(eventTint(event.kind))
+                            .background(Capsule().fill(eventTint(current.kind).opacity(0.14)))
+                            .foregroundStyle(eventTint(current.kind))
                         Spacer()
-                        Text(event.start.formatted(.dateTime.month().day().weekday(.wide)))
+                        Text(current.start.formatted(.dateTime.month().day().weekday(.wide)))
                             .font(.mono(9))
                             .foregroundStyle(MTheme.muted)
                     }
 
-                    Text(event.title)
+                    Text(current.title)
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(MTheme.text)
                         .textSelection(.enabled)
@@ -434,18 +401,48 @@ struct EventDetailSheet: View {
                     HStack(spacing: 6) {
                         Image(systemName: "clock")
                             .font(.system(size: 11))
-                        Text("\(event.start.formatted(date: .omitted, time: .shortened)) – \(event.end.formatted(date: .omitted, time: .shortened))")
+                        Text("\(current.start.formatted(date: .omitted, time: .shortened)) – \(current.end.formatted(date: .omitted, time: .shortened))")
                             .font(.mono(10))
                     }
                     .foregroundStyle(MTheme.secondary)
 
-                    if !event.detail.isEmpty {
-                        Text(event.detail)
+                    if let contact = state.contacts.first(where: { $0.id == current.contactId }) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "person")
+                                .font(.system(size: 11))
+                            Text(contact.name)
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .foregroundStyle(MTheme.secondary)
+                    }
+
+                    if !current.detail.isEmpty {
+                        Text(current.detail)
                             .font(.system(size: 13))
                             .foregroundStyle(MTheme.secondary)
                             .lineSpacing(5)
                             .textSelection(.enabled)
                     }
+
+                    HStack(spacing: 10) {
+                        Button(current.isDone ? "恢复待办" : "标记完成") {
+                            var updated = current
+                            updated.status = current.isDone ? "scheduled" : "done"
+                            state.updateEvent(updated)
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(MTheme.accent)
+
+                        Spacer()
+
+                        Button("删除") {
+                            state.deleteEvent(current)
+                            dismiss()
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(MTheme.red)
+                    }
+                    .padding(.vertical, 4)
 
                     Divider().overlay(MTheme.border)
 
@@ -502,6 +499,7 @@ struct AddEventSheet: View {
     @State private var kind = "schedule"
     @State private var startTime = Date()
     @State private var duration = 60
+    @State private var contactID = ""
 
     private let kinds = ["schedule", "client", "document", "content", "intel"]
     private let durations = [30, 60, 90, 120]
@@ -523,6 +521,16 @@ struct AddEventSheet: View {
                         ForEach(durations, id: \.self) { Text("\($0) 分钟").tag($0) }
                     }
                 }
+                if !state.contacts.isEmpty {
+                    Section("关联") {
+                        Picker("客户", selection: $contactID) {
+                            Text("不关联").tag("")
+                            ForEach(state.contacts) { item in
+                                Text(item.name).tag(item.id)
+                            }
+                        }
+                    }
+                }
             }
             .scrollContentBackground(.hidden)
             .background(MTheme.bg)
@@ -541,7 +549,9 @@ struct AddEventSheet: View {
                             kind: kind,
                             assistantId: kind == "content" ? "content" : (kind == "client" ? "client" : "schedule"),
                             start: start,
-                            end: start.addingTimeInterval(TimeInterval(duration * 60))
+                            end: start.addingTimeInterval(TimeInterval(duration * 60)),
+                            contactId: contactID,
+                            source: "manual"
                         )
                         state.addEvent(event)
                         dismiss()
@@ -566,46 +576,5 @@ struct AddEventSheet: View {
         components.hour = clock.hour
         components.minute = clock.minute
         return calendar.date(from: components) ?? date
-    }
-}
-
-// MARK: - Reminder scheduler
-
-enum ReminderScheduler {
-    private static let prefix = "ol.event."
-
-    static func requestPermission() async -> Bool {
-        let center = UNUserNotificationCenter.current()
-        return (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
-    }
-
-    static func schedule(events: [WorkEvent]) {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: events.map { prefix + $0.id })
-
-        for event in events {
-            let fire = event.start.addingTimeInterval(-15 * 60)
-            guard fire > Date() else { continue }
-
-            let content = UNMutableNotificationContent()
-            content.title = event.title
-            content.body = "15 分钟后开始 · \(eventKindLabel(event.kind))"
-            content.sound = .default
-
-            let components = Calendar.current.dateComponents(
-                [.year, .month, .day, .hour, .minute],
-                from: fire
-            )
-            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
-            center.add(UNNotificationRequest(
-                identifier: prefix + event.id,
-                content: content,
-                trigger: trigger
-            ))
-        }
-    }
-
-    static func clear() {
-        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
     }
 }

@@ -144,6 +144,12 @@ struct MobileMe: View {
                     } label: {
                         Label("客户与交付", systemImage: "person.2")
                     }
+                    NavigationLink {
+                        MobileSocialMetrics()
+                            .environmentObject(state)
+                    } label: {
+                        Label("新媒体数据", systemImage: "chart.bar.xaxis")
+                    }
                 }
                 .listRowBackground(MTheme.panel)
 
@@ -211,9 +217,9 @@ struct MobileMe: View {
         switch key {
         case "chief": return "总控 · 调度与汇总"
         case "content": return "内容 · 选题、文案、成片、发布"
-        case "client": return "客户 · 线索、跟进、交付"
+        case "client": return "客户 · 档案、维护周期、交付"
         case "document": return "文书 · 合同、意见、校验"
-        case "schedule": return "日程 · 预约、提醒、晨报"
+        case "schedule": return "日程 · 预约、期限、今日安排"
         case "intel": return "资讯 · 法规、案例、热点"
         default: return key
         }

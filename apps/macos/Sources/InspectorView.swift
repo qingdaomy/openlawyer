@@ -7,6 +7,9 @@ struct InspectorView: View {
     @State private var showEmail = false
     @State private var showActivity = false
     @State private var showProposal = false
+    @State private var showEdit = false
+    @State private var showRecord = false
+    @State private var showAddMatter = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -47,6 +50,22 @@ struct InspectorView: View {
                     .environmentObject(app)
             }
         }
+        .sheet(isPresented: $showEdit) {
+            if let contact = app.selectedContact {
+                EditContactSheet(contact: contact)
+                    .environmentObject(app)
+            }
+        }
+        .sheet(isPresented: $showRecord) {
+            if let contact = app.selectedContact {
+                RecordContactSheet(contact: contact)
+                    .environmentObject(app)
+            }
+        }
+        .sheet(isPresented: $showAddMatter) {
+            AddMatterSheet(contact: app.selectedContact)
+                .environmentObject(app)
+        }
     }
 
     // MARK: - Contact
@@ -76,6 +95,10 @@ struct InspectorView: View {
                 detailRow("微信", contact.wechat.isEmpty ? "—" : contact.wechat)
                 detailRow("邮箱", contact.email.isEmpty ? "—" : contact.email)
                 detailRow("来源", contact.source)
+                detailRow("阶段", contact.stage)
+                detailRow("维护", "每 \(contact.followupCycleDays) 天")
+                detailRow("上次联系", contact.effectiveLastContact.formatted(date: .abbreviated, time: .omitted))
+                detailRow("下次维护", nextFollowupText(contact))
                 detailRow("加入", contact.createdAt.formatted(date: .abbreviated, time: .omitted))
 
                 if !contact.tags.isEmpty {
@@ -105,32 +128,103 @@ struct InspectorView: View {
 
                 Divider().overlay(Theme.border)
 
-                HStack(spacing: 8) {
-                    Button("复制微信") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(contact.wechat, forType: .string)
-                        app.showToast("微信号已复制")
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button("编辑") { showEdit = true }
+                            .buttonStyle(GhostButtonStyle())
+                        Button("已联系") { showRecord = true }
+                            .buttonStyle(PrimaryButtonStyle())
+                        Button("记录") { showActivity = true }
+                            .buttonStyle(GhostButtonStyle())
                     }
-                    .buttonStyle(GhostButtonStyle())
-
-                    Button("发送邮件") { showEmail = true }
-                        .buttonStyle(PrimaryButtonStyle())
-                        .disabled(contact.email.isEmpty)
-
-                    Button("方案") { showProposal = true }
+                    HStack(spacing: 8) {
+                        Button("发送邮件") { showEmail = true }
+                            .buttonStyle(GhostButtonStyle())
+                            .disabled(contact.email.isEmpty)
+                        Button("方案") { showProposal = true }
+                            .buttonStyle(GhostButtonStyle())
+                        Button("复制微信") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(contact.wechat, forType: .string)
+                            app.showToast("微信号已复制")
+                        }
                         .buttonStyle(GhostButtonStyle())
-
-                    Button("记录") { showActivity = true }
-                        .buttonStyle(GhostButtonStyle())
-
-                    Button("删除") { app.deleteContact(contact) }
-                        .buttonStyle(DangerButtonStyle())
+                        Button("删除") { app.deleteContact(contact) }
+                            .buttonStyle(DangerButtonStyle())
+                    }
                 }
 
                 if contact.email.isEmpty {
                     Text("这位客户还没有邮箱地址，先补充后再发送。")
                         .font(.system(size: 10))
                         .foregroundStyle(Theme.amber)
+                }
+
+                Divider().overlay(Theme.border)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("事项")
+                            .font(.mono(9))
+                            .foregroundStyle(Theme.muted)
+                        Spacer()
+                        Button("＋ 新增") { showAddMatter = true }
+                            .font(.system(size: 10))
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Theme.accent)
+                    }
+                    let items = app.matters.filter { $0.contactId == contact.id }
+                    if items.isEmpty {
+                        Text("还没有事项")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.muted)
+                    } else {
+                        ForEach(items) { matter in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(matter.title)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(Theme.text)
+                                    Spacer(minLength: 0)
+                                    Button(matter.isActive ? "结案" : "重开") {
+                                        var updated = matter
+                                        if updated.isActive {
+                                            updated.status = "closed"
+                                            updated.stage = "已结案"
+                                            updated.closedAt = Date()
+                                        } else {
+                                            updated.status = "active"
+                                            updated.stage = "在办"
+                                            updated.closedAt = nil
+                                        }
+                                        app.updateMatter(updated)
+                                    }
+                                    .font(.system(size: 9))
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(Theme.accent)
+                                }
+                                HStack(spacing: 6) {
+                                    Text("\(matter.category) · \(matter.stage)")
+                                        .font(.mono(8.5))
+                                        .foregroundStyle(Theme.secondary)
+                                    if let deadline = matter.nextDeadlineAt {
+                                        Text("期限 \(deadline.formatted(.dateTime.month().day()))")
+                                            .font(.mono(8.5))
+                                            .foregroundStyle(deadline < Date() ? Theme.red : Theme.amber)
+                                    }
+                                }
+                                if !matter.summary.isEmpty {
+                                    Text(matter.summary)
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(Theme.secondary)
+                                        .lineLimit(2)
+                                }
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.panel))
+                        }
+                    }
                 }
 
                 Divider().overlay(Theme.border)
@@ -178,6 +272,13 @@ struct InspectorView: View {
             EmptyHint(symbol: "person.crop.circle", title: "未选择客户",
                       detail: "在左侧列表中选择一位客户")
         }
+    }
+
+    private func nextFollowupText(_ contact: Contact) -> String {
+        guard let next = contact.nextFollowupAt else { return "—" }
+        let date = next.formatted(date: .abbreviated, time: .omitted)
+        if contact.isFollowupDue { return "\(date) · 已到期" }
+        return date
     }
 
     private func detailRow(_ label: String, _ value: String) -> some View {
@@ -252,10 +353,10 @@ struct InspectorView: View {
         switch role {
         case "chief": return ["理解意图", "拆解任务", "分派与交接", "汇总汇报"]
         case "content": return ["选题打分", "口播文案", "分镜与成片", "发布与回评"]
-        case "client": return ["客户档案", "线索跟进", "交付管理", "回访提醒"]
+        case "client": return ["客户档案", "维护周期", "跟进稿", "交付管理"]
         case "document": return ["风格卡", "交付配方", "文书出稿", "法条校验"]
-        case "schedule": return ["日历与预约", "冲突检测", "提醒", "晨报/日终"]
-        case "intel": return ["法规动态", "热门案件", "订阅词", "跟踪与转选题"]
+        case "schedule": return ["日历与预约", "冲突检测", "期限管理", "今日安排"]
+        case "intel": return ["法规检索", "案例梳理", "跟踪与转选题"]
         default: return []
         }
     }

@@ -403,7 +403,7 @@ struct ContentHubViewContent: View {
                 accountRow("快手", bindings["kuaishou"] == nil ? "未绑定" : "已绑定")
             }
 
-            Text("发布前会先给你预览。账号受限时会自动暂停并提醒，不会静默重试。")
+            Text("发布前会先给你预览。账号受限时会自动暂停并在页面显示状态，不会静默重试。")
                 .font(.system(size: 10))
                 .foregroundStyle(Theme.muted)
                 .lineSpacing(3)

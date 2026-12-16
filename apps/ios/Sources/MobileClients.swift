@@ -41,10 +41,12 @@ struct MobileClients: View {
                             }
                         }
                         HStack(spacing: 8) {
-                            Text("来源：\(contact.source)")
-                            if !contact.email.isEmpty {
-                                Text(contact.email)
-                                    .foregroundStyle(MTheme.green)
+                            Text(contact.stage)
+                                .foregroundStyle(MTheme.accent)
+                            Text("每 \(contact.followupCycleDays) 天维护")
+                            if let next = contact.nextFollowupAt {
+                                Text(contact.isFollowupDue ? "已到期" : next.formatted(date: .abbreviated, time: .omitted))
+                                    .foregroundStyle(contact.isFollowupDue ? MTheme.amber : MTheme.muted)
                             }
                         }
                         .font(.mono(9))
@@ -90,8 +92,11 @@ struct MobileAddContactSheet: View {
     @State private var type = "个人客户"
     @State private var source = "手动录入"
     @State private var customSource = ""
+    @State private var stage = "潜在客户"
+    @State private var cycleDays = 30
 
     private let types = ["个人客户", "企业客户", "同行", "其他"]
+    private let stages = ["潜在客户", "在谈", "在办", "已结案", "长期维护"]
     private let sources = ["手动录入", "电子名片扫码", "抖音内容", "转介绍", "线下活动", "公众号", "其他"]
 
     var body: some View {
@@ -112,6 +117,12 @@ struct MobileAddContactSheet: View {
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                }
+                Section("维护") {
+                    Picker("客户阶段", selection: $stage) {
+                        ForEach(stages, id: \.self) { Text($0).tag($0) }
+                    }
+                    Stepper("维护周期：每 \(cycleDays) 天", value: $cycleDays, in: 1...3650)
                 }
                 Section("来源") {
                     Picker("客户来源", selection: $source) {
@@ -148,7 +159,9 @@ struct MobileAddContactSheet: View {
                             source: source == "其他"
                                 ? (customSource.trimmingCharacters(in: .whitespaces).isEmpty ? "其他" : customSource)
                                 : source,
-                            note: note
+                            note: note,
+                            stage: stage,
+                            followupCycleDays: max(1, cycleDays)
                         ))
                         dismiss()
                     }
