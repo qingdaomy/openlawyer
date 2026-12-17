@@ -3,6 +3,7 @@ import Network
 
 public extension Notification.Name {
     static let openLawyerDataChanged = Notification.Name("OpenLawyerDataChanged")
+    static let openLawyerRemoteClientConnected = Notification.Name("OpenLawyerRemoteClientConnected")
 }
 
 public struct HubInfo: Codable, Sendable {
@@ -589,6 +590,8 @@ public final class HubServer {
             respondError(connection, status: 401, message: "配对令牌无效")
             return
         }
+
+        NotificationCenter.default.post(name: .openLawyerRemoteClientConnected, object: nil)
 
         if request.method == "GET", request.path == "/api/media" {
             let home = NSHomeDirectory()

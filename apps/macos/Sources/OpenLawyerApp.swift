@@ -20,10 +20,10 @@ struct OpenLawyerApp: App {
             CommandGroup(after: .newItem) {
                 Button("打开对话") { app.section = .chat }
                     .keyboardShortcut("k", modifiers: .command)
-                    .disabled(lock.isLocked)
+                    .disabled(lock.isLocked || !app.onboardingComplete)
                 Button("刷新简报") { app.refreshBrief() }
                     .keyboardShortcut("r", modifiers: .command)
-                    .disabled(lock.isLocked)
+                    .disabled(lock.isLocked || !app.onboardingComplete)
             }
             CommandMenu("安全") {
                 Button("立即锁定 OpenLawyer") { lock.lockManually() }

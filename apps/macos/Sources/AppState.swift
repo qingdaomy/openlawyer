@@ -122,6 +122,8 @@ final class AppState: ObservableObject {
     @Published var hubToken = ""
     @Published var hubQR: NSImage?
     @Published var hubError: String?
+    @Published var onboardingComplete = UserDefaults.standard.bool(forKey: "openlawyer.onboarding_complete")
+    @Published var remoteClientConnected = false
     @Published var platformSessions: [String: PlatformSession] = [:]
     @Published var platformChecking = false
     @Published var contentPublishing = false
@@ -219,6 +221,13 @@ final class AppState: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             self?.reload()
+        }
+        NotificationCenter.default.addObserver(
+            forName: .openLawyerRemoteClientConnected,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.remoteClientConnected = true
         }
     }
 
@@ -2410,6 +2419,43 @@ final class AppState: ObservableObject {
                 self.modelTestResult = "连接失败 · \(error.localizedDescription)"
             }
         }
+    }
+
+    /// 首次引导：实际调用模型接口验证通过后才保存配置并允许进入下一步。
+    func verifyModelForOnboarding() async -> (success: Bool, message: String) {
+        var candidate = settings
+        candidate.baseURL = candidate.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        candidate.model = candidate.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        candidate.apiKey = candidate.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard candidate.isModelConfigured else {
+            let missing: LLMError
+            if candidate.baseURL.isEmpty { missing = .missingBaseURL }
+            else if candidate.model.isEmpty { missing = .missingModel }
+            else { missing = .missingAPIKey }
+            return (false, missing.localizedDescription)
+        }
+        do {
+            let reply = try await LLMClient().complete(
+                settings: candidate,
+                system: "你是一个连通性测试助手，只回复 OK。",
+                user: "ping"
+            )
+            settings.baseURL = candidate.baseURL
+            settings.model = candidate.model
+            settings.apiKey = candidate.apiKey
+            try? store.saveSettings(settings)
+            modelTestResult = "连接成功 · \(reply.prefix(40))"
+            return (true, modelTestResult)
+        } catch {
+            let message = "连接失败 · \(error.localizedDescription)"
+            modelTestResult = message
+            return (false, message)
+        }
+    }
+
+    func completeOnboarding() {
+        onboardingComplete = true
+        UserDefaults.standard.set(true, forKey: "openlawyer.onboarding_complete")
     }
 
     // MARK: - Toast

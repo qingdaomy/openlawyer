@@ -317,11 +317,14 @@ final class AppLockController: ObservableObject {
 
 struct AppLockGate: View {
     @ObservedObject var lock: AppLockController
+    @EnvironmentObject var app: AppState
 
     var body: some View {
         Group {
             if lock.isLocked {
                 LockScreenView(lock: lock)
+            } else if !app.onboardingComplete {
+                OnboardingView()
             } else {
                 RootView()
             }
