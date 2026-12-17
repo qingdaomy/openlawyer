@@ -2,151 +2,272 @@ package com.openlawyer.android
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
-data class AssistantDto(
-    val id: String,
-    val roleKey: String,
-    val name: String,
-    val tagline: String,
-    val trustLevel: String
-)
-
-data class ContactDto(
-    val id: String,
-    val name: String,
-    val company: String,
-    val tags: String,
-    val source: String
-)
-
-data class ApprovalDto(
-    val id: String,
-    val title: String,
-    val detail: String,
-    val kind: String,
-    val status: String
-)
-
-data class MessageDto(
-    val id: String,
-    val role: String,
-    val assistantId: String?,
-    val text: String
-)
+class HubException(message: String) : Exception(message)
 
 data class BootstrapDto(
-    val assistants: List<AssistantDto>,
-    val contacts: List<ContactDto>,
-    val approvals: List<ApprovalDto>,
-    val messages: List<MessageDto>
+    val assistants: List<Assistant>,
+    val contacts: List<Contact>,
+    val approvals: List<Approval>,
+    val events: List<WorkEvent>,
+    val matters: List<Matter>,
+    val brief: Brief?,
+    val messages: List<ChatMessage>,
+    val settings: AppSettings,
 )
 
-data class ChatReplyDto(val assistantId: String, val text: String, val messageId: String)
+data class ChatReplyDto(
+    val assistantId: String,
+    val text: String,
+    val messageId: String,
+)
+
+data class ContractSendResult(val ok: Boolean, val message: String)
 
 object HubApi {
-    suspend fun bootstrap(baseUrl: String, token: String): BootstrapDto = withContext(Dispatchers.IO) {
-        val body = request(baseUrl, token, "/api/bootstrap", "GET", null)
-        val root = JSONObject(body)
+    private const val CONNECT_TIMEOUT = 10_000
+    private const val READ_TIMEOUT = 120_000
 
-        val assistants = root.getJSONArray("assistants").let { array ->
-            (0 until array.length()).map { index ->
-                val item = array.getJSONObject(index)
-                AssistantDto(
-                    id = item.getString("id"),
-                    roleKey = item.optString("roleKey", "chief"),
-                    name = item.getString("name"),
-                    tagline = item.optString("tagline", ""),
-                    trustLevel = item.optString("trustLevel", "assist")
-                )
-            }
+    private fun cleanBase(baseUrl: String): String = baseUrl.trim().trimEnd('/')
+
+    private fun query(path: String, params: Map<String, String>): String {
+        if (params.isEmpty()) return path
+        val joined = params.entries.joinToString("&") { (k, v) ->
+            "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
         }
-
-        val contacts = root.getJSONArray("contacts").let { array ->
-            (0 until array.length()).map { index ->
-                val item = array.getJSONObject(index)
-                ContactDto(
-                    id = item.getString("id"),
-                    name = item.getString("name"),
-                    company = item.optString("company", ""),
-                    tags = item.optString("tags", ""),
-                    source = item.optString("source", "")
-                )
-            }
-        }
-
-        val approvals = root.getJSONArray("approvals").let { array ->
-            (0 until array.length()).map { index ->
-                val item = array.getJSONObject(index)
-                ApprovalDto(
-                    id = item.getString("id"),
-                    title = item.getString("title"),
-                    detail = item.optString("detail", ""),
-                    kind = item.optString("kind", ""),
-                    status = item.optString("status", "pending")
-                )
-            }.filter { it.status == "pending" }
-        }
-
-        val messages = root.getJSONArray("messages").let { array ->
-            (0 until array.length()).map { index ->
-                val item = array.getJSONObject(index)
-                MessageDto(
-                    id = item.getString("id"),
-                    role = item.getString("role"),
-                    assistantId = item.optString("assistantId").takeIf { it.isNotBlank() },
-                    text = item.getString("text")
-                )
-            }
-        }
-
-        BootstrapDto(assistants, contacts, approvals, messages)
+        return "$path?$joined"
     }
 
-    suspend fun send(baseUrl: String, token: String, text: String): ChatReplyDto = withContext(Dispatchers.IO) {
-        val payload = JSONObject()
-            .put("text", text)
-            .put("messageId", java.util.UUID.randomUUID().toString())
-            .toString()
-        val body = request(baseUrl, token, "/api/messages", "POST", payload)
-        val root = JSONObject(body)
+    suspend fun bootstrap(baseUrl: String, token: String): BootstrapDto = withContext(Dispatchers.IO) {
+        val root = JSONObject(request(baseUrl, token, "/api/bootstrap", "GET", null, timeoutMs = 10_000))
+        val assistants = array(root, "assistants").map { parseAssistant(it) }
+        val contacts = array(root, "contacts").map { parseContact(it) }
+        val approvals = array(root, "approvals").map { parseApproval(it) }
+        val events = array(root, "events").map { parseEvent(it) }
+        val matters = array(root, "matters").map { parseMatter(it) }
+        val brief = parseBrief(root.optJSONObject("brief"))
+        val messages = array(root, "messages").map { parseMessage(it) }
+        val settings = root.optJSONObject("settings")?.let { parseSettings(it) } ?: AppSettings()
+        BootstrapDto(assistants, contacts, approvals, events, matters, brief, messages, settings)
+    }
+
+    suspend fun send(
+        baseUrl: String,
+        token: String,
+        text: String,
+        messageId: String? = null,
+        imageBase64: String? = null,
+        mimeType: String? = "image/jpeg",
+        assistantId: String? = null,
+        threadId: String? = null,
+        contactId: String? = null,
+        taskId: String? = null,
+    ): ChatReplyDto = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("text", text)
+            messageId?.let { put("messageId", it) }
+            imageBase64?.let { put("imageBase64", it) }
+            mimeType?.let { put("mimeType", it) }
+            assistantId?.let { put("assistantId", it) }
+            threadId?.let { put("threadId", it) }
+            contactId?.let { put("contactId", it) }
+            taskId?.let { put("taskId", it) }
+        }.toString()
+        val root = JSONObject(request(baseUrl, token, "/api/messages", "POST", payload))
         ChatReplyDto(
             assistantId = root.optString("assistantId", "chief"),
-            text = root.getString("text"),
-            messageId = root.getString("messageId")
+            text = root.optString("text", ""),
+            messageId = root.optString("messageId", newId()),
         )
     }
 
     suspend fun decide(baseUrl: String, token: String, id: String, status: String) = withContext(Dispatchers.IO) {
         val payload = JSONObject().put("status", status).toString()
         request(baseUrl, token, "/api/approvals/$id/decide", "POST", payload)
+        Unit
     }
 
-    private fun request(baseUrl: String, token: String, path: String, method: String, body: String?): String {
-        var base = baseUrl.trim().trimEnd('/')
-        val connection = URL(base + path).openConnection() as HttpURLConnection
-        connection.requestMethod = method
-        connection.connectTimeout = 5000
-        connection.readTimeout = 120000
-        connection.setRequestProperty("Authorization", "Bearer $token")
-        connection.setRequestProperty("Content-Type", "application/json")
+    suspend fun updateAssistant(baseUrl: String, token: String, assistant: Assistant): Assistant = withContext(Dispatchers.IO) {
+        val root = JSONObject(request(baseUrl, token, "/api/assistants/update", "POST", encodeAssistant(assistant).toString()))
+        parseAssistant(root)
+    }
 
+    suspend fun saveSettings(baseUrl: String, token: String, settings: AppSettings): AppSettings = withContext(Dispatchers.IO) {
+        val root = JSONObject(request(baseUrl, token, "/api/settings", "POST", encodeSettings(settings).toString()))
+        parseSettings(root)
+    }
+
+    suspend fun addContact(baseUrl: String, token: String, contact: Contact): Contact = withContext(Dispatchers.IO) {
+        val root = JSONObject(request(baseUrl, token, "/api/contacts", "POST", encodeContact(contact).toString()))
+        parseContact(root)
+    }
+
+    suspend fun updateContact(baseUrl: String, token: String, contact: Contact): Contact = withContext(Dispatchers.IO) {
+        val root = JSONObject(request(baseUrl, token, "/api/contacts/update", "POST", encodeContact(contact).toString()))
+        parseContact(root)
+    }
+
+    suspend fun recordContact(baseUrl: String, token: String, contactId: String, note: String): Contact = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("contactId", contactId).put("note", note).toString()
+        val root = JSONObject(request(baseUrl, token, "/api/contacts/contact", "POST", payload))
+        parseContact(root)
+    }
+
+    suspend fun deleteContact(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        request(baseUrl, token, "/api/contacts/delete", "POST", JSONObject().put("id", id).toString())
+        Unit
+    }
+
+    suspend fun matters(baseUrl: String, token: String, contactId: String? = null): List<Matter> = withContext(Dispatchers.IO) {
+        val path = query("/api/matters", if (contactId.isNullOrEmpty()) emptyMap() else mapOf("contactId" to contactId))
+        val root = JSONObject(request(baseUrl, token, path, "GET", null))
+        array(root, "matters").map { parseMatter(it) }
+    }
+
+    suspend fun saveMatter(baseUrl: String, token: String, matter: Matter): Matter = withContext(Dispatchers.IO) {
+        val root = JSONObject(request(baseUrl, token, "/api/matters", "POST", encodeMatter(matter).toString()))
+        parseMatter(root)
+    }
+
+    suspend fun deleteMatter(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        request(baseUrl, token, "/api/matters/delete", "POST", JSONObject().put("id", id).toString())
+        Unit
+    }
+
+    suspend fun addEvent(baseUrl: String, token: String, event: WorkEvent): WorkEvent = withContext(Dispatchers.IO) {
+        val root = JSONObject(request(baseUrl, token, "/api/events", "POST", encodeEvent(event).toString()))
+        parseEvent(root)
+    }
+
+    suspend fun updateEvent(baseUrl: String, token: String, event: WorkEvent): WorkEvent = withContext(Dispatchers.IO) {
+        val root = JSONObject(request(baseUrl, token, "/api/events/update", "POST", encodeEvent(event).toString()))
+        parseEvent(root)
+    }
+
+    suspend fun deleteEvent(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        request(baseUrl, token, "/api/events/delete", "POST", JSONObject().put("id", id).toString())
+        Unit
+    }
+
+    suspend fun searchLegal(baseUrl: String, token: String, query: String): List<LegalSearchResult> = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("query", query).toString()
+        val root = JSONObject(request(baseUrl, token, "/api/legal/search", "POST", payload))
+        array(root, "results").map { parseLegalSearchResult(it) }
+    }
+
+    suspend fun deliverables(baseUrl: String, token: String): List<DeliverableItem> = withContext(Dispatchers.IO) {
+        val root = JSONObject(request(baseUrl, token, "/api/deliverables", "GET", null))
+        array(root, "items").map { parseDeliverable(it) }
+    }
+
+    suspend fun socialMetrics(baseUrl: String, token: String): SocialMetricsPayload = withContext(Dispatchers.IO) {
+        parseMetrics(JSONObject(request(baseUrl, token, "/api/metrics", "GET", null)))
+    }
+
+    suspend fun activities(baseUrl: String, token: String, contactId: String): List<ClientActivity> = withContext(Dispatchers.IO) {
+        val path = query("/api/activities", mapOf("contactId" to contactId))
+        val root = JSONObject(request(baseUrl, token, path, "GET", null))
+        array(root, "activities").map { parseActivity(it) }
+    }
+
+    suspend fun contractTemplates(baseUrl: String, token: String): List<HubContractTemplate> = withContext(Dispatchers.IO) {
+        val root = JSONObject(request(baseUrl, token, "/api/contracts", "GET", null))
+        array(root, "templates").map { parseContractTemplate(it) }
+    }
+
+    suspend fun contractPDF(baseUrl: String, token: String, title: String, body: String, reference: String, contactId: String?): ByteArray = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("title", title)
+            put("body", body)
+            put("reference", reference)
+            contactId?.let { put("contactId", it) }
+        }.toString()
+        requestBytes(baseUrl, token, "/api/contracts/pdf", "POST", payload)
+    }
+
+    suspend fun sendContract(
+        baseUrl: String,
+        token: String,
+        recipient: String,
+        recipientName: String,
+        title: String,
+        body: String,
+        reference: String,
+        subject: String,
+        message: String,
+        contactId: String?,
+    ): ContractSendResult = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("recipient", recipient)
+            put("recipientName", recipientName)
+            put("title", title)
+            put("body", body)
+            put("reference", reference)
+            put("subject", subject)
+            put("message", message)
+            contactId?.let { put("contactId", it) }
+        }.toString()
+        val root = JSONObject(request(baseUrl, token, "/api/contracts/send", "POST", payload))
+        ContractSendResult(root.optBoolean("ok", false), root.optString("message", ""))
+    }
+
+    suspend fun downloadMedia(baseUrl: String, token: String, path: String): ByteArray = withContext(Dispatchers.IO) {
+        val pathWithQuery = query("/api/media", mapOf("path" to path))
+        requestBytes(baseUrl, token, pathWithQuery, "GET", null)
+    }
+
+    private fun array(root: JSONObject, key: String): List<JSONObject> {
+        val arr = root.optJSONArray(key) ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+    }
+
+    private fun request(
+        baseUrl: String,
+        token: String,
+        path: String,
+        method: String,
+        body: String?,
+        timeoutMs: Int = READ_TIMEOUT,
+    ): String {
+        val bytes = requestBytes(baseUrl, token, path, method, body, timeoutMs)
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    private fun requestBytes(
+        baseUrl: String,
+        token: String,
+        path: String,
+        method: String,
+        body: String?,
+        timeoutMs: Int = READ_TIMEOUT,
+    ): ByteArray {
+        val base = cleanBase(baseUrl)
+        if (base.isEmpty()) throw HubException("Hub 地址格式不正确")
+        val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = CONNECT_TIMEOUT
+            readTimeout = timeoutMs
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json")
+        }
         if (body != null) {
-            connection.doOutput = true
+            connection.setDoOutput(true)
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         }
-
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val text = stream?.bufferedReader()?.use(BufferedReader::readText) ?: ""
+        val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
         connection.disconnect()
-
         if (code !in 200..299) {
-            throw IllegalStateException("HTTP $code：${text.take(160)}")
+            val text = String(bytes, Charsets.UTF_8)
+            throw HubException("Hub 返回 $code：${text.take(200)}")
         }
-        return text
+        return bytes
     }
 }
