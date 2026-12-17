@@ -124,11 +124,32 @@ public enum ChatTaskResolver {
             }
         }
 
-        // 2. 片头片尾问题或“您是指……”的短回复，归到当前任务。
+        // 2. 手动输入的“用推荐标题”“确认这版”等短追问，归到当前任务。
         if let active = activeTask(in: threadMessages),
            !active.isAwaitingReply,
            let reply = active.lastReply {
             let text = reply.text
+            let hasTitles = text.contains("发布标题") || text.contains("推荐：")
+                || text.contains("标题：") || text.contains("标题:")
+                || text.contains("标题已锁定") || text.contains("标题锁定")
+            let wantsTitle = trimmed.contains("推荐标题")
+                || trimmed.contains("用推荐") || trimmed.contains("用备选")
+                || (trimmed.contains("第") && trimmed.contains("标题"))
+                || (trimmed.contains("用") && trimmed.contains("标题"))
+            if hasTitles && wantsTitle { return active.taskId }
+            let confirmsScript = trimmed == "确认这版" || trimmed == "确认文案"
+                || trimmed == "确认分镜" || trimmed == "就按这版" || trimmed == "按这版来"
+            if confirmsScript {
+                let historyText = active.messages.map(\.text).joined(separator: "\n")
+                if text.contains("确认这版") || text.contains("确认文案")
+                    || text.contains("口播稿") || text.contains("口播文案")
+                    || text.contains("分镜")
+                    || historyText.contains("发布标题") || historyText.contains("推荐：")
+                    || historyText.contains("口播稿") || historyText.contains("口播文案")
+                    || historyText.contains("分镜") {
+                    return active.taskId
+                }
+            }
             if text.contains("片头片尾") {
                 if trimmed == "默认" || trimmed.contains("默认片头")
                     || trimmed.contains("片头：") || trimmed.contains("片头:")

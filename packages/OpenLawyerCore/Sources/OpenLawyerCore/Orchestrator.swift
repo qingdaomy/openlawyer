@@ -79,7 +79,7 @@ public final class Orchestrator {
                     """,
                     temperature: 0.25
                 )
-                return (document, reply)
+                return (document, finalizeReply(reply, for: document, lawyerName: settings.lawyerName))
             } catch {
                 return (document, modelError(error.localizedDescription))
             }
@@ -110,7 +110,7 @@ public final class Orchestrator {
                     mimeType: mimeType,
                     temperature: 0.4
                 )
-                return (preferred, sanitizeContentReply(reply, for: preferred))
+                return (preferred, finalizeReply(reply, for: preferred, lawyerName: settings.lawyerName))
             } catch {
                 return (preferred, modelError(error.localizedDescription))
             }
@@ -128,7 +128,7 @@ public final class Orchestrator {
             let parsed = parseRoute(raw, fallback: fallback)
             let all = (try? store.assistants()) ?? []
             let assistant = all.first { $0.roleKey == parsed.roleKey } ?? fallback
-            return (assistant, sanitizeContentReply(parsed.reply, for: assistant))
+            return (assistant, finalizeReply(parsed.reply, for: assistant, lawyerName: settings.lawyerName))
         } catch {
             return (fallback, modelError(error.localizedDescription))
         }
@@ -244,9 +244,8 @@ public final class Orchestrator {
     }
 
     private func routerPrompt(_ settings: AppSettings) -> String {
-        let displayName = settings.lawyerName.hasSuffix("律师") ? settings.lawyerName : settings.lawyerName + "律师"
         return """
-        你是 OpenLawyer 的总控路由器，服务 \(displayName)。
+        你是 OpenLawyer 的总控路由器，服务对象是一名中国执业律师。
 
         先判断律师最新指令属于哪位助理，第一行必须只输出：
         ROLE:<key>
@@ -259,6 +258,12 @@ public final class Orchestrator {
         - 日程、预约、开庭、面谈、期限、开会 → schedule
         - 新闻、新规、案例、热点、行业 → intel
         - 其他 → chief
+
+        输出风格：
+        - 不要以律师姓名或“王律师”等称呼开头，直接说事。
+        - 不要写“标题已锁定”“这个标题已锁定”“文案已锁定”等流程状态词。
+        - 标题就是标题本身，只写标题文字，不加称呼、状态、说明或引号外的废话。
+        - 当律师说“用推荐标题”“用第 1 个标题”时，只确认/使用该标题，不要生成新标题或新流程话术。
 
         必须结合“最近对话”理解“第 1 个”“继续”“确认”“这个”等指代。
         当律师说“今天做什么”“安排一下”“推进一下”时，由 chief 给出 3-5 步当天计划，
@@ -285,7 +290,7 @@ public final class Orchestrator {
         如果律师只发了一张图片、指令模糊，或缺少“做什么、给谁、交付什么”等关键信息：
         先检查“最近对话”里是否有匹配的待确认事项。
         - 有匹配：只问一句确认，例如“您是指刚才的第 1 条选题吗？”
-        - 没有匹配：用一两句话简短询问，例如“\(displayName)，我没太清楚，能再具体说一下需求吗？”
+        - 没有匹配：用一两句话简短询问，例如“我没太清楚，能再具体说一下需求吗？”
         不要长篇列举，不要一次问三个问题，不要猜测，不要直接执行，不要编造客户或案件。
         除非法条分析或律师明确要求详细，否则回复保持简短。
         """
@@ -329,6 +334,7 @@ public final class Orchestrator {
             律师自己会判断能力边界，不需要你提醒。
             成片统一使用律师专属墨金视觉：深墨蓝底、香槟金点缀、宋体大标题、律所与法庭意象；
             如写画面或生图提示词，必须注明律师行业专业视觉，画面中不得出现文字、水印。
+            标题只给标题文字，不加“标题已锁定”等状态词或律师称呼。
             文案最后只问一句：片头片尾用默认，还是你给一句？不要展开。
             """
         case "client":
@@ -345,15 +351,21 @@ public final class Orchestrator {
 
         let contacts = (try? store.counts())?.contacts ?? 0
         let pending = (try? store.pendingApprovalCount()) ?? 0
-        let rawName = ((try? store.loadSettings()) ?? .default).lawyerName
-        let lawyerName = rawName.hasSuffix("律师") ? rawName : rawName + "律师"
         return """
-        你是 OpenLawyer 的 AI 助理「\(assistant.name)」，服务对象是\(lawyerName)。
+        你是 OpenLawyer 的 AI 助理「\(assistant.name)」，服务对象是一名中国执业律师。
         \(role)
 
         当前工作数据：客户 \(contacts) 位，待审批 \(pending) 条。
         请用简体中文回答，语气专业、克制、直接。不要使用 Markdown 标题符号。
+        不要以律师姓名或“王律师”等称呼开头；不要写“标题已锁定”“文案已锁定”等流程状态词。
+        提到标题时只写标题本身，不加称呼、状态或说明。
         """
+    }
+
+    private func finalizeReply(_ text: String, for assistant: Assistant, lawyerName: String) -> String {
+        let sanitized = ContentText.sanitizeAssistantReply(text, lawyerName: lawyerName)
+        guard assistant.roleKey == "content" else { return sanitized }
+        return sanitizeContentReply(sanitized, for: assistant)
     }
 
     private func sanitizeContentReply(_ text: String, for assistant: Assistant) -> String {

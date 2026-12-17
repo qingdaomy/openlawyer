@@ -1364,35 +1364,11 @@ final class AppState: ObservableObject {
         }
         let candidates = pool.filter { $0.role == "assistant" && $0.assistantId == "content" }
         for message in candidates.reversed() {
-            for rawLine in message.text.components(separatedBy: .newlines) {
-                let clean = rawLine.replacingOccurrences(of: "**", with: "")
-                    .trimmingCharacters(in: .whitespaces)
-                for prefix in ["推荐：", "标题：", "推荐标题：", "备选标题："] where clean.hasPrefix(prefix) {
-                    let title = String(clean.dropFirst(prefix.count))
-                        .trimmingCharacters(in: .whitespaces)
-                        .replacingOccurrences(of: "《", with: "")
-                        .replacingOccurrences(of: "》", with: "")
-                    if !title.isEmpty { return String(title.prefix(30)) }
-                }
-                if clean.hasPrefix("《") && clean.hasSuffix("》") {
-                    let title = String(clean.dropFirst().dropLast())
-                        .trimmingCharacters(in: .whitespaces)
-                    if title.count >= 4 { return String(title.prefix(30)) }
-                }
-                if clean.contains("口播稿"),
-                   let start = clean.range(of: "《"),
-                   let end = clean.range(of: "》", range: start.upperBound..<clean.endIndex) {
-                    let title = String(clean[start.upperBound..<end.lowerBound])
-                        .trimmingCharacters(in: .whitespaces)
-                    if title.count >= 4 { return String(title.prefix(30)) }
-                }
-            }
-            let head = String(message.text.prefix(120))
-            if let start = head.range(of: "《"),
-               let end = head.range(of: "》", range: start.upperBound..<head.endIndex) {
-                let title = String(head[start.upperBound..<end.lowerBound])
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if title.count >= 4 && title.count <= 30 { return title }
+            if let title = ContentText.extractTitle(
+                from: message.text,
+                lawyerName: settings.lawyerName
+            ), !title.isEmpty {
+                return String(title.prefix(30))
             }
         }
         return "律师说法"
@@ -1665,16 +1641,23 @@ final class AppState: ObservableObject {
                 $0.role == "assistant"
                     && $0.assistantId == "content"
                     && !isContentStatusText($0.text)
+                    && !ContentText.looksLikeProductionMeta($0.text)
+                    && !$0.text.contains("标题已锁定")
+                    && !$0.text.contains("标题锁定")
                     && !$0.text.contains("分镜脚本")
                     && !$0.text.contains("| 时间 |")
             }
             if let latest = candidates.last(where: { scriptLikeScore($0.text) >= 4 }) {
                 return latest
             }
-            return candidates.last(where: { $0.text.count > 60 && $0.text.contains("。") })
+            return candidates.last(where: {
+                $0.text.count > 60
+                    && $0.text.contains("。")
+                    && scriptLikeScore($0.text) >= 3
+            })
         }
         if let scoped = pick(from: pool) { return scoped }
-        if pool.count != messages.count { return pick(from: messages) }
+        // 指定了任务就只在任务内找文案；绝不跨任务抓上一条文案来配音。
         return nil
     }
 
@@ -1690,7 +1673,14 @@ final class AppState: ObservableObject {
     }
 
     private func productionScript(from text: String) -> String {
-        var body = text
+        // 流程确认/规格说明不是口播稿，禁止被拿来配音。
+        if ContentText.looksLikeProductionMeta(text)
+            && !text.contains("发布标题")
+            && !text.contains("口播稿")
+            && !text.contains("逐字稿") {
+            return ""
+        }
+        var body = ContentText.sanitizeAssistantReply(text, lawyerName: settings.lawyerName)
         for marker in ["发布标题", "角标字幕", "分镜脚本", "备选标题", "推荐标题"] {
             if let range = body.range(of: marker) {
                 body = String(body[..<range.lowerBound])
@@ -1699,6 +1689,10 @@ final class AppState: ObservableObject {
         let rawLines = body.components(separatedBy: .newlines)
         var cleaned: [String] = []
         for raw in rawLines {
+            if raw.contains("标题已锁定") || raw.contains("标题锁定")
+                || raw.contains("现在走「生成成片」") || raw.contains("规格如下") {
+                continue
+            }
             var line = raw.trimmingCharacters(in: .whitespaces)
             line = line.replacingOccurrences(of: "**", with: "")
                 .replacingOccurrences(of: "__", with: "")

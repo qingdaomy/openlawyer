@@ -46,6 +46,9 @@ struct ComfyProbeResult: Equatable {
 enum ComfyImageClient {
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
+        // Tailscale 地址必须直连；系统开启 SOCKS 代理时 URLSession 默认会把
+        // 100.x 流量送进代理，表现为 “The network connection was lost.”。
+        config.connectionProxyDictionary = [:]
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 900
         config.waitsForConnectivity = false
