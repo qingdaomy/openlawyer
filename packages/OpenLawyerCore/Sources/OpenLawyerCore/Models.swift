@@ -472,8 +472,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public init(
         lawyerName: String = "律师",
         firmName: String = "",
-        baseURL: String = "https://api.deepseek.com/v1",
-        model: String = "deepseek-chat",
+        baseURL: String = "",
+        model: String = "",
         apiKey: String = "",
         autoPublish: Bool = true,
         dailyIntelLimit: Int = 5,
@@ -487,6 +487,13 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.autoPublish = autoPublish
         self.dailyIntelLimit = dailyIntelLimit
         self.practiceAreas = practiceAreas
+    }
+
+    /// 模型接口地址、模型名称与 API Key 均由律师自行填写；应用不预置自有模型地址。
+    public var isModelConfigured: Bool {
+        !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     public static let `default` = AppSettings()

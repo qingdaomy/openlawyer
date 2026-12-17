@@ -243,19 +243,19 @@ struct SettingsView: View {
         settingsCard(title: "模型", symbol: "cpu") {
             VStack(alignment: .leading, spacing: 12) {
                 LabeledInput(label: "接口地址（OpenAI 兼容）", text: $app.settings.baseURL,
-                             placeholder: "https://api.deepseek.com/v1")
+                             placeholder: "填写你自己的模型接口地址")
                 HStack(spacing: 12) {
-                    LabeledInput(label: "模型", text: $app.settings.model, placeholder: "deepseek-chat")
+                    LabeledInput(label: "模型", text: $app.settings.model, placeholder: "填写你的模型名称")
                     LabeledInput(label: "API Key", text: $app.settings.apiKey,
-                                 placeholder: "sk-…", secure: true)
+                                 placeholder: "填写你的 API Key", secure: true)
                 }
 
                 HStack(spacing: 10) {
                     Button("测试连接") { app.testModel() }
                         .buttonStyle(GhostButtonStyle())
-                    Text(app.settings.apiKey.isEmpty ? "未配置 Key" : "已配置")
+                    Text(app.settings.isModelConfigured ? "已配置" : "未配置")
                         .font(.system(size: 10))
-                        .foregroundStyle(app.settings.apiKey.isEmpty ? Theme.amber : Theme.muted)
+                        .foregroundStyle(app.settings.isModelConfigured ? Theme.muted : Theme.amber)
                     Spacer()
                 }
 
@@ -265,7 +265,7 @@ struct SettingsView: View {
                         .foregroundStyle(app.modelTestResult.contains("成功") ? Theme.green : Theme.red)
                 }
 
-                Text("Key 保存在系统钥匙串，不写入数据库，也不进入日志。")
+                Text("接口地址与模型名称由律师填写自有配置，应用不预置任何模型地址。API Key 仅保存在本机，不写入数据库，也不进入日志。")
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.muted)
             }

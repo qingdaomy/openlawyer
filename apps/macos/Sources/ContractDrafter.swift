@@ -185,7 +185,7 @@ enum ContractTemplateExtractor {
         from document: KnowledgeDocument,
         settings: AppSettings
     ) async -> ContractTemplate {
-        if !settings.apiKey.isEmpty,
+        if settings.isModelConfigured,
            let template = try? await extractWithLLM(from: document, settings: settings),
            template.sections.count >= 3 {
             return template

@@ -88,9 +88,9 @@ struct ClientProposalSheet: View {
 
                         Button(busy ? "生成中…" : "生成客户方案") { generate() }
                             .buttonStyle(PrimaryButtonStyle())
-                            .disabled(busy || app.settings.apiKey.isEmpty)
-                        if app.settings.apiKey.isEmpty {
-                            Text("模型未配置，请先在设置中填写 API Key。")
+                            .disabled(busy || !app.settings.isModelConfigured)
+                        if !app.settings.isModelConfigured {
+                            Text("模型未配置，请先在设置中填写模型接口地址、模型名称和 API Key。")
                                 .font(.system(size: 9.5))
                                 .foregroundStyle(Theme.amber)
                         }

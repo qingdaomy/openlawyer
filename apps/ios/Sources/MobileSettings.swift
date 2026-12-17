@@ -57,13 +57,14 @@ struct MobileSettings: View {
                 .listRowBackground(MTheme.panel)
 
                 Section("模型") {
-                    TextField("接口地址", text: $state.settings.baseURL)
+                    TextField("填写你自己的模型接口地址", text: $state.settings.baseURL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    TextField("模型", text: $state.settings.model)
+                        .keyboardType(.URL)
+                    TextField("填写你的模型名称", text: $state.settings.model)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    SecureField("API Key", text: $state.settings.apiKey)
+                    SecureField("填写你的 API Key", text: $state.settings.apiKey)
 
                     Button("测试连接") { state.testModel() }
 
@@ -73,7 +74,7 @@ struct MobileSettings: View {
                             .foregroundStyle(state.modelTestResult.contains("成功") ? MTheme.green : MTheme.red)
                     }
 
-                    Text("Key 保存在钥匙串。")
+                    Text("接口地址与模型名称由律师填写自有配置，应用不预置任何模型地址。API Key 仅保存在本机。")
                         .font(.system(size: 10))
                         .foregroundStyle(MTheme.muted)
                 }

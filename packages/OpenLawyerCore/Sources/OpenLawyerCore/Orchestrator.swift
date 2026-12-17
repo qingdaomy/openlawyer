@@ -56,7 +56,7 @@ public final class Orchestrator {
             guard let skillContext, !skillContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
             return "\n\n" + skillContext
         }()
-        guard !settings.apiKey.isEmpty else {
+        guard settings.isModelConfigured else {
             return (fallback, modelError(nil))
         }
 
@@ -400,7 +400,7 @@ public final class Orchestrator {
         if let note, !note.isEmpty {
             return "模型调用失败：\(note)"
         }
-        return "模型未配置，请先在设置中填写 API Key。"
+        return "模型未配置，请先在设置中填写模型接口地址、模型名称和 API Key。"
     }
 
     // MARK: - Recipe execution
@@ -408,7 +408,7 @@ public final class Orchestrator {
     public func generate(recipe: Recipe, inputs: [String: String]) async -> (output: String, model: String) {
         let settings = (try? store.loadSettings()) ?? .default
 
-        if !settings.apiKey.isEmpty {
+        if settings.isModelConfigured {
             let checklist = recipe.checklist.joined(separator: "；")
             let system = """
             \(recipe.prompt)
@@ -429,7 +429,7 @@ public final class Orchestrator {
             return ("模型调用失败，请检查模型配置后重试。", "未生成")
         }
 
-        return ("模型未配置，请先在设置中填写 API Key。", "未生成")
+        return ("模型未配置，请先在设置中填写模型接口地址、模型名称和 API Key。", "未生成")
     }
 
     private static func dateString() -> String {
