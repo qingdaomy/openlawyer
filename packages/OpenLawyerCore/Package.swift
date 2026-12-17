@@ -13,7 +13,10 @@ let package = Package(
     targets: [
         .target(
             name: "OpenLawyerCore",
-            path: "Sources/OpenLawyerCore"
+            path: "Sources/OpenLawyerCore",
+            resources: [
+                .process("Resources")
+            ]
         ),
         .testTarget(
             name: "OpenLawyerCoreTests",

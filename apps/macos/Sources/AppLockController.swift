@@ -328,7 +328,6 @@ struct AppLockGate: View {
         }
         .frame(minWidth: 1180, minHeight: 760)
         .background(Theme.bg)
-        .preferredColorScheme(.dark)
     }
 }
 

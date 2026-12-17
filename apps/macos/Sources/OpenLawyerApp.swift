@@ -10,7 +10,9 @@ struct OpenLawyerApp: App {
             AppLockGate(lock: lock)
                 .environmentObject(app)
                 .frame(minWidth: 1180, minHeight: 760)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(app.appearance.colorScheme)
+                .onAppear { app.applyAppearance() }
+                .onChange(of: app.appearance) { _, _ in app.applyAppearance() }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1360, height: 880)

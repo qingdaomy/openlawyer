@@ -47,10 +47,15 @@ public final class Orchestrator {
         history: [ChatMessage] = [],
         imageBase64: String? = nil,
         mimeType: String = "image/jpeg",
-        preferredAssistantId: String? = nil
+        preferredAssistantId: String? = nil,
+        skillContext: String? = nil
     ) async -> (Assistant, String) {
         let fallback = assistant(for: text)
         let settings = (try? store.loadSettings()) ?? .default
+        let skillBlock: String = {
+            guard let skillContext, !skillContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
+            return "\n\n" + skillContext
+        }()
         guard !settings.apiKey.isEmpty else {
             return (fallback, modelError(nil))
         }
@@ -104,7 +109,7 @@ public final class Orchestrator {
             do {
                 let reply = try await llm.complete(
                     settings: settings,
-                    system: systemPrompt(for: preferred),
+                    system: systemPrompt(for: preferred) + skillBlock,
                     user: user,
                     imageBase64: imageBase64,
                     mimeType: mimeType,
@@ -119,7 +124,7 @@ public final class Orchestrator {
         do {
             let raw = try await llm.complete(
                 settings: settings,
-                system: routerPrompt(settings),
+                system: routerPrompt(settings) + skillBlock,
                 user: user,
                 imageBase64: imageBase64,
                 mimeType: mimeType,

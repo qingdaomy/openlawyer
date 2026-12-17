@@ -46,6 +46,12 @@ struct MobileTeam: View {
             .background(MTheme.bg)
             .navigationTitle("对话")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: $state.openDocumentChat) {
+                if let document = state.assistants.first(where: { $0.roleKey == "document" }) {
+                    MobileChat(assistant: document)
+                        .environmentObject(state)
+                }
+            }
             .sheet(isPresented: $showManage) {
                 TeamManageSheet(assistants: state.assistants) { updated in
                     state.saveTeam(updated)
@@ -142,7 +148,7 @@ struct MobileTeam: View {
 
             Button("开始设置") { showManage = true }
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color(hex: 0x0B0D12))
+                .foregroundStyle(MTheme.onAccent)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(RoundedRectangle(cornerRadius: 9).fill(MTheme.accent))

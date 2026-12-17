@@ -416,7 +416,7 @@ struct ApprovalDetailSheet: View {
                         dismiss()
                     }
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color(hex: 0x0B0D12))
+                    .foregroundStyle(MTheme.onAccent)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
                     .background(RoundedRectangle(cornerRadius: 11).fill(MTheme.accent))

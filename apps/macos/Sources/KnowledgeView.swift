@@ -3,68 +3,115 @@ import AppKit
 import OpenLawyerCore
 
 private enum KnowledgeMode: String, CaseIterable, Identifiable {
+    case skills = "技能"
+    case experts = "专家"
+    case laws = "法规"
     case documents = "文档"
     case contracts = "合同"
     case recipes = "配方"
-    case runs = "出稿记录"
-    case laws = "法规"
+    case runs = "出稿"
 
     var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .skills: return "sparkles"
+        case .experts: return "person.crop.rectangle.stack.fill"
+        case .laws: return "books.vertical.fill"
+        case .documents: return "doc.text.fill"
+        case .contracts: return "signature"
+        case .recipes: return "square.stack.3d.up.fill"
+        case .runs: return "clock.arrow.circlepath"
+        }
+    }
+
+    var caption: String {
+        switch self {
+        case .skills: return "开源规范"
+        case .experts: return "工作流"
+        case .laws: return "离线检索"
+        case .documents: return "个人文书"
+        case .contracts: return "起草审查"
+        case .recipes: return "复用交付"
+        case .runs: return "历史成稿"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .skills: return Theme.accent
+        case .experts: return Theme.purple
+        case .laws: return Theme.teal
+        case .documents: return Theme.green
+        case .contracts: return Theme.amber
+        case .recipes: return Theme.red
+        case .runs: return Theme.secondary
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .skills:
+            return "\(LegalSkillLibrary.skills.count) 项开源法律技能，内置离线规范，选中即可交给小文执行"
+        case .experts:
+            return "\(LegalSkillLibrary.experts.count) 套专家工作流，串联多项技能完成端到端交付"
+        case .laws:
+            return "离线法规库，检索现行有效条文与司法解释"
+        case .documents:
+            return "你的范本、合同与文书，沉淀为个人知识资产"
+        case .contracts:
+            return "标准模板 + 律师范本学习 + AI 诊断"
+        case .recipes:
+            return "把常用场景固化为可复用的交付流程"
+        case .runs:
+            return "每一次出稿都可追溯、可复核"
+        }
+    }
+
+    init?(request: String) {
+        switch request {
+        case "skills", "技能": self = .skills
+        case "experts", "专家": self = .experts
+        case "laws", "法规": self = .laws
+        case "documents", "文档": self = .documents
+        case "contracts", "合同": self = .contracts
+        case "recipes", "配方": self = .recipes
+        case "runs", "出稿", "出稿记录": self = .runs
+        default: return nil
+        }
+    }
 }
 
 struct KnowledgeView: View {
     @EnvironmentObject var app: AppState
-    @State private var mode: KnowledgeMode = .documents
+    @State private var mode: KnowledgeMode = .skills
+    @State private var docQuery = ""
     @State private var lawQuery = ""
     @State private var lawResults: [LegalArticle] = []
     @State private var showImportContracts = false
     @State private var sendingDocument: KnowledgeDocument?
+
+    private let gridColumns = [GridItem(.adaptive(minimum: 280), spacing: 12, alignment: .top)]
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 PageHeader(
                     title: "知识",
-                    subtitle: "用你自己的文书，生成你自己的风格"
+                    subtitle: mode.subtitle
                 ) {
-                    if mode == .documents {
-                        Button("批量导入合同") { showImportContracts = true }
-                            .buttonStyle(GhostButtonStyle())
-                        Button {
-                            app.showAddDocument = true
-                        } label: {
-                            Image(systemName: "square.and.arrow.down")
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                        .buttonStyle(GhostButtonStyle())
-                        .help("粘贴文本入库")
-                    }
+                    headerActions
                 }
 
-                Picker("", selection: $mode) {
-                    ForEach(KnowledgeMode.allCases) { item in
-                        Text(item.rawValue).tag(item)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-
-                switch mode {
-                case .documents:
-                    documentsSection
-                case .contracts:
-                    ContractStudioSection()
-                case .recipes:
-                    recipesSection
-                case .runs:
-                    runsSection
-                case .laws:
-                    lawsSection
-                }
+                modeAtlas
+                sectionContent
             }
             .padding(24)
         }
-        .onAppear { applyKnowledgeRequest() }
+        .onAppear {
+            LegalKnowledge.ensureInstalled()
+            applyKnowledgeRequest()
+        }
         .onChange(of: app.knowledgeRequest) { _, _ in applyKnowledgeRequest() }
         .sheet(isPresented: $showImportContracts) {
             ImportContractsSheet()
@@ -80,56 +127,154 @@ struct KnowledgeView: View {
         }
     }
 
-    private func applyKnowledgeRequest() {
-        guard let raw = app.knowledgeRequest,
-              let requested = KnowledgeMode(rawValue: raw) else { return }
-        mode = requested
-        app.knowledgeRequest = nil
+    // MARK: - Header & navigation
+
+    @ViewBuilder
+    private var headerActions: some View {
+        if mode == .documents {
+            HStack(spacing: 6) {
+                Button {
+                    showImportContracts = true
+                } label: {
+                    Label("导入合同", systemImage: "square.and.arrow.down.on.square")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(GhostButtonStyle())
+
+                Button {
+                    app.showAddDocument = true
+                } label: {
+                    Label("粘贴文本", systemImage: "plus")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(GhostButtonStyle())
+                .help("粘贴文书文本入库")
+            }
+        }
+    }
+
+    private var modeAtlas: some View {
+        HStack(spacing: 7) {
+            ForEach(KnowledgeMode.allCases) { item in
+                KnowledgeModeTile(
+                    mode: item,
+                    count: count(for: item),
+                    selected: mode == item
+                ) {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        mode = item
+                    }
+                }
+            }
+        }
+    }
+
+    private func count(for item: KnowledgeMode) -> Int {
+        switch item {
+        case .skills: return LegalSkillLibrary.skills.count
+        case .experts: return LegalSkillLibrary.experts.count
+        case .laws: return LegalKnowledge.stats().laws
+        case .documents: return app.documents.count
+        case .contracts: return app.contractTemplates.count
+        case .recipes: return app.recipes.count
+        case .runs: return app.runs.count
+        }
+    }
+
+    // MARK: - Sections
+
+    @ViewBuilder
+    private var sectionContent: some View {
+        switch mode {
+        case .skills:
+            LegalCatalogSection(kind: .skill)
+        case .experts:
+            LegalCatalogSection(kind: .expert)
+        case .laws:
+            lawsSection
+        case .documents:
+            documentsSection
+        case .contracts:
+            ContractStudioSection()
+        case .recipes:
+            recipesSection
+        case .runs:
+            runsSection
+        }
+    }
+
+    private var filteredDocuments: [KnowledgeDocument] {
+        let query = docQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return app.documents }
+        return app.documents.filter { document in
+            document.title.localizedCaseInsensitiveContains(query)
+            || document.type.localizedCaseInsensitiveContains(query)
+            || document.tags.localizedCaseInsensitiveContains(query)
+            || document.body.localizedCaseInsensitiveContains(query)
+        }
     }
 
     private var documentsSection: some View {
-        Group {
-            if app.documents.isEmpty {
-                EmptyHint(symbol: "doc.badge.plus", title: "知识库还是空的",
-                          detail: "把你的范本、合同、意见书导进来，助理会从中提炼风格")
-            } else {
-                VStack(spacing: 8) {
-                    ForEach(app.documents) { document in
-                        VStack(alignment: .leading, spacing: 7) {
-                            HStack {
-                                Text(document.title)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(Theme.text)
-                                Text(document.type)
-                                    .font(.mono(9))
-                                    .foregroundStyle(Theme.purple)
-                                Spacer()
-                                Text(document.createdAt.formatted(date: .numeric, time: .omitted))
-                                    .font(.mono(9))
-                                    .foregroundStyle(Theme.muted)
-                                Button("发送") {
-                                    sendingDocument = document
-                                }
-                                .buttonStyle(GhostButtonStyle())
-                                Button("PDF") {
-                                    app.exportPDF(title: document.title, body: document.body)
-                                }
-                                .buttonStyle(GhostButtonStyle())
-                                Button("删除") { app.deleteDocument(document) }
-                                    .buttonStyle(DangerButtonStyle())
-                            }
-                            Text(document.body.replacingOccurrences(of: "\n", with: "  "))
-                                .font(.system(size: 11))
-                                .foregroundStyle(Theme.secondary)
-                                .lineLimit(2)
-                            HStack(spacing: 5) {
-                                ForEach(document.tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }, id: \.self) { tag in
-                                    TagChip(text: tag, tint: Theme.purple)
-                                }
-                            }
+        VStack(alignment: .leading, spacing: 12) {
+            if !app.documents.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.muted)
+                    TextField("搜索标题、类型、标签或正文", text: $docQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.text)
+                    if !docQuery.isEmpty {
+                        Text("\(filteredDocuments.count) / \(app.documents.count)")
+                            .font(.mono(9))
+                            .foregroundStyle(Theme.muted)
+                        Button {
+                            docQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.muted)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .panel(padding: 13)
+                        .buttonStyle(.plain)
+                        .help("清空搜索")
+                    }
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Theme.panel)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(Theme.border, lineWidth: 1)
+                )
+            }
+
+            if app.documents.isEmpty {
+                EmptyHint(
+                    symbol: "doc.badge.plus",
+                    title: "知识库还是空的",
+                    detail: "把你的范本、合同、意见书导进来，助理会从中提炼风格"
+                )
+                .panel(padding: 16)
+            } else if filteredDocuments.isEmpty {
+                EmptyHint(
+                    symbol: "magnifyingglass",
+                    title: "没有匹配的文书",
+                    detail: "换一个关键词，或清空搜索查看全部 \(app.documents.count) 份文书"
+                )
+                .panel(padding: 16)
+            } else {
+                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 12) {
+                    ForEach(filteredDocuments) { document in
+                        DocumentCard(
+                            document: document,
+                            onSend: { sendingDocument = document },
+                            onExport: { app.exportPDF(title: document.title, body: document.body) },
+                            onDelete: { app.deleteDocument(document) }
+                        )
                     }
                 }
             }
@@ -139,72 +284,194 @@ struct KnowledgeView: View {
     private var recipesSection: some View {
         Group {
             if app.recipes.isEmpty {
-                EmptyHint(symbol: "square.stack.3d.up", title: "还没有交付配方",
-                          detail: "配方 = 场景 + 风格 + 变量 + 质检清单")
+                EmptyHint(
+                    symbol: "square.stack.3d.up",
+                    title: "还没有交付配方",
+                    detail: "配方 = 场景 + 风格 + 变量 + 质检清单"
+                )
+                .panel(padding: 16)
             } else {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 300), spacing: 12, alignment: .top)],
-                    alignment: .leading,
-                    spacing: 12
-                ) {
-                    ForEach(app.recipes) { recipe in
-                        RecipeCard(recipe: recipe)
+                VStack(alignment: .leading, spacing: 12) {
+                    sectionBar(
+                        title: "交付配方",
+                        count: app.recipes.count,
+                        hint: "运行配方后，出稿会自动保存在「出稿」"
+                    )
+                    LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 12) {
+                        ForEach(app.recipes) { recipe in
+                            RecipeCard(recipe: recipe)
+                        }
                     }
                 }
             }
         }
     }
 
+    private var runsSection: some View {
+        Group {
+            if app.runs.isEmpty {
+                EmptyHint(
+                    symbol: "clock.arrow.circlepath",
+                    title: "还没有出稿记录",
+                    detail: "运行任一配方后，记录会出现在这里"
+                )
+                .panel(padding: 16)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    sectionBar(
+                        title: "出稿记录",
+                        count: app.runs.count,
+                        hint: "保留模型、时间与完整输出，可随时复核"
+                    )
+                    LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 12) {
+                        ForEach(app.runs) { run in
+                            GenerationRunCard(run: run) {
+                                app.lastOutput = run.output
+                                app.lastOutputTitle = run.recipeName
+                                app.showOutput = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func sectionBar(title: String, count: Int, hint: String) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.text)
+            Text("\(count)")
+                .font(.mono(9))
+                .foregroundStyle(Theme.muted)
+            Spacer()
+            Text(hint)
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.muted)
+                .lineLimit(1)
+        }
+    }
+
+    // MARK: - Laws
+
+    private let lawExamples = ["竞业限制", "试用期", "房屋租赁", "民间借贷"]
+
     private var lawsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                TextField("搜索法条或法规名，例如：竞业限制", text: $lawQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { lawResults = LegalKnowledge.search(lawQuery) }
-
-                Button("检索") {
-                    lawResults = LegalKnowledge.search(lawQuery)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.teal)
+                    TextField("搜索法条或法规名，例如：竞业限制", text: $lawQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.text)
+                        .onSubmit { runLawSearch() }
+                    if !lawQuery.isEmpty {
+                        Button {
+                            lawQuery = ""
+                            lawResults = []
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.muted)
+                        }
+                        .buttonStyle(.plain)
+                        .help("清空搜索")
+                    }
+                    Button("检索") { runLawSearch() }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(lawQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .buttonStyle(PrimaryButtonStyle())
+                .padding(.leading, 12)
+                .padding(.trailing, 8)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Theme.bg.opacity(0.72))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(Theme.border, lineWidth: 1)
+                )
+
+                HStack(spacing: 7) {
+                    Text("常用")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.muted)
+                    ForEach(lawExamples, id: \.self) { item in
+                        Button {
+                            lawQuery = item
+                            runLawSearch()
+                        } label: {
+                            Text(item)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Theme.panelAlt))
+                                .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
+                                .foregroundStyle(Theme.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 4)
+                    let stats = LegalKnowledge.stats()
+                    if stats.laws > 0 {
+                        Text("离线 · \(stats.laws) 部 · \(stats.articles) 条")
+                            .font(.mono(9))
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                    }
+                }
             }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(Theme.panel)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(Theme.border, lineWidth: 1)
+            )
 
             if !LegalKnowledge.isAvailable {
-                EmptyHint(symbol: "books.vertical",
-                          title: "法规库未安装",
-                          detail: "把 laws.db 放到 tools/legal-kb/data 下即可离线检索")
+                EmptyHint(
+                    symbol: "books.vertical",
+                    title: "法规库未安装",
+                    detail: "把 laws.db 放到 tools/legal-kb/data 下即可离线检索"
+                )
+                .panel(padding: 16)
             } else if lawResults.isEmpty {
-                EmptyHint(symbol: "magnifyingglass",
-                          title: "输入关键词开始检索",
-                          detail: "离线法规库 · 378 部法规 · 26,196 条现行条文")
+                EmptyHint(
+                    symbol: "text.magnifyingglass",
+                    title: "输入关键词开始检索",
+                    detail: "支持法规名、条文关键词；数据来自国家法律法规数据库离线包"
+                )
+                .panel(padding: 16)
             } else {
-                ForEach(lawResults) { article in
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack(spacing: 8) {
-                            Text(article.lawName)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(Theme.text)
-                            Text(article.articleNo)
-                                .font(.mono(9))
-                                .foregroundStyle(Theme.accent)
-                            Spacer()
-                            Text(article.status)
-                                .font(.mono(8))
-                                .foregroundStyle(Theme.muted)
-                            Button("复制") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString("\(article.lawName) \(article.articleNo)\n\(article.text)", forType: .string)
-                                app.showToast("已复制法条")
-                            }
-                            .buttonStyle(GhostButtonStyle())
+                HStack(spacing: 8) {
+                    Text("检索结果")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                    Text("\(lawResults.count) 条")
+                        .font(.mono(9))
+                        .foregroundStyle(Theme.muted)
+                    Spacer()
+                    Text("内容可选中复制，引用前请核对现行有效版本")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.muted)
+                }
+
+                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 12) {
+                    ForEach(lawResults) { article in
+                        LawArticleCard(article: article) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString("\(article.lawName) \(article.articleNo)\n\(article.text)", forType: .string)
+                            app.showToast("已复制法条")
                         }
-                        Text(article.text)
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.secondary)
-                            .lineSpacing(4)
-                            .textSelection(.enabled)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .panel(padding: 12)
                 }
             }
 
@@ -214,83 +481,449 @@ struct KnowledgeView: View {
         }
     }
 
-    private var runsSection: some View {
-        Group {
-            if app.runs.isEmpty {
-                EmptyHint(symbol: "clock.arrow.circlepath", title: "还没有出稿记录",
-                          detail: "运行任一配方后，记录会出现在这里")
-            } else {
-                VStack(spacing: 8) {
-                    ForEach(app.runs) { run in
-                        HStack(alignment: .top, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(run.recipeName)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(Theme.text)
-                                Text("\(run.model) · \(run.createdAt.formatted(date: .abbreviated, time: .shortened))")
-                                    .font(.mono(9))
-                                    .foregroundStyle(Theme.muted)
-                                Text(run.output.replacingOccurrences(of: "\n", with: " "))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Theme.secondary)
-                                    .lineLimit(2)
-                            }
-                            Spacer()
-                            Button("查看") {
-                                app.lastOutput = run.output
-                                app.lastOutputTitle = run.recipeName
-                                app.showOutput = true
-                            }
-                            .buttonStyle(GhostButtonStyle())
-                        }
-                        .panel(padding: 13)
-                    }
-                }
-            }
+    private func runLawSearch() {
+        let query = lawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            lawResults = []
+            return
         }
+        lawResults = LegalKnowledge.search(query)
+    }
+
+    private func applyKnowledgeRequest() {
+        guard let raw = app.knowledgeRequest,
+              let requested = KnowledgeMode(request: raw) else { return }
+        mode = requested
+        app.knowledgeRequest = nil
     }
 }
+
+// MARK: - Mode atlas tile
+
+private struct KnowledgeModeTile: View {
+    let mode: KnowledgeMode
+    let count: Int
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 4) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(mode.tint.opacity(selected ? 0.24 : 0.11))
+                        Image(systemName: mode.icon)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(selected ? mode.tint : mode.tint.opacity(0.86))
+                    }
+                    .frame(width: 25, height: 25)
+                    Spacer(minLength: 0)
+                    Text("\(count)")
+                        .font(.mono(9))
+                        .foregroundStyle(selected ? mode.tint : Theme.muted)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 7)
+
+                Text(mode.rawValue)
+                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Theme.text : Theme.secondary)
+                    .lineLimit(1)
+                Text(mode.caption)
+                    .font(.system(size: 8.5))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .padding(.top, 1)
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, minHeight: 78, maxHeight: 78, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(
+                        selected
+                            ? AnyShapeStyle(
+                                LinearGradient(
+                                    colors: [mode.tint.opacity(0.18), Theme.panel],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            : AnyShapeStyle(Theme.panel)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(
+                        selected
+                            ? mode.tint.opacity(0.48)
+                            : (hovering ? mode.tint.opacity(0.28) : Theme.border),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: selected ? mode.tint.opacity(0.12) : Color.clear, radius: 9, y: 4)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("切换到\(mode.rawValue)")
+    }
+}
+
+// MARK: - Document card
+
+private struct DocumentCard: View {
+    let document: KnowledgeDocument
+    let onSend: () -> Void
+    let onExport: () -> Void
+    let onDelete: () -> Void
+
+    private var tint: Color {
+        if document.type.contains("合同") || document.type.contains("协议") {
+            return Theme.amber
+        }
+        if document.type.contains("意见") || document.type.contains("法律") {
+            return Theme.purple
+        }
+        if document.type.contains("范本") {
+            return Theme.green
+        }
+        return Theme.accent
+    }
+
+    private var preview: String {
+        let compact = document.body
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return compact.isEmpty ? "（正文为空）" : compact
+    }
+
+    private var tags: [String] {
+        document.tags
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(tint.opacity(0.14))
+                    Image(systemName: "doc.text.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(tint)
+                }
+                .frame(width: 32, height: 32)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(document.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        Text(document.type)
+                            .font(.mono(8.5))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(tint.opacity(0.14)))
+                            .foregroundStyle(tint)
+                        Text(document.createdAt.formatted(date: .numeric, time: .omitted))
+                            .font(.mono(9))
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text(preview)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.secondary)
+                .lineSpacing(4)
+                .lineLimit(4)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 58, alignment: .topLeading)
+
+            if !tags.isEmpty {
+                HStack(spacing: 5) {
+                    ForEach(tags.prefix(4), id: \.self) { tag in
+                        TagChip(text: tag, tint: Theme.purple)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+
+            Rectangle()
+                .fill(Theme.border.opacity(0.75))
+                .frame(height: 1)
+
+            HStack(spacing: 6) {
+                Button("发送", action: onSend)
+                    .buttonStyle(CompactActionButtonStyle(tint: Theme.accent, emphasized: true))
+                Button("PDF", action: onExport)
+                    .buttonStyle(CompactActionButtonStyle(tint: Theme.secondary))
+                Spacer()
+                Button("删除", action: onDelete)
+                    .buttonStyle(CompactActionButtonStyle(tint: Theme.red))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(Theme.panel)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(Theme.border, lineWidth: 1)
+        )
+        .cardHover()
+    }
+}
+
+// MARK: - Law result card
+
+private struct LawArticleCard: View {
+    let article: LegalArticle
+    let onCopy: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(article.lawName)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(2)
+                    Text(article.articleNo)
+                        .font(.mono(9))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(Theme.teal.opacity(0.14)))
+                        .foregroundStyle(Theme.teal)
+                }
+                Spacer(minLength: 0)
+                Button("复制", action: onCopy)
+                    .buttonStyle(CompactActionButtonStyle(tint: Theme.teal))
+            }
+
+            Text(article.text)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.secondary)
+                .lineSpacing(4)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark.seal")
+                    .font(.system(size: 9))
+                Text(article.status.isEmpty ? "现行有效" : article.status)
+                    .font(.mono(8.5))
+                Spacer()
+            }
+            .foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(13)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(Theme.panel)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(Theme.border, lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - Generation run card
+
+private struct GenerationRunCard: View {
+    let run: GenerationRun
+    let onOpen: () -> Void
+
+    private var preview: String {
+        let compact = run.output
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return compact.isEmpty ? "（无输出内容）" : compact
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Theme.accent.opacity(0.14))
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                }
+                .frame(width: 32, height: 32)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(run.recipeName)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text(run.createdAt.formatted(date: .abbreviated, time: .shortened))
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 0)
+                Button("查看", action: onOpen)
+                    .buttonStyle(CompactActionButtonStyle(tint: Theme.accent, emphasized: true))
+            }
+
+            Text(preview)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.secondary)
+                .lineSpacing(4)
+                .lineLimit(4)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 58, alignment: .topLeading)
+
+            Rectangle()
+                .fill(Theme.border.opacity(0.75))
+                .frame(height: 1)
+
+            HStack(spacing: 6) {
+                Image(systemName: "cpu")
+                    .font(.system(size: 9))
+                Text(run.model)
+                    .font(.mono(8.5))
+                    .lineLimit(1)
+                Spacer()
+                if !run.status.isEmpty {
+                    Text(run.status)
+                        .font(.mono(8.5))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(Theme.panelAlt))
+                        .foregroundStyle(Theme.secondary)
+                }
+            }
+            .foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(Theme.panel)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(Theme.border, lineWidth: 1)
+        )
+        .cardHover()
+    }
+}
+
+// MARK: - Recipe card
 
 struct RecipeCard: View {
     let recipe: Recipe
     @EnvironmentObject var app: AppState
+    @State private var hovering = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top) {
+            HStack(alignment: .top, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Theme.red.opacity(0.13))
+                    Image(systemName: "square.stack.3d.up.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.red)
+                }
+                .frame(width: 32, height: 32)
+
                 VStack(alignment: .leading, spacing: 3) {
                     Text(recipe.name)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(Theme.text)
+                        .lineLimit(1)
                     Text("\(recipe.scenario) · v\(recipe.version) · \(recipe.variables.count) 个变量")
                         .font(.mono(9))
                         .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
                 }
-                Spacer()
-                Image(systemName: "doc.text.fill")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Theme.accent)
+                Spacer(minLength: 0)
             }
 
             Text(recipe.prompt)
-                .font(.system(size: 11))
+                .font(.system(size: 11.5))
                 .foregroundStyle(Theme.secondary)
-                .lineSpacing(3)
+                .lineSpacing(4)
                 .lineLimit(3)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .topLeading)
 
-            HStack(spacing: 5) {
-                ForEach(recipe.checklist.prefix(3), id: \.self) { item in
-                    TagChip(text: item, tint: Theme.green)
+            if !recipe.checklist.isEmpty {
+                HStack(spacing: 5) {
+                    ForEach(recipe.checklist.prefix(3), id: \.self) { item in
+                        TagChip(text: item, tint: Theme.green)
+                    }
+                    Spacer(minLength: 0)
                 }
             }
 
-            HStack {
+            Rectangle()
+                .fill(Theme.border.opacity(0.75))
+                .frame(height: 1)
+
+            HStack(spacing: 8) {
+                Text("\(recipe.checklist.count) 项质检")
+                    .font(.mono(8.5))
+                    .foregroundStyle(Theme.muted)
                 Spacer()
                 Button("运行配方") { app.runRecipe = recipe }
-                    .buttonStyle(PrimaryButtonStyle())
+                    .buttonStyle(CompactActionButtonStyle(tint: Theme.accent, emphasized: true))
             }
         }
-        .panel(padding: 14)
-        .cardHover()
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(Theme.panel)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(hovering ? Theme.accent.opacity(0.36) : Theme.border, lineWidth: 1)
+        )
+        .onHover { hovering = $0 }
+    }
+}
+
+// MARK: - Compact buttons
+
+private struct CompactActionButtonStyle: ButtonStyle {
+    var tint: Color
+    var emphasized: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 10.5, weight: emphasized ? .semibold : .medium))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(
+                        emphasized
+                            ? tint.opacity(configuration.isPressed ? 0.92 : 0.82)
+                            : tint.opacity(configuration.isPressed ? 0.22 : 0.12)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(emphasized ? Color.clear : tint.opacity(0.24), lineWidth: 1)
+            )
+            .foregroundStyle(emphasized ? Theme.onAccent : tint)
     }
 }

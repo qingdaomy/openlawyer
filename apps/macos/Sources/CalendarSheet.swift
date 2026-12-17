@@ -155,7 +155,7 @@ struct DesktopCalendarView: View {
                 HStack(spacing: 3) {
                     ForEach(Array(dayEvents.prefix(3))) { event in
                         Circle()
-                            .fill(selected ? Color(hex: 0x0B0D12) : eventTint(event.kind))
+                            .fill(selected ? Theme.onAccent : eventTint(event.kind))
                             .frame(width: 4, height: 4)
                     }
                 }
@@ -168,7 +168,7 @@ struct DesktopCalendarView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(selected ? Theme.accent : (today ? Theme.panelAlt : Color.clear))
             )
-            .foregroundStyle(selected ? Color(hex: 0x0B0D12) : Theme.text)
+            .foregroundStyle(selected ? Theme.onAccent : Theme.text)
             .overlay(alignment: .bottomLeading) {
                 if !selected && !dayEvents.isEmpty {
                     Rectangle()
@@ -238,7 +238,7 @@ struct DesktopCalendarView: View {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .fill(selected ? Theme.accent : Theme.panelAlt)
                         )
-                        .foregroundStyle(selected ? Color(hex: 0x0B0D12) : Theme.secondary)
+                        .foregroundStyle(selected ? Theme.onAccent : Theme.secondary)
                     }
                     .buttonStyle(.plain)
                 }

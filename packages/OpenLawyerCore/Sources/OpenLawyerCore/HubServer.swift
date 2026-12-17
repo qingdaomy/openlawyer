@@ -794,16 +794,18 @@ public final class HubServer {
             let thread = body.threadId ?? "group"
             let userMessageId = body.messageId.flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
             let taskId = body.taskId.flatMap { $0.isEmpty ? nil : $0 } ?? userMessageId
+            let skillUse = body.imageBase64 == nil ? LegalSkillCodec.decode(body.text) : nil
+            let displayText = skillUse?.displayText ?? body.text
             let userMessage = ChatMessage(
                 id: userMessageId,
                 role: "user",
-                text: body.text,
+                text: displayText,
                 threadId: thread,
                 taskId: taskId
             )
             try? store.appendMessage(userMessage)
             let scopedRequest = ChatRequest(
-                text: body.text,
+                text: displayText,
                 messageId: userMessageId,
                 imageBase64: body.imageBase64,
                 mimeType: body.mimeType,
@@ -813,9 +815,9 @@ public final class HubServer {
                 taskId: taskId
             )
             if let contactId = body.contactId, !contactId.isEmpty {
-                let firstLine = body.text
+                let firstLine = displayText
                     .components(separatedBy: .newlines)
-                    .first ?? body.text
+                    .first ?? displayText
                 try? store.addActivity(ClientActivity(
                     contactId: contactId,
                     kind: "note",
@@ -824,7 +826,7 @@ public final class HubServer {
                 ))
             }
 
-            if let outcome = WorkbenchActions.handle(text: body.text, store: store) {
+            if skillUse == nil, let outcome = WorkbenchActions.handle(text: body.text, store: store) {
                 let replyMessage = ChatMessage(
                     role: "assistant",
                     assistantId: outcome.assistantId,
@@ -841,7 +843,7 @@ public final class HubServer {
                 return
             }
 
-            if let messageHandler {
+            if skillUse == nil, let messageHandler {
                 let beforeIDs = Set(((try? store.messages()) ?? [])
                     .filter { $0.role == "assistant" && $0.taskId == taskId }
                     .map(\.id))
@@ -882,12 +884,16 @@ public final class HubServer {
                     in: threadMessages,
                     excludingMessageId: userMessage.id
                 )
+                let skillContext = skillUse.flatMap {
+                    LegalSkillLibrary.promptContext(kind: $0.kind, id: $0.id)
+                }
                 let (assistant, reply) = await orchestrator.respond(
-                    to: body.text,
+                    to: skillUse?.promptText ?? body.text,
                     history: history,
                     imageBase64: body.imageBase64,
                     mimeType: body.mimeType ?? "image/jpeg",
-                    preferredAssistantId: body.assistantId
+                    preferredAssistantId: skillUse != nil ? "document" : body.assistantId,
+                    skillContext: skillContext
                 )
                 let replyMessage = ChatMessage(
                     role: "assistant",

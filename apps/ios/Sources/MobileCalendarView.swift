@@ -133,7 +133,7 @@ struct MobileCalendarView: View {
                 Text("\(calendar.component(.day, from: date))")
                     .font(.system(size: 12, weight: selected ? .semibold : .regular))
                 Circle()
-                    .fill(selected ? Color(hex: 0x0B0D12) : (hasEvent ? tint : Color.clear))
+                    .fill(selected ? MTheme.onAccent : (hasEvent ? tint : Color.clear))
                     .frame(width: 4, height: 4)
             }
             .frame(maxWidth: .infinity)
@@ -142,7 +142,7 @@ struct MobileCalendarView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(selected ? MTheme.accent : (today ? MTheme.panelAlt : Color.clear))
             )
-            .foregroundStyle(selected ? Color(hex: 0x0B0D12) : MTheme.text)
+            .foregroundStyle(selected ? MTheme.onAccent : MTheme.text)
         }
         .buttonStyle(.plain)
     }
@@ -203,7 +203,7 @@ struct MobileCalendarView: View {
                             RoundedRectangle(cornerRadius: 9, style: .continuous)
                                 .fill(selected ? MTheme.accent : MTheme.panelAlt)
                         )
-                        .foregroundStyle(selected ? Color(hex: 0x0B0D12) : MTheme.secondary)
+                        .foregroundStyle(selected ? MTheme.onAccent : MTheme.secondary)
                     }
                     .buttonStyle(.plain)
                 }

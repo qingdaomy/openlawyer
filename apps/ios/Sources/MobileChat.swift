@@ -9,6 +9,8 @@ struct MobileChat: View {
     var isGroup: Bool = false
     @EnvironmentObject var state: MobileState
     @State private var input = ""
+    @State private var activeSkill: MobileState.ChatComposerSeed?
+    @State private var skillTaskId: String?
     @State private var selectedMessage: ChatMessage?
     @State private var selectedImage: PhotosPickerItem?
     @State private var imageData: Data?
@@ -56,6 +58,14 @@ struct MobileChat: View {
         .background(MTheme.bg)
         .navigationTitle(isGroup ? "群聊 · 总控" : assistant.name)
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { consumeChatSeed() }
+        .onChange(of: state.chatSeed?.id) { _, _ in consumeChatSeed() }
+        .onChange(of: state.chatThread) { _, newValue in
+            if let skill = activeSkill, skill.threadId != newValue {
+                activeSkill = nil
+                skillTaskId = nil
+            }
+        }
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             if isGroup {
@@ -336,6 +346,41 @@ struct MobileChat: View {
                 }
             }
 
+            if let skill = activeSkill {
+                HStack(spacing: 7) {
+                    Image(systemName: skill.skillKind == "expert" ? "person.crop.rectangle.stack.fill" : "sparkles")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(MTheme.accent)
+                    Text("正在使用\(skill.skillKind == "expert" ? "专家" : "技能")：\(skill.skillName)")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(MTheme.text)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button {
+                        activeSkill = nil
+                        skillTaskId = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(MTheme.secondary)
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(MTheme.panelAlt))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(MTheme.accent.opacity(0.10))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(MTheme.accent.opacity(0.24), lineWidth: 1)
+                )
+                .padding(.horizontal, 14)
+            }
+
             if let imagePreview {
                 HStack(spacing: 8) {
                     Image(uiImage: imagePreview)
@@ -372,7 +417,7 @@ struct MobileChat: View {
                     }
                 }
 
-                TextField("告诉\(assistant.name)你要做什么…", text: $input, axis: .vertical)
+                TextField(composerPlaceholder, text: $input, axis: .vertical)
                     .lineLimit(1...4)
                     .font(.system(size: 12.5))
                     .foregroundStyle(MTheme.text)
@@ -388,28 +433,64 @@ struct MobileChat: View {
                     )
 
                 Button {
-                    let text = input
-                    let image = imageData
-                    input = ""
-                    imageData = nil
-                    imagePreview = nil
-                    selectedImage = nil
-                    state.send(text, imageData: image)
+                    sendComposer()
                 } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Color(hex: 0x0B0D12))
+                        .foregroundStyle(MTheme.onAccent)
                         .frame(width: 34, height: 34)
                         .background(Circle().fill(MTheme.accent))
                 }
-                .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty && imageData == nil)
-                .opacity((input.trimmingCharacters(in: .whitespaces).isEmpty && imageData == nil) ? 0.45 : 1)
+                .disabled(!canSend)
+                .opacity(canSend ? 1 : 0.45)
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 8)
         }
         .padding(.top, 6)
         .background(MTheme.bg)
+    }
+
+    private var canSend: Bool {
+        !input.trimmingCharacters(in: .whitespaces).isEmpty || imageData != nil || activeSkill != nil
+    }
+
+    private var composerPlaceholder: String {
+        if let skill = activeSkill {
+            return "描述你要「\(skill.skillName)」处理的具体需求…"
+        }
+        return "告诉\(assistant.name)你要做什么…"
+    }
+
+    private func consumeChatSeed() {
+        guard let seed = state.chatSeed, seed.threadId == state.chatThread else { return }
+        state.chatSeed = nil
+        activeSkill = seed
+        skillTaskId = UUID().uuidString
+    }
+
+    private func sendComposer() {
+        let text = input
+        let image = imageData
+        input = ""
+        imageData = nil
+        imagePreview = nil
+        selectedImage = nil
+        guard let skill = activeSkill, image == nil else {
+            activeSkill = nil
+            skillTaskId = nil
+            state.send(text, imageData: image)
+            return
+        }
+        let taskId = skillTaskId ?? UUID().uuidString
+        skillTaskId = taskId
+        let encoded = LegalSkillCodec.encode(
+            kind: skill.skillKind,
+            id: skill.skillId,
+            name: skill.skillName,
+            task: text
+        )
+        state.send(encoded, imageData: nil, taskId: taskId)
     }
 }
 

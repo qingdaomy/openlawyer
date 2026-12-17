@@ -1,0 +1,245 @@
+import Foundation
+
+// MARK: - Models
+
+public struct LegalSkill: Identifiable, Codable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let category: String
+    public let categoryName: String
+    public let summary: String
+    public let description: String
+    public let body: String
+    public let scripts: [String]
+    public let references: [String]
+    public let hasEvals: Bool
+    /// Per-skill attribution for supplemental open-source skills. Nil means the
+    /// primary bundled catalog source (Decikingship/legal-agent-skills).
+    public let source: LegalSkillSource?
+
+    public var searchText: String {
+        [id, name, categoryName, summary, description, body].joined(separator: "\n").lowercased()
+    }
+}
+
+public struct LegalExpert: Identifiable, Codable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let category: String
+    public let categoryName: String
+    public let summary: String
+    public let description: String
+    public let body: String
+    public let skillIds: [String]
+    public let skillNames: [String]
+
+    public var searchText: String {
+        ([id, name, categoryName, summary, description, body] + skillIds + skillNames)
+            .joined(separator: "\n").lowercased()
+    }
+}
+
+public struct LegalSkillSource: Codable, Hashable, Sendable {
+    public let name: String
+    public let url: String
+    public let commit: String
+    public let commitDate: String
+    public let license: String
+    public let copyright: String
+}
+
+public struct LegalSkillCatalog: Codable, Sendable {
+    public let version: Int
+    public let source: LegalSkillSource
+    public let skills: [LegalSkill]
+    public let experts: [LegalExpert]
+}
+
+// MARK: - Library
+
+/// 内置的 Decikingship/legal-agent-skills 技能与专家目录（MIT）。
+/// 由 tools/legal-skills/build_catalog.py 生成并作为 SPM 资源随 Core 打包，
+/// Mac 与 iOS 都从本地读取，不依赖网络或外部 API。
+public enum LegalSkillLibrary {
+    public static let catalog: LegalSkillCatalog = loadCatalog()
+
+    public static var skills: [LegalSkill] { catalog.skills }
+    public static var experts: [LegalExpert] { catalog.experts }
+    public static var source: LegalSkillSource { catalog.source }
+
+    /// 技能/专家详情页来源归属：补充技能使用自身仓库来源，其余回退主目录来源。
+    public static func source(for skill: LegalSkill) -> LegalSkillSource {
+        skill.source ?? catalog.source
+    }
+
+    public static func source(for expert: LegalExpert) -> LegalSkillSource {
+        catalog.source
+    }
+
+    public static var supplementalSkillCount: Int {
+        catalog.skills.filter { $0.source != nil }.count
+    }
+
+    public static func skill(id: String) -> LegalSkill? {
+        catalog.skills.first { $0.id == id }
+    }
+
+    public static func expert(id: String) -> LegalExpert? {
+        catalog.experts.first { $0.id == id }
+    }
+
+    public static func skills(category: String?) -> [LegalSkill] {
+        guard let category, !category.isEmpty else { return catalog.skills }
+        return catalog.skills.filter { $0.category == category }
+    }
+
+    public static func experts(category: String?) -> [LegalExpert] {
+        guard let category, !category.isEmpty else { return catalog.experts }
+        return catalog.experts.filter { $0.category == category }
+    }
+
+    public static func searchSkills(_ query: String, category: String? = nil) -> [LegalSkill] {
+        let pool = skills(category: category)
+        let tokens = searchTokens(query)
+        guard !tokens.isEmpty else { return pool }
+        return pool.filter { skill in
+            let haystack = skill.searchText
+            return tokens.allSatisfy { haystack.contains($0) }
+        }
+    }
+
+    public static func searchExperts(_ query: String, category: String? = nil) -> [LegalExpert] {
+        let pool = experts(category: category)
+        let tokens = searchTokens(query)
+        guard !tokens.isEmpty else { return pool }
+        return pool.filter { expert in
+            let haystack = expert.searchText
+            return tokens.allSatisfy { haystack.contains($0) }
+        }
+    }
+
+    public static func linkedSkills(for expert: LegalExpert) -> [LegalSkill] {
+        expert.skillIds.compactMap { skill(id: $0) }
+    }
+
+    /// 注入模型的技能/专家规范。技能全文用于对话执行；专家附带其所引用技能的名称与摘要。
+    public static func promptContext(kind: String, id: String) -> String? {
+        let guardrail = "如果规范要求调用外部法律检索接口、数据库或本地脚本，而当前环境无法实际执行，不得虚构执行结果、法条或案例；改为明确列出待核验、待调取的内容与需律师确认的事实。"
+
+        if kind == "skill", let skill = skill(id: id) {
+            return """
+            当前启用法律工作技能「\(skill.name)」（\(skill.id)）。请严格按下面的技能规范执行。
+            \(guardrail)
+
+            --- 技能规范开始 ---
+            \(skill.body)
+            --- 技能规范结束 ---
+            """
+        }
+
+        if kind == "expert", let expert = expert(id: id) {
+            let linked = linkedSkills(for: expert)
+            let skillLines = linked.map { "- \($0.name)（\($0.id)）：\($0.summary)" }.joined(separator: "\n")
+            return """
+            当前启用专家工作流「\(expert.name)」（\(expert.id)）。请按下面的专家规范组织工作步骤、交付物与质量门禁。
+            \(guardrail)
+
+            --- 专家规范开始 ---
+            \(expert.body)
+            --- 专家规范结束 ---
+
+            专家引用的技能（如需展开某项技能的具体规则，可向律师说明）：
+            \(skillLines.isEmpty ? "（无）" : skillLines)
+            """
+        }
+        return nil
+    }
+
+    private static func searchTokens(_ query: String) -> [String] {
+        query.lowercased()
+            .split(whereSeparator: { $0.isWhitespace || $0 == "，" || $0 == "," || $0 == "、" })
+            .map(String.init)
+            .filter { !$0.isEmpty }
+    }
+
+    private static func loadCatalog() -> LegalSkillCatalog {
+        let empty = LegalSkillCatalog(
+            version: 1,
+            source: LegalSkillSource(
+                name: "Decikingship/legal-agent-skills",
+                url: "https://github.com/Decikingship/legal-agent-skills",
+                commit: "",
+                commitDate: "",
+                license: "MIT",
+                copyright: "Copyright (c) 2026 John He (Decikingship)"
+            ),
+            skills: [],
+            experts: []
+        )
+        guard let url = Bundle.module.url(forResource: "legal-skills-catalog", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(LegalSkillCatalog.self, from: data) else {
+            return empty
+        }
+        return decoded
+    }
+}
+
+// MARK: - Chat invocation codec
+
+/// 用户消息协议：在对话输入框里携带技能/专家调用指令。
+/// 首行格式：`【使用技能】skill:<id>:<name>` 或 `【使用技能】expert:<id>:<name>`，
+/// 其余内容为律师的具体需求。
+public struct LegalSkillInvocation: Equatable, Sendable {
+    public let kind: String
+    public let id: String
+    public let name: String
+    public let task: String
+
+    public init(kind: String, id: String, name: String, task: String) {
+        self.kind = kind
+        self.id = id
+        self.name = name
+        self.task = task
+    }
+
+    public var kindLabel: String { kind == "expert" ? "专家" : "技能" }
+
+    public var displayText: String {
+        let trimmedTask = task.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedTask.isEmpty {
+            return "用\(kindLabel)「\(name)」处理"
+        }
+        return "用\(kindLabel)「\(name)」：\(trimmedTask)"
+    }
+
+    public var promptText: String {
+        let trimmedTask = task.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedTask.isEmpty {
+            return "请按「\(name)」的规范处理，并先向我确认开始前需要提供的材料和事实。"
+        }
+        return trimmedTask
+    }
+}
+
+public enum LegalSkillCodec {
+    public static let marker = "【使用技能】"
+
+    public static func encode(kind: String, id: String, name: String, task: String = "") -> String {
+        "\(marker)\(kind):\(id):\(name)\n\(task)"
+    }
+
+    public static func decode(_ text: String) -> LegalSkillInvocation? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix(marker) else { return nil }
+        let rest = trimmed.dropFirst(marker.count)
+        let parts = rest.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+        let header = String(parts.first ?? "")
+        let fields = header.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+        guard fields.count == 3, fields[0] == "skill" || fields[0] == "expert" else { return nil }
+        let task = parts.count > 1
+            ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+        return LegalSkillInvocation(kind: fields[0], id: fields[1], name: fields[2], task: task)
+    }
+}

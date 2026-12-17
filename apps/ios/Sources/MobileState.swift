@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import OpenLawyerCore
 
 enum MobileTab: Hashable {
@@ -20,6 +21,7 @@ final class MobileState: ObservableObject {
     @Published var brief: Brief?
     @Published var messages: [ChatMessage] = []
     @Published var settings: AppSettings = .default
+    @Published var appearance: AppAppearance = AppearanceStore.load()
     @Published var pendingTasks: [String: String] = [:]
     var isThinking: Bool { !pendingTasks.isEmpty }
     func isThinking(in thread: String) -> Bool {
@@ -49,6 +51,16 @@ final class MobileState: ObservableObject {
     @Published var socialMetrics: SocialMetricsPayload?
     @Published var unreadThreads: Set<String> = []
     @Published var deliverables: [DeliverableItem] = []
+    @Published var chatSeed: ChatComposerSeed?
+    @Published var openDocumentChat = false
+
+    struct ChatComposerSeed: Identifiable, Equatable {
+        let id = UUID()
+        let threadId: String
+        let skillKind: String
+        let skillId: String
+        let skillName: String
+    }
     private var knownMessageIDs: Set<String> = []
     private var didLoadMessages = false
 
@@ -134,6 +146,17 @@ final class MobileState: ObservableObject {
         unreadThreads.remove(threadId)
     }
 
+    /// 从知识库携带技能/专家进入小文对话；与 Mac 端一致，点击“在对话中使用”后直接聚焦输入。
+    func useLegalSkill(kind: String, id: String, name: String) {
+        let document = assistants.first { $0.roleKey == "document" }
+        let thread = document?.id ?? "document"
+        chatThread = thread
+        unreadThreads.remove(thread)
+        chatSeed = ChatComposerSeed(threadId: thread, skillKind: kind, skillId: id, skillName: name)
+        openDocumentChat = true
+        tab = .chat
+    }
+
     var lastWork: (assistant: Assistant?, message: ChatMessage)? {
         guard let message = messages.last(where: { $0.role == "assistant" }) else { return nil }
         return (assistants.first { $0.id == message.assistantId }, message)
@@ -168,7 +191,13 @@ final class MobileState: ObservableObject {
         guard !trimmed.isEmpty || imageData != nil else { return }
 
         let prompt = trimmed.isEmpty ? "请看这张图片" : trimmed
-        let display = imageData == nil ? prompt : "\(prompt) [图片]"
+        let skillUse = imageData == nil ? LegalSkillCodec.decode(prompt) : nil
+        let display: String
+        if let skillUse {
+            display = skillUse.displayText
+        } else {
+            display = imageData == nil ? prompt : "\(prompt) [图片]"
+        }
         let base64 = imageData?.base64EncodedString()
         let mime = "image/jpeg"
         let thread = chatThread
@@ -246,12 +275,16 @@ final class MobileState: ObservableObject {
                 in: self.messages.filter { $0.threadId == thread },
                 excludingMessageId: messageId
             )
+            let skillContext = skillUse.flatMap {
+                LegalSkillLibrary.promptContext(kind: $0.kind, id: $0.id)
+            }
             let (assistant, reply) = await orchestrator.respond(
-                to: prompt,
+                to: skillUse?.promptText ?? prompt,
                 history: history,
                 imageBase64: base64,
                 mimeType: mime,
-                preferredAssistantId: thread == "group" ? nil : thread
+                preferredAssistantId: skillUse != nil ? "document" : (thread == "group" ? nil : thread),
+                skillContext: skillContext
             )
             let message = ChatMessage(
                 role: "assistant",
@@ -458,6 +491,27 @@ final class MobileState: ObservableObject {
         updated.trustLevel = level
         try? store.updateAssistant(updated)
         reload()
+    }
+
+    func setAppearance(_ value: AppAppearance) {
+        appearance = value
+        AppearanceStore.save(value)
+        applyAppearance()
+    }
+
+    func applyAppearance() {
+        let style: UIUserInterfaceStyle
+        switch appearance {
+        case .system: style = .unspecified
+        case .light: style = .light
+        case .dark: style = .dark
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                window.overrideUserInterfaceStyle = style
+            }
+        }
     }
 
     func saveSettings() {

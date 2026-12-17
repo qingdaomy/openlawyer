@@ -13,6 +13,7 @@ struct LegalArticle: Identifiable, Hashable {
 enum LegalKnowledge {
     private static let queue = DispatchQueue(label: "com.openlawyer.legal-kb")
     private static var cached: Database?
+    private static var cachedStats: (laws: Int, articles: Int)?
 
     static var supportPath: String {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -44,6 +45,17 @@ enum LegalKnowledge {
     static func ensureInstalled() {
         queue.async {
             _ = database()
+        }
+    }
+
+    static func stats() -> (laws: Int, articles: Int) {
+        queue.sync {
+            if let cachedStats { return cachedStats }
+            guard let db = database() else { return (0, 0) }
+            let laws = (try? db.scalar("SELECT COUNT(DISTINCT law_name) FROM articles")) ?? 0
+            let articles = (try? db.scalar("SELECT COUNT(*) FROM articles")) ?? 0
+            cachedStats = (laws, articles)
+            return (laws, articles)
         }
     }
 

@@ -61,6 +61,7 @@ final class AppState: ObservableObject {
     @Published var runs: [GenerationRun] = []
     @Published var messages: [ChatMessage] = []
     @Published var settings: AppSettings = .default
+    @Published var appearance: AppAppearance = AppearanceStore.load()
     @Published var brief: Brief?
 
     @Published var selectedContactID: String?
@@ -80,7 +81,31 @@ final class AppState: ObservableObject {
     }
     @Published var toast: String?
     @Published var contentDraft = ""
+    @Published var chatSeed: ChatComposerSeed?
     @Published var modelTestResult = ""
+
+    struct ChatComposerSeed: Identifiable, Equatable {
+        let id = UUID()
+        let threadId: String
+        let text: String
+        let skillKind: String?
+        let skillId: String?
+        let skillName: String?
+
+        init(
+            threadId: String,
+            text: String = "",
+            skillKind: String? = nil,
+            skillId: String? = nil,
+            skillName: String? = nil
+        ) {
+            self.threadId = threadId
+            self.text = text
+            self.skillKind = skillKind
+            self.skillId = skillId
+            self.skillName = skillName
+        }
+    }
 
     @Published var lastOutput = ""
     @Published var lastOutputTitle = ""
@@ -111,6 +136,8 @@ final class AppState: ObservableObject {
     @Published var unreadThreads: Set<String> = []
     private var knownMessageIDs: Set<String> = []
     private var didLoadMessages = false
+    /// taskId -> "kind:id:name"，用于同一任务内的后续追问继续沿用技能/专家规范。
+    private var taskSkillBindings: [String: String] = [:]
 
     let store: Store
     let orchestrator: Orchestrator
@@ -146,6 +173,10 @@ final class AppState: ObservableObject {
         if let data = UserDefaults.standard.data(forKey: "openlawyer.workflows"),
            let saved = try? JSONDecoder().decode([WorkflowTask].self, from: data) {
             workflows = saved
+        }
+        if let data = UserDefaults.standard.data(forKey: "openlawyer.task_skill_bindings"),
+           let saved = try? JSONDecoder().decode([String: String].self, from: data) {
+            taskSkillBindings = saved
         }
         deliverables = (try? loadedStore.deliverables()) ?? []
         if deliverables.isEmpty,
@@ -702,8 +733,11 @@ final class AppState: ObservableObject {
 
         let prompt = trimmed.isEmpty ? "请看这张图片" : trimmed
         let recipe = imageData == nil ? ContractRecipeCodec.decode(from: prompt) : nil
+        let skillUse = imageData == nil ? LegalSkillCodec.decode(prompt) : nil
         let display: String
-        if let recipe {
+        if let skillUse {
+            display = skillUse.displayText
+        } else if let recipe {
             let note = recipe.instruction.isEmpty ? "" : " · \(recipe.instruction.prefix(80))"
             display = "【合同配方】\(recipe.template.name)\(note)"
         } else {
@@ -733,6 +767,13 @@ final class AppState: ObservableObject {
             try? store.appendMessage(userMessage)
         }
         beginTask(taskId, thread: thread)
+
+        if let skillUse {
+            taskSkillBindings[taskId] = "\(skillUse.kind):\(skillUse.id):\(skillUse.name)"
+            persistTaskSkillBindings()
+            answerWithLegalSkill(skillUse, thread: thread, taskId: taskId, excludingMessageId: userMessageId)
+            return
+        }
 
         if handleBrandingResponse(trimmed, thread: thread, taskId: taskId) {
             return
@@ -788,7 +829,8 @@ final class AppState: ObservableObject {
                 history: history,
                 imageBase64: base64,
                 mimeType: "image/jpeg",
-                preferredAssistantId: preferred
+                preferredAssistantId: preferred,
+                skillContext: self.skillDirective(for: taskId)
             )
             let replyMessage = ChatMessage(
                 role: "assistant",
@@ -801,6 +843,66 @@ final class AppState: ObservableObject {
             self.endTask(taskId)
             self.selectedAssistantID = assistant.id
         }
+    }
+
+    private func answerWithLegalSkill(
+        _ invocation: LegalSkillInvocation,
+        thread: String,
+        taskId: String,
+        excludingMessageId: String
+    ) {
+        Task {
+            let preferred = thread == "group" ? "document" : thread
+            let history = ChatTaskResolver.history(
+                for: taskId,
+                in: self.messages.filter { $0.threadId == thread },
+                excludingMessageId: excludingMessageId
+            )
+            let (assistant, reply) = await orchestrator.respond(
+                to: invocation.promptText,
+                history: history,
+                preferredAssistantId: preferred,
+                skillContext: LegalSkillLibrary.promptContext(kind: invocation.kind, id: invocation.id)
+            )
+            let replyMessage = ChatMessage(
+                role: "assistant",
+                assistantId: assistant.id,
+                text: reply,
+                threadId: thread,
+                taskId: taskId
+            )
+            self.appendAssistantMessage(replyMessage)
+            self.endTask(taskId)
+            self.selectedAssistantID = assistant.id
+        }
+    }
+
+    /// 在知识库中点击“在对话中使用”：带着技能/专家进入文书助理对话并聚焦输入框。
+    func useLegalSkill(kind: String, id: String, name: String) {
+        let thread = "document"
+        chatThread = thread
+        section = .chat
+        unreadThreads.remove(thread)
+        chatSeed = ChatComposerSeed(
+            threadId: thread,
+            text: "",
+            skillKind: kind,
+            skillId: id,
+            skillName: name
+        )
+    }
+
+    private func persistTaskSkillBindings() {
+        if let data = try? JSONEncoder().encode(taskSkillBindings) {
+            UserDefaults.standard.set(data, forKey: "openlawyer.task_skill_bindings")
+        }
+    }
+
+    private func skillDirective(for taskId: String) -> String? {
+        guard let binding = taskSkillBindings[taskId] else { return nil }
+        let parts = binding.split(separator: ":", maxSplits: 2).map(String.init)
+        guard parts.count == 3 else { return nil }
+        return LegalSkillLibrary.promptContext(kind: parts[0], id: parts[1])
     }
 
     private func callMCPCover(prompt: String) async -> URL? {
@@ -2277,6 +2379,16 @@ final class AppState: ObservableObject {
     }
 
     // MARK: - Settings
+
+    func setAppearance(_ value: AppAppearance) {
+        appearance = value
+        AppearanceStore.save(value)
+        applyAppearance()
+    }
+
+    func applyAppearance() {
+        NSApp.appearance = appearance.nsAppearance
+    }
 
     func saveSettings() {
         settings.practiceAreas = Array(PracticeAreaStore.load()).sorted()

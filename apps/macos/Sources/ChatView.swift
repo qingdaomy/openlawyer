@@ -11,6 +11,7 @@ struct ChatView: View {
     @State private var viewerImage: NSImage?
     @State private var viewerTitle: String = ""
     @State private var mentionQuery: String?
+    @State private var activeSkill: AppState.ChatComposerSeed?
     @FocusState private var inputFocused: Bool
 
     private var activeTask: ChatTaskSnapshot? {
@@ -43,6 +44,13 @@ struct ChatView: View {
                     self.viewerImage = nil
                 }
                 .zIndex(10)
+            }
+        }
+        .onAppear { consumeChatSeed() }
+        .onChange(of: app.chatSeed?.id) { _, _ in consumeChatSeed() }
+        .onChange(of: app.chatThread) { _, newValue in
+            if let skill = activeSkill, skill.threadId != newValue {
+                activeSkill = nil
             }
         }
     }
@@ -393,6 +401,40 @@ struct ChatView: View {
                 }
             }
 
+            if let skill = activeSkill {
+                HStack(spacing: 7) {
+                    Image(systemName: skill.skillKind == "expert" ? "person.crop.rectangle.stack.fill" : "sparkles")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                    Text("正在使用\(skill.skillKind == "expert" ? "专家" : "技能")：\(skill.skillName ?? "")")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Button {
+                        activeSkill = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Theme.secondary)
+                            .frame(width: 18, height: 18)
+                            .background(Circle().fill(Theme.panelAlt))
+                    }
+                    .buttonStyle(.plain)
+                    .help("退出当前技能")
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Theme.accent.opacity(0.10))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(Theme.accent.opacity(0.24), lineWidth: 1)
+                )
+                .padding(.horizontal, 22)
+            }
+
             HStack(spacing: 10) {
                 Button {
                     pickImage()
@@ -407,9 +449,7 @@ struct ChatView: View {
                 .help("添加图片")
 
                 TextField(
-                    app.chatThread == "group"
-                        ? "输入 @小媒 可指定助理，或直接说需求…"
-                        : "给 \(app.assistants.first { $0.id == app.chatThread }?.name ?? "助理") 发消息…",
+                    composerPlaceholder,
                     text: $input,
                     axis: .vertical
                 )
@@ -428,13 +468,13 @@ struct ChatView: View {
                 } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Color(hex: 0x0B0D12))
+                        .foregroundStyle(Theme.onAccent)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Theme.accent))
                 }
                 .buttonStyle(.plain)
-                .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && imageData == nil)
-                .opacity((input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && imageData == nil) ? 0.4 : 1)
+                .disabled(!canSend)
+                .opacity(canSend ? 1 : 0.4)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
@@ -453,14 +493,53 @@ struct ChatView: View {
         .background(Theme.bg)
     }
 
+    private var canSend: Bool {
+        !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || imageData != nil || activeSkill != nil
+    }
+
+    private var composerPlaceholder: String {
+        if let skill = activeSkill {
+            return "描述你要「\(skill.skillName ?? "这个技能")」处理的具体需求…"
+        }
+        return app.chatThread == "group"
+            ? "输入 @小媒 可指定助理，或直接说需求…"
+            : "给 \(app.assistants.first { $0.id == app.chatThread }?.name ?? "助理") 发消息…"
+    }
+
+    private func consumeChatSeed() {
+        guard let seed = app.chatSeed, seed.threadId == app.chatThread else { return }
+        app.chatSeed = nil
+        input = seed.text
+        if let kind = seed.skillKind, let id = seed.skillId, let name = seed.skillName {
+            activeSkill = AppState.ChatComposerSeed(
+                threadId: seed.threadId,
+                text: seed.text,
+                skillKind: kind,
+                skillId: id,
+                skillName: name
+            )
+        } else {
+            activeSkill = nil
+        }
+        inputFocused = true
+    }
+
     private func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || imageData != nil else { return }
+        let skill = activeSkill
+        guard !text.isEmpty || imageData != nil || skill != nil else { return }
         let image = imageData
         input = ""
         imageData = nil
         imagePreview = nil
-        app.send(text, imageData: image)
+        activeSkill = nil
+        if let skill, let kind = skill.skillKind, let id = skill.skillId, let name = skill.skillName {
+            // 专家/技能调用走结构化协议，气泡中展示友好的自然语言。
+            let encoded = LegalSkillCodec.encode(kind: kind, id: id, name: name, task: text)
+            app.send(encoded, imageData: image)
+        } else {
+            app.send(text, imageData: image)
+        }
     }
 
     private func quotedReplyPhrase(in text: String) -> String? {

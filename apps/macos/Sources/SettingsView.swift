@@ -34,6 +34,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 PageHeader(title: "设置", subtitle: "模型、自动化与数据都留在本机")
 
+                appearanceCard
                 profileCard
                 practiceCard
                 modelCard
@@ -68,6 +69,66 @@ struct SettingsView: View {
             PlatformBindSheet(target: platform)
                 .environmentObject(app)
                 .onDisappear { bindings = SocialBindingStore.all() }
+        }
+    }
+
+    private var appearanceCard: some View {
+        settingsCard(title: "外观", symbol: "circle.lefthalf.filled") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("选择工作台配色。更改立即生效，仅保存在这台设备，不影响其他设备。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.muted)
+
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 190), spacing: 8, alignment: .leading)],
+                    alignment: .leading,
+                    spacing: 8
+                ) {
+                    ForEach(AppAppearance.allCases) { option in
+                        let selected = app.appearance == option
+                        Button {
+                            app.setAppearance(option)
+                        } label: {
+                            HStack(alignment: .center, spacing: 10) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(selected ? Theme.accent.opacity(0.2) : Theme.panelAlt)
+                                    Image(systemName: option.symbol)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(selected ? Theme.accent : Theme.secondary)
+                                }
+                                .frame(width: 32, height: 32)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(option.title)
+                                        .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                                        .foregroundStyle(Theme.text)
+                                    Text(option.detail)
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(Theme.muted)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                }
+                                Spacer(minLength: 2)
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(selected ? Theme.accent : Theme.muted.opacity(0.55))
+                            }
+                            .padding(9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(selected ? Theme.accent.opacity(0.12) : Theme.panelAlt)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(selected ? Theme.accent.opacity(0.5) : Theme.border, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
         }
     }
 

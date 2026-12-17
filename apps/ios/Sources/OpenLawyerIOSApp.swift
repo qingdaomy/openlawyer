@@ -11,7 +11,9 @@ struct OpenLawyerIOSApp: App {
         WindowGroup {
             MobileRootView()
                 .environmentObject(state)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(state.appearance.colorScheme)
+                .onAppear { state.applyAppearance() }
+                .onChange(of: state.appearance) { _, _ in state.applyAppearance() }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
                     state.syncNow()
                 }

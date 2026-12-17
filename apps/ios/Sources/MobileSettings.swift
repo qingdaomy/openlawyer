@@ -16,6 +16,46 @@ struct MobileSettings: View {
                 }
                 .listRowBackground(MTheme.panel)
 
+                Section("外观") {
+                    ForEach(AppAppearance.allCases) { option in
+                        let selected = state.appearance == option
+                        Button {
+                            state.setAppearance(option)
+                        } label: {
+                            HStack(spacing: 11) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(selected ? MTheme.accent.opacity(0.18) : MTheme.panelAlt)
+                                    Image(systemName: option.symbol)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(selected ? MTheme.accent : MTheme.secondary)
+                                }
+                                .frame(width: 30, height: 30)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(option.title)
+                                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                                        .foregroundStyle(MTheme.text)
+                                    Text(option.detail)
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(MTheme.muted)
+                                        .multilineTextAlignment(.leading)
+                                }
+                                Spacer(minLength: 4)
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(selected ? MTheme.accent : MTheme.muted.opacity(0.55))
+                            }
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Text("外观仅保存在本机，更改立即生效。")
+                        .font(.system(size: 10))
+                        .foregroundStyle(MTheme.muted)
+                }
+                .listRowBackground(MTheme.panel)
+
                 Section("模型") {
                     TextField("接口地址", text: $state.settings.baseURL)
                         .textInputAutocapitalization(.never)

@@ -1,21 +1,51 @@
 import SwiftUI
+import UIKit
 import OpenLawyerCore
 
+private extension UIColor {
+    convenience init(themeHex hex: UInt32, alpha: CGFloat = 1) {
+        self.init(
+            red: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: alpha
+        )
+    }
+}
+
+private func adaptiveThemeColor(light: UInt32, dark: UInt32, alpha: CGFloat = 1) -> Color {
+    Color(uiColor: UIColor { traits in
+        UIColor(themeHex: traits.userInterfaceStyle == .dark ? dark : light, alpha: alpha)
+    })
+}
+
+extension AppAppearance {
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
 enum MTheme {
-    static let bg = Color(hex: 0x0C0D10)
-    static let panel = Color(hex: 0x15181E)
-    static let panelAlt = Color(hex: 0x1A1E26)
-    static let border = Color(hex: 0x242A34)
-    static let text = Color(hex: 0xE7EAF0)
-    static let secondary = Color(hex: 0x8D95A5)
-    static let muted = Color(hex: 0x5C6474)
-    static let accent = Color(hex: 0x8B9DFF)
-    static let accentSoft = Color(hex: 0x8B9DFF).opacity(0.14)
-    static let green = Color(hex: 0x6FD39A)
-    static let amber = Color(hex: 0xE3B341)
-    static let red = Color(hex: 0xF0736A)
-    static let teal = Color(hex: 0x5FC8C2)
-    static let purple = Color(hex: 0xB49BFF)
+    static let bg = adaptiveThemeColor(light: 0xF4F5F8, dark: 0x0C0D10)
+    static let panel = adaptiveThemeColor(light: 0xFFFFFF, dark: 0x15181E)
+    static let panelAlt = adaptiveThemeColor(light: 0xF1F3F7, dark: 0x1A1E26)
+    static let border = adaptiveThemeColor(light: 0xDDE2EA, dark: 0x242A34)
+    static let text = adaptiveThemeColor(light: 0x161A22, dark: 0xE7EAF0)
+    static let secondary = adaptiveThemeColor(light: 0x4E5A6B, dark: 0x8D95A5)
+    static let muted = adaptiveThemeColor(light: 0x6F7A8C, dark: 0x5C6474)
+    static let accent = adaptiveThemeColor(light: 0x4A5FD6, dark: 0x8B9DFF)
+    static let accentSoft = adaptiveThemeColor(light: 0x4A5FD6, dark: 0x8B9DFF, alpha: 0.14)
+    static let onAccent = adaptiveThemeColor(light: 0xFFFFFF, dark: 0x0B0D12)
+    static let codeBackground = adaptiveThemeColor(light: 0xF1F3F7, dark: 0x0A0C10)
+    static let green = adaptiveThemeColor(light: 0x1F8F5F, dark: 0x6FD39A)
+    static let amber = adaptiveThemeColor(light: 0xB37414, dark: 0xE3B341)
+    static let red = adaptiveThemeColor(light: 0xCF4038, dark: 0xF0736A)
+    static let teal = adaptiveThemeColor(light: 0x1A8A84, dark: 0x5FC8C2)
+    static let purple = adaptiveThemeColor(light: 0x7356CC, dark: 0xB49BFF)
 }
 
 extension Color {
