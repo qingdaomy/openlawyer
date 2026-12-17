@@ -35,6 +35,7 @@ struct SettingsView: View {
                 PageHeader(title: "设置", subtitle: "模型、自动化与数据都留在本机")
 
                 appearanceCard
+                fontSizeCard
                 profileCard
                 practiceCard
                 modelCard
@@ -76,7 +77,7 @@ struct SettingsView: View {
         settingsCard(title: "外观", symbol: "circle.lefthalf.filled") {
             VStack(alignment: .leading, spacing: 10) {
                 Text("选择工作台配色。更改立即生效，仅保存在这台设备，不影响其他设备。")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
 
                 LazyVGrid(
@@ -94,24 +95,86 @@ struct SettingsView: View {
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .fill(selected ? Theme.accent.opacity(0.2) : Theme.panelAlt)
                                     Image(systemName: option.symbol)
-                                        .font(.system(size: 13, weight: .semibold))
+                                        .scaledFont(size: 13, weight: .semibold)
                                         .foregroundStyle(selected ? Theme.accent : Theme.secondary)
                                 }
                                 .frame(width: 32, height: 32)
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(option.title)
-                                        .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                                        .scaledFont(size: 11.5, weight: selected ? .semibold : .medium)
                                         .foregroundStyle(Theme.text)
                                     Text(option.detail)
-                                        .font(.system(size: 9.5))
+                                        .scaledFont(size: 9.5)
                                         .foregroundStyle(Theme.muted)
                                         .lineLimit(2)
                                         .multilineTextAlignment(.leading)
                                 }
                                 Spacer(minLength: 2)
                                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .scaledFont(size: 13, weight: .semibold)
+                                    .foregroundStyle(selected ? Theme.accent : Theme.muted.opacity(0.55))
+                            }
+                            .padding(9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(selected ? Theme.accent.opacity(0.12) : Theme.panelAlt)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(selected ? Theme.accent.opacity(0.5) : Theme.border, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private var fontSizeCard: some View {
+        settingsCard(title: "字体大小", symbol: "textformat.size") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("选择工作台字号。更改立即生效，仅保存在这台设备，不影响其他设备。")
+                    .scaledFont(size: 10)
+                    .foregroundStyle(Theme.muted)
+
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 130), spacing: 8, alignment: .leading)],
+                    alignment: .leading,
+                    spacing: 8
+                ) {
+                    ForEach(AppFontSize.allCases) { option in
+                        let selected = app.fontSize == option
+                        Button {
+                            app.setFontSize(option)
+                        } label: {
+                            HStack(alignment: .center, spacing: 9) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(selected ? Theme.accent.opacity(0.2) : Theme.panelAlt)
+                                    Text("A")
+                                        .font(.system(
+                                            size: 11 * CGFloat(option.scale),
+                                            weight: .semibold
+                                        ))
+                                        .foregroundStyle(selected ? Theme.accent : Theme.secondary)
+                                }
+                                .frame(width: 32, height: 32)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(option.title)
+                                        .scaledFont(size: 11.5, weight: selected ? .semibold : .medium)
+                                        .foregroundStyle(Theme.text)
+                                    Text(option.detail)
+                                        .scaledFont(size: 9.5)
+                                        .foregroundStyle(Theme.muted)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 2)
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .scaledFont(size: 13, weight: .semibold)
                                     .foregroundStyle(selected ? Theme.accent : Theme.muted.opacity(0.55))
                             }
                             .padding(9)
@@ -148,7 +211,7 @@ struct SettingsView: View {
                             .frame(width: 64, height: 64)
                             .overlay(
                                 Image(systemName: "person")
-                                    .font(.system(size: 22))
+                                    .scaledFont(size: 22)
                                     .foregroundStyle(Theme.muted)
                             )
                     }
@@ -172,7 +235,7 @@ struct SettingsView: View {
                         ), placeholder: "微信号")
                     }
                     Text("头像与联系方式会用于名片、分享页和交付物页脚。")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 }
             }
@@ -195,7 +258,7 @@ struct SettingsView: View {
         settingsCard(title: "执业方向", symbol: "scale.3d") {
             VStack(alignment: .leading, spacing: 9) {
                 Text("用于选题、文案和助理判断。点击添加，再点一次移除。")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
 
                 LazyVGrid(
@@ -213,7 +276,7 @@ struct SettingsView: View {
                             PracticeAreaStore.save(practiceAreas)
                         } label: {
                             Text(area)
-                                .font(.system(size: 10))
+                                .scaledFont(size: 10)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 5)
                                 .background(
@@ -232,7 +295,7 @@ struct SettingsView: View {
 
                 if !practiceAreas.isEmpty {
                     Text("已选：\(practiceAreas.sorted().joined(separator: "、"))")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.green)
                 }
             }
@@ -254,19 +317,19 @@ struct SettingsView: View {
                     Button("测试连接") { app.testModel() }
                         .buttonStyle(GhostButtonStyle())
                     Text(app.settings.isModelConfigured ? "已配置" : "未配置")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(app.settings.isModelConfigured ? Theme.muted : Theme.amber)
                     Spacer()
                 }
 
                 if !app.modelTestResult.isEmpty {
                     Text(app.modelTestResult)
-                        .font(.mono(10))
+                        .scaledMono(10)
                         .foregroundStyle(app.modelTestResult.contains("成功") ? Theme.green : Theme.red)
                 }
 
                 Text("接口地址与模型名称由律师填写自有配置，应用不预置任何模型地址。API Key 仅保存在本机，不写入数据库，也不进入日志。")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
             }
         }
@@ -278,10 +341,10 @@ struct SettingsView: View {
                 Toggle(isOn: $app.settings.autoPublish) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("新媒体发布通道")
-                            .font(.system(size: 12))
+                            .scaledFont(size: 12)
                             .foregroundStyle(Theme.text)
                         Text("默认打开 · 后端自动选择，不需要你关心")
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .foregroundStyle(Theme.muted)
                     }
                 }
@@ -291,19 +354,19 @@ struct SettingsView: View {
 
                 Stepper(value: $app.settings.dailyIntelLimit, in: 1...20) {
                     Text("每日资讯推送上限：\(app.settings.dailyIntelLimit) 条")
-                        .font(.system(size: 12))
+                        .scaledFont(size: 12)
                         .foregroundStyle(Theme.text)
                 }
 
                 Text("发送、发布、交付永远需要人工确认；自动级别只覆盖读资讯、拉评论、生成草稿。")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)
 
                 Divider().overlay(Theme.border)
 
                 Text("发布平台")
-                    .font(.system(size: 12, weight: .semibold))
+                    .scaledFont(size: 12, weight: .semibold)
                     .foregroundStyle(Theme.text)
 
                 HStack(spacing: 10) {
@@ -330,7 +393,7 @@ struct SettingsView: View {
                 }
 
                 Text("每个平台独立绑定，登录在浏览器完成。")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)
             }
@@ -341,13 +404,13 @@ struct SettingsView: View {
         settingsCard(title: "视频配音", symbol: "waveform") {
             VStack(alignment: .leading, spacing: 10) {
                 Text("选择本机系统语音和语速。试听只播放一句，不生成视频。")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
 
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("音色")
-                            .font(.system(size: 10.5))
+                            .scaledFont(size: 10.5)
                             .foregroundStyle(Theme.secondary)
                         Picker("", selection: $ttsVoice) {
                             ForEach(ttsVoices) { voice in
@@ -360,7 +423,7 @@ struct SettingsView: View {
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text("语速 \(ttsRate)")
-                            .font(.system(size: 10.5))
+                            .scaledFont(size: 10.5)
                             .foregroundStyle(Theme.secondary)
                         Slider(value: Binding(
                             get: { Double(ttsRate) },
@@ -378,15 +441,15 @@ struct SettingsView: View {
                 }
 
                 Text("神经网络音色需要联网；失败时自动回退系统语音。当前默认「晓晓」。")
-                    .font(.system(size: 9.5))
+                    .scaledFont(size: 9.5)
                     .foregroundStyle(Theme.muted)
 
                 Divider().overlay(Theme.border)
                 Text("片头片尾")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .scaledFont(size: 11.5, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Text("留空则片头用内容标题，片尾自动生成律师专属关注页。成片默认使用墨金律师视觉（深墨蓝 + 香槟金 + 宋体标题），小媒会在出片前询问是否自定义片头片尾。")
-                    .font(.system(size: 9.5))
+                    .scaledFont(size: 9.5)
                     .foregroundStyle(Theme.muted)
                 TextField("片头文字，例如：注册资本一千万", text: $videoIntro)
                     .textFieldStyle(.roundedBorder)
@@ -417,7 +480,7 @@ struct SettingsView: View {
 
                         HStack {
                             Text("Edge TTS 自定义 voice ID 可直接用于出片；其他云厂商接口预留。")
-                                .font(.system(size: 9.5))
+                                .scaledFont(size: 9.5)
                                 .foregroundStyle(Theme.muted)
                             Spacer()
                             Button("保存并应用") {
@@ -438,7 +501,7 @@ struct SettingsView: View {
                     }
                     .padding(.top, 6)
                 }
-                .font(.system(size: 10.5))
+                .scaledFont(size: 10.5)
             }
             .onChange(of: ttsVoice) { _, value in
                 TTSVoiceStore.save(voice: value, rate: ttsRate)
@@ -453,14 +516,14 @@ struct SettingsView: View {
         settingsCard(title: "媒体模型", symbol: "photo.on.rectangle.angled") {
             VStack(alignment: .leading, spacing: 10) {
                 Text("文生图、图生图、文生视频、图生视频分别选择执行引擎。云端接口已预留，配置后即可替换本地引擎。")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)
 
                 ForEach(MediaCapability.allCases) { capability in
                     HStack(spacing: 10) {
                         Text(capability.label)
-                            .font(.system(size: 11, weight: .medium))
+                            .scaledFont(size: 11, weight: .medium)
                             .foregroundStyle(Theme.text)
                             .frame(width: 70, alignment: .leading)
 
@@ -480,7 +543,7 @@ struct SettingsView: View {
                             $0.id == MediaProviderStore.selected(capability)
                         }) {
                             Text(selected.note)
-                                .font(.system(size: 9.5))
+                                .scaledFont(size: 9.5)
                                 .foregroundStyle(selected.available ? Theme.secondary : Theme.muted)
                                 .lineLimit(1)
                         }
@@ -492,16 +555,16 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 7) {
                     Text("远程文生图服务")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .scaledFont(size: 10.5, weight: .medium)
                         .foregroundStyle(Theme.text)
                     Text("ComfyUI 地址。成片会把每句口播配一张 AI 画面，生图失败自动退回纯文字卡。")
-                        .font(.system(size: 9.5))
+                        .scaledFont(size: 9.5)
                         .foregroundStyle(Theme.muted)
                         .lineSpacing(2)
                     HStack(spacing: 8) {
                         TextField("http://100.118.184.70:8189", text: $imageEndpoint)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 6)
                             .background(Theme.panelAlt)
@@ -537,13 +600,13 @@ struct SettingsView: View {
                                 .fill(probe.ok ? Theme.green : Theme.amber)
                                 .frame(width: 6, height: 6)
                             Text(probe.message)
-                                .font(.system(size: 9.5))
+                                .scaledFont(size: 9.5)
                                 .foregroundStyle(probe.ok ? Theme.secondary : Theme.amber)
                                 .lineLimit(3)
                         }
                         if !probe.unets.isEmpty {
                             Text("模型：" + probe.unets.joined(separator: "、"))
-                                .font(.mono(9))
+                                .scaledMono(9)
                                 .foregroundStyle(Theme.muted)
                                 .lineLimit(2)
                         }
@@ -582,7 +645,7 @@ struct SettingsView: View {
                         .fill(app.mcpStatus.hasPrefix("已连接") ? Theme.green : Theme.amber)
                         .frame(width: 6, height: 6)
                     Text(app.mcpStatus)
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(Theme.text)
                     Spacer()
                     Button("重新启动") { app.startMCP() }
@@ -591,21 +654,21 @@ struct SettingsView: View {
 
                 if app.mcpTools.isEmpty {
                     Text("本地 MCP 提供法规检索、联网搜索、封面生成和图文成片工具。")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 } else {
                     ForEach(app.mcpTools) { tool in
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "wrench.and.screwdriver")
-                                .font(.system(size: 10))
+                                .scaledFont(size: 10)
                                 .foregroundStyle(Theme.accent)
                                 .frame(width: 18)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(tool.name)
-                                    .font(.mono(10))
+                                    .scaledMono(10)
                                     .foregroundStyle(Theme.text)
                                 Text(tool.description)
-                                    .font(.system(size: 9.5))
+                                    .scaledFont(size: 9.5)
                                     .foregroundStyle(Theme.muted)
                             }
                         }
@@ -623,7 +686,7 @@ struct SettingsView: View {
                         .fill(app.hubRunning ? Theme.green : Theme.muted)
                         .frame(width: 6, height: 6)
                     Text(app.hubRunning ? "运行中 · 端口 8787" : "已停止")
-                        .font(.mono(10))
+                        .scaledMono(10)
                         .foregroundStyle(app.hubRunning ? Theme.green : Theme.muted)
                     Spacer()
                     Button(app.hubRunning ? "停止" : "启动") {
@@ -659,7 +722,7 @@ struct SettingsView: View {
                                 .buttonStyle(GhostButtonStyle())
                             }
                             Text("令牌 \(app.hubToken.prefix(10))… · 手机在设置里填入地址与令牌即可连接")
-                                .font(.mono(9))
+                                .scaledMono(9)
                                 .foregroundStyle(Theme.muted)
                                 .lineLimit(2)
                         }
@@ -672,14 +735,14 @@ struct SettingsView: View {
                     }
 
                     Text("手机与 Mac 需在同一 Tailscale 网络或同一局域网。Hub 只监听本机网络，不经过我们的服务器。")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                         .lineSpacing(3)
                 }
 
                 if let error = app.hubError {
                     Text(error)
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.red)
                 }
             }
@@ -694,7 +757,7 @@ struct SettingsView: View {
                         .fill(emailAccount.isValid ? Theme.green : Theme.muted)
                         .frame(width: 6, height: 6)
                     Text(emailAccount.isValid ? "已绑定 · \(emailAccount.address)" : "未绑定")
-                        .font(.mono(10))
+                        .scaledMono(10)
                         .foregroundStyle(emailAccount.isValid ? Theme.green : Theme.muted)
                     Spacer()
                 }
@@ -709,19 +772,19 @@ struct SettingsView: View {
                     HStack(spacing: 7) {
                         TagChip(text: emailProviderName, tint: Theme.green)
                         Text("\(emailAccount.smtpHost):\(emailAccount.smtpPort) · \(emailAccount.useSSL ? "SSL" : "STARTTLS")")
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(Theme.secondary)
                         Spacer()
                     }
                 } else if !emailAccount.address.isEmpty {
                     Text("未识别这个邮箱域名，请展开「高级设置」手动填写服务器。")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.amber)
                 }
 
                 if !emailProviderNote.isEmpty {
                     Text(emailProviderNote)
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                         .lineSpacing(3)
                 }
@@ -740,12 +803,12 @@ struct SettingsView: View {
                             ), placeholder: "465")
                         }
                         Toggle("使用 SSL（465）／关闭则 STARTTLS（587）", isOn: $emailAccount.useSSL)
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .toggleStyle(.switch)
                     }
                     .padding(.top, 6)
                 }
-                .font(.system(size: 11))
+                .scaledFont(size: 11)
                 .foregroundStyle(Theme.secondary)
 
                 HStack(spacing: 10) {
@@ -780,14 +843,14 @@ struct SettingsView: View {
 
                     if !emailStatus.isEmpty {
                         Text(emailStatus)
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(emailStatus.contains("失败") ? Theme.red : Theme.green)
                     }
                     Spacer()
                 }
 
                 Text("只填邮箱和授权码即可，服务器会根据域名自动识别。凭证保存在本机 0600 文件。")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
             }
             .onAppear {
@@ -834,7 +897,7 @@ struct SettingsView: View {
         settingsCard(title: "数据", symbol: "externaldrive") {
             VStack(alignment: .leading, spacing: 10) {
                 Text(app.dbPath)
-                    .font(.mono(10))
+                    .scaledMono(10)
                     .foregroundStyle(Theme.secondary)
                     .textSelection(.enabled)
                     .lineLimit(2)
@@ -851,7 +914,7 @@ struct SettingsView: View {
                 }
 
                 Text("备份、加密与多设备同步将在后续版本接入。当前版本数据只保存在本机。")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
             }
         }
@@ -861,10 +924,10 @@ struct SettingsView: View {
         settingsCard(title: "关于", symbol: "info.circle") {
             VStack(alignment: .leading, spacing: 6) {
                 Text("OpenLawyer v0.1.0 · Apache-2.0")
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                     .foregroundStyle(Theme.text)
                 Text("六位助理协同处理日常事务。")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)
             }
@@ -879,10 +942,10 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 7) {
                 Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .medium))
+                    .scaledFont(size: 11, weight: .medium)
                     .foregroundStyle(Theme.accent)
                 Text(title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .scaledFont(size: 12, weight: .semibold)
                     .foregroundStyle(Theme.text)
             }
             content()

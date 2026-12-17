@@ -190,7 +190,7 @@ struct LegalCatalogSection: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12, weight: .medium))
+                    .scaledFont(size: 12, weight: .medium)
                     .foregroundStyle(Theme.muted)
                 TextField(
                     kind == .skill
@@ -199,14 +199,14 @@ struct LegalCatalogSection: View {
                     text: $query
                 )
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
+                .scaledFont(size: 12.5)
                 .foregroundStyle(Theme.text)
                 if !query.isEmpty {
                     Button {
                         query = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
+                            .scaledFont(size: 12)
                             .foregroundStyle(Theme.muted)
                     }
                     .buttonStyle(.plain)
@@ -233,9 +233,9 @@ struct LegalCatalogSection: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Text(item.title)
-                                    .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                                    .scaledFont(size: 11.5, weight: selected ? .semibold : .medium)
                                 Text("\(item.count)")
-                                    .font(.mono(9))
+                                    .scaledMono(9)
                                     .opacity(0.78)
                             }
                             .padding(.horizontal, 10)
@@ -263,14 +263,14 @@ struct LegalCatalogSection: View {
         let queryText = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return HStack(spacing: 8) {
             Text(kind == .skill ? "技能规范" : "专家工作流")
-                .font(.system(size: 13, weight: .semibold))
+                .scaledFont(size: 13, weight: .semibold)
                 .foregroundStyle(Theme.text)
             Text(count == total ? "共 \(count)" : "\(count) / \(total)")
-                .font(.mono(9))
+                .scaledMono(9)
                 .foregroundStyle(Theme.muted)
             if !queryText.isEmpty {
                 Text("· “\(queryText)”")
-                    .font(.system(size: 10.5))
+                    .scaledFont(size: 10.5)
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(1)
             }
@@ -306,24 +306,24 @@ private struct SkillLibraryCard: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(tint.opacity(0.14))
                         Image(systemName: LegalCatalogStyle.skillSymbol(skill.category))
-                            .font(.system(size: 15, weight: .semibold))
+                            .scaledFont(size: 15, weight: .semibold)
                             .foregroundStyle(tint)
                     }
                     .frame(width: 36, height: 36)
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(skill.name)
-                            .font(.system(size: 14, weight: .semibold))
+                            .scaledFont(size: 14, weight: .semibold)
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                         Text(skill.id)
-                            .font(.mono(8.5))
+                            .scaledMono(8.5)
                             .foregroundStyle(Theme.muted)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
                     Text(skill.categoryName)
-                        .font(.mono(8.5))
+                        .scaledMono(8.5)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .background(Capsule().fill(tint.opacity(0.14)))
@@ -331,7 +331,7 @@ private struct SkillLibraryCard: View {
                 }
 
                 Text(skill.summary)
-                    .font(.system(size: 11.5))
+                    .scaledFont(size: 11.5)
                     .foregroundStyle(Theme.secondary)
                     .lineSpacing(4)
                     .lineLimit(3)
@@ -350,7 +350,7 @@ private struct SkillLibraryCard: View {
                     }
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .scaledFont(size: 10, weight: .semibold)
                         .foregroundStyle(hovering ? tint : Theme.muted)
                 }
             }
@@ -386,24 +386,24 @@ private struct ExpertLibraryCard: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(tint.opacity(0.14))
                         Image(systemName: LegalCatalogStyle.expertSymbol(expert.category))
-                            .font(.system(size: 15, weight: .semibold))
+                            .scaledFont(size: 15, weight: .semibold)
                             .foregroundStyle(tint)
                     }
                     .frame(width: 36, height: 36)
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(expert.name)
-                            .font(.system(size: 14, weight: .semibold))
+                            .scaledFont(size: 14, weight: .semibold)
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                         Text(expert.id)
-                            .font(.mono(8.5))
+                            .scaledMono(8.5)
                             .foregroundStyle(Theme.muted)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
                     Text(expert.categoryName)
-                        .font(.mono(8.5))
+                        .scaledMono(8.5)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .background(Capsule().fill(tint.opacity(0.14)))
@@ -411,7 +411,7 @@ private struct ExpertLibraryCard: View {
                 }
 
                 Text(expert.summary)
-                    .font(.system(size: 11.5))
+                    .scaledFont(size: 11.5)
                     .foregroundStyle(Theme.secondary)
                     .lineSpacing(4)
                     .lineLimit(3)
@@ -421,10 +421,10 @@ private struct ExpertLibraryCard: View {
                 if !expert.skillNames.isEmpty {
                     HStack(spacing: 5) {
                         Image(systemName: "square.stack.3d.up.fill")
-                            .font(.system(size: 9))
+                            .scaledFont(size: 9)
                             .foregroundStyle(tint)
                         Text(linkedPreview)
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .foregroundStyle(Theme.muted)
                             .lineLimit(1)
                     }
@@ -434,7 +434,7 @@ private struct ExpertLibraryCard: View {
                     metaPill("\(expert.skillIds.count) 项技能", symbol: "list.bullet.rectangle")
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .scaledFont(size: 10, weight: .semibold)
                         .foregroundStyle(hovering ? tint : Theme.muted)
                 }
             }
@@ -464,9 +464,9 @@ private struct ExpertLibraryCard: View {
 private func metaPill(_ text: String, symbol: String) -> some View {
     HStack(spacing: 3) {
         Image(systemName: symbol)
-            .font(.system(size: 8.5, weight: .medium))
+            .scaledFont(size: 8.5, weight: .medium)
         Text(text)
-            .font(.mono(8.5))
+            .scaledMono(8.5)
     }
     .padding(.horizontal, 6)
     .padding(.vertical, 3)
@@ -529,7 +529,7 @@ struct LegalDetailSheet: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(selection.tint.opacity(0.15))
                 Image(systemName: selection.symbol)
-                    .font(.system(size: 19, weight: .semibold))
+                    .scaledFont(size: 19, weight: .semibold)
                     .foregroundStyle(selection.tint)
             }
             .frame(width: 46, height: 46)
@@ -537,17 +537,17 @@ struct LegalDetailSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(selection.title)
-                        .font(.system(size: 20, weight: .semibold))
+                        .scaledFont(size: 20, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text(selection.categoryName)
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(Capsule().fill(selection.tint.opacity(0.15)))
                         .foregroundStyle(selection.tint)
                 }
                 Text(identifier)
-                    .font(.mono(9.5))
+                    .scaledMono(9.5)
                     .foregroundStyle(Theme.muted)
             }
             Spacer()
@@ -576,11 +576,11 @@ struct LegalDetailSheet: View {
     private var summaryBox: some View {
         HStack(alignment: .top, spacing: 9) {
             Image(systemName: "text.quote")
-                .font(.system(size: 11, weight: .semibold))
+                .scaledFont(size: 11, weight: .semibold)
                 .foregroundStyle(selection.tint)
                 .padding(.top, 2)
             Text(summaryText)
-                .font(.system(size: 12.5, weight: .medium))
+                .scaledFont(size: 12.5, weight: .medium)
                 .foregroundStyle(Theme.text.opacity(0.92))
                 .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
@@ -601,13 +601,13 @@ struct LegalDetailSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "square.stack.3d.up.fill")
-                    .font(.system(size: 10, weight: .semibold))
+                    .scaledFont(size: 10, weight: .semibold)
                     .foregroundStyle(selection.tint)
                 Text("配套技能")
-                    .font(.system(size: 12, weight: .semibold))
+                    .scaledFont(size: 12, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Text("\(expert.skillIds.count) 项 · 点击查看单项规范")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
             }
 
@@ -626,11 +626,11 @@ struct LegalDetailSheet: View {
                     } label: {
                         HStack(spacing: 5) {
                             Text(name)
-                                .font(.system(size: 10.5, weight: .medium))
+                                .scaledFont(size: 10.5, weight: .medium)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
                             Image(systemName: "arrow.up.right")
-                                .font(.system(size: 8, weight: .semibold))
+                                .scaledFont(size: 8, weight: .semibold)
                                 .opacity(0.7)
                         }
                         .padding(.horizontal, 8)
@@ -668,13 +668,13 @@ struct LegalDetailSheet: View {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 6) {
                         Image(systemName: "paperclip")
-                            .font(.system(size: 10, weight: .semibold))
+                            .scaledFont(size: 10, weight: .semibold)
                             .foregroundStyle(selection.tint)
                         Text("技能资源")
-                            .font(.system(size: 12, weight: .semibold))
+                            .scaledFont(size: 12, weight: .semibold)
                             .foregroundStyle(Theme.text)
                         Text("来自上游仓库的文件清单")
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .foregroundStyle(Theme.muted)
                         Spacer()
                     }
@@ -687,7 +687,7 @@ struct LegalDetailSheet: View {
                     }
                     if !skill.scripts.isEmpty {
                         Text("脚本仅列出上游文件清单；涉及外部检索 API 或本地运行环境时，当前对话不会伪造执行结果。")
-                            .font(.system(size: 9.5))
+                            .scaledFont(size: 9.5)
                             .foregroundStyle(Theme.muted)
                             .lineSpacing(2)
                     }
@@ -709,13 +709,13 @@ struct LegalDetailSheet: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                    .font(.system(size: 9, weight: .semibold))
+                    .scaledFont(size: 9, weight: .semibold)
                     .foregroundStyle(selection.tint)
                 Text(title)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .scaledFont(size: 10.5, weight: .medium)
                     .foregroundStyle(Theme.secondary)
                 Text("\(files.count)")
-                    .font(.mono(8.5))
+                    .scaledMono(8.5)
                     .foregroundStyle(Theme.muted)
             }
             LazyVGrid(
@@ -725,7 +725,7 @@ struct LegalDetailSheet: View {
             ) {
                 ForEach(files, id: \.self) { file in
                     Text(file)
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.text.opacity(0.78))
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -750,18 +750,18 @@ struct LegalDetailSheet: View {
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "shippingbox.fill")
-                        .font(.system(size: 10, weight: .semibold))
+                        .scaledFont(size: 10, weight: .semibold)
                         .foregroundStyle(selection.tint)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("来源：\(source.name)")
-                            .font(.system(size: 10, weight: .medium))
+                            .scaledFont(size: 10, weight: .medium)
                             .foregroundStyle(Theme.secondary)
                         Text("\(source.license) · 上游 \(String(source.commit.prefix(7))) · 规范正文已内置")
-                            .font(.mono(8.5))
+                            .scaledMono(8.5)
                             .foregroundStyle(Theme.muted)
                     }
                     Image(systemName: "arrow.up.right")
-                        .font(.system(size: 8.5, weight: .semibold))
+                        .scaledFont(size: 8.5, weight: .semibold)
                         .foregroundStyle(Theme.muted)
                 }
             }
@@ -827,7 +827,7 @@ struct LegalMarkdownView: View {
             headingView(level: level, text: text)
         case .paragraph(let text):
             inlineText(text)
-                .font(.system(size: 12.5))
+                .scaledFont(size: 12.5)
                 .foregroundStyle(Theme.text.opacity(0.88))
                 .lineSpacing(5)
                 .fixedSize(horizontal: false, vertical: true)
@@ -837,11 +837,11 @@ struct LegalMarkdownView: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
                         Text(item.marker)
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .scaledFont(size: 11.5, weight: .semibold)
                             .foregroundStyle(tint)
                             .frame(minWidth: item.marker == "•" ? 9 : 22, alignment: .trailing)
                         inlineText(item.text)
-                            .font(.system(size: 12.5))
+                            .scaledFont(size: 12.5)
                             .foregroundStyle(Theme.text.opacity(0.88))
                             .lineSpacing(4)
                             .fixedSize(horizontal: false, vertical: true)
@@ -856,7 +856,7 @@ struct LegalMarkdownView: View {
                     .fill(tint.opacity(0.65))
                     .frame(width: 3)
                 inlineText(text)
-                    .font(.system(size: 12))
+                    .scaledFont(size: 12)
                     .foregroundStyle(Theme.secondary)
                     .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
@@ -867,7 +867,7 @@ struct LegalMarkdownView: View {
         case .code(let code):
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
-                    .font(.mono(11))
+                    .scaledMono(11)
                     .foregroundStyle(Theme.text.opacity(0.9))
                     .lineSpacing(3)
                     .padding(11)
@@ -897,7 +897,7 @@ struct LegalMarkdownView: View {
         switch level {
         case 1:
             inlineText(text)
-                .font(.system(size: 21, weight: .bold))
+                .scaledFont(size: 21, weight: .bold)
                 .foregroundStyle(Theme.text)
                 .padding(.top, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -907,19 +907,19 @@ struct LegalMarkdownView: View {
                     .fill(tint)
                     .frame(width: 3, height: 15)
                 inlineText(text)
-                    .font(.system(size: 15, weight: .semibold))
+                    .scaledFont(size: 15, weight: .semibold)
                     .foregroundStyle(Theme.text)
             }
             .padding(.top, 9)
         case 3:
             inlineText(text)
-                .font(.system(size: 13.5, weight: .semibold))
+                .scaledFont(size: 13.5, weight: .semibold)
                 .foregroundStyle(tint)
                 .padding(.top, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
         default:
             inlineText(text)
-                .font(.system(size: 12.5, weight: .semibold))
+                .scaledFont(size: 12.5, weight: .semibold)
                 .foregroundStyle(Theme.text)
                 .padding(.top, 3)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -946,7 +946,7 @@ struct LegalMarkdownView: View {
                         ForEach(0..<columns, id: \.self) { column in
                             let cell = column < row.count ? row[column] : ""
                             inlineText(cell)
-                                .font(.system(size: 11.5, weight: rowIndex == 0 ? .semibold : .regular))
+                                .scaledFont(size: 11.5, weight: rowIndex == 0 ? .semibold : .regular)
                                 .foregroundStyle(rowIndex == 0 ? Theme.text : Theme.secondary)
                                 .lineSpacing(3)
                                 .fixedSize(horizontal: false, vertical: true)

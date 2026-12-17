@@ -40,17 +40,17 @@ struct SidebarView: View {
                 .fill(Theme.accent.opacity(0.16))
                 .overlay(
                     Image(systemName: "scale.3d")
-                        .font(.system(size: 15, weight: .semibold))
+                        .scaledFont(size: 15, weight: .semibold)
                         .foregroundStyle(Theme.accent)
                 )
                 .frame(width: 30, height: 30)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("OpenLawyer")
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(size: 13, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Text("本地优先 · 助理团队")
-                    .font(.mono(9))
+                    .scaledMono(9)
                     .foregroundStyle(Theme.muted)
             }
             Spacer(minLength: 0)
@@ -62,7 +62,7 @@ struct SidebarView: View {
 
     private func sectionLabel(_ text: String) -> some View {
         Text(text.uppercased())
-            .font(.mono(9))
+            .scaledMono(9)
             .foregroundStyle(Theme.muted)
             .padding(.horizontal, 9)
             .padding(.top, 10)
@@ -79,14 +79,14 @@ struct SidebarView: View {
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: item.symbol)
-                    .font(.system(size: 12, weight: .medium))
+                    .scaledFont(size: 12, weight: .medium)
                     .frame(width: 16)
                 Text(item.title)
-                    .font(.system(size: 12.5, weight: app.section == item ? .semibold : .regular))
+                    .scaledFont(size: 12.5, weight: app.section == item ? .semibold : .regular)
                 Spacer(minLength: 4)
                 if item == .dashboard, !app.pendingApprovals.isEmpty {
                     Text("\(app.pendingApprovals.count)")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Theme.amber.opacity(0.18)))
@@ -94,7 +94,7 @@ struct SidebarView: View {
                 }
                 if item == .clients {
                     Text("\(app.contacts.count)")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                 }
                 if item == .chat, app.unreadThreads.contains("group") {
@@ -124,10 +124,10 @@ struct SidebarView: View {
                 AssistantAvatar(assistant: assistant, size: 22)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(assistant.name)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .scaledFont(size: 12.5, weight: .medium)
                         .foregroundStyle(Theme.text)
                     Text(assistant.roleKey == "chief" ? "总控" : assistant.tagline)
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)
                 }
@@ -156,12 +156,12 @@ struct SidebarView: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "gearshape")
-                        .font(.system(size: 12))
+                        .scaledFont(size: 12)
                     Text("设置")
-                        .font(.system(size: 12))
+                        .scaledFont(size: 12)
                     Spacer()
                     Text("v0.1")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                 }
                 .padding(.horizontal, 14)

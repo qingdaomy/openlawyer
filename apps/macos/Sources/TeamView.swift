@@ -16,7 +16,7 @@ struct TeamView: View {
                         showManage = true
                     } label: {
                         Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 12, weight: .medium))
+                            .scaledFont(size: 12, weight: .medium)
                     }
                     .buttonStyle(GhostButtonStyle())
                     .help("统一管理助理")
@@ -48,17 +48,17 @@ struct TeamView: View {
     private var setupCard: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "sparkles")
-                .font(.system(size: 14, weight: .medium))
+                .scaledFont(size: 14, weight: .medium)
                 .foregroundStyle(Theme.accent)
                 .frame(width: 26, height: 26)
                 .background(Circle().fill(Theme.accent.opacity(0.12)))
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("助理团队还未设置")
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(size: 13, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Text("先为每位助理选择工作方式：协助（出草稿等你确认）或自动（按你设定的节奏执行）。设置一次即可，之后不用每次再选。")
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                     .foregroundStyle(Theme.secondary)
                     .lineSpacing(4)
             }
@@ -93,17 +93,17 @@ struct AssistantCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(assistant.name)
-                            .font(.system(size: 14, weight: .semibold))
+                            .scaledFont(size: 14, weight: .semibold)
                             .foregroundStyle(Theme.text)
                         Text("AI")
-                            .font(.mono(8))
+                            .scaledMono(8)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
                             .background(RoundedRectangle(cornerRadius: 3).fill(Theme.panelAlt))
                             .foregroundStyle(Theme.muted)
                     }
                     Text(roleLabel(assistant.roleKey))
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                 }
 
@@ -116,7 +116,7 @@ struct AssistantCard: View {
                     app.openChat(threadId: assistant.id)
                 } label: {
                     Image(systemName: "bubble.left")
-                        .font(.system(size: 11, weight: .medium))
+                        .scaledFont(size: 11, weight: .medium)
                 }
                 .buttonStyle(GhostButtonStyle())
                 .help("与 \(assistant.name) 对话")
@@ -129,10 +129,10 @@ struct AssistantCard: View {
                     .padding(.top, 5)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("正在做")
-                        .font(.mono(8))
+                        .scaledMono(8)
                         .foregroundStyle(Theme.muted)
                     Text(assistant.currentTask.isEmpty ? "待命中" : assistant.currentTask)
-                        .font(.system(size: 11.5))
+                        .scaledFont(size: 11.5)
                         .foregroundStyle(Theme.text)
                         .lineLimit(2)
                 }
@@ -141,11 +141,11 @@ struct AssistantCard: View {
 
             HStack(alignment: .top, spacing: 7) {
                 Image(systemName: "arrow.turn.down.right")
-                    .font(.system(size: 9))
+                    .scaledFont(size: 9)
                     .foregroundStyle(Theme.muted)
                     .padding(.top, 3)
                 Text("接下来：\(assistant.nextTask.isEmpty ? "等待你的指令" : assistant.nextTask)")
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(2)
                 Spacer(minLength: 0)
@@ -154,9 +154,9 @@ struct AssistantCard: View {
             if assistant.trustLevel == .auto {
                 HStack(spacing: 5) {
                     Image(systemName: "clock")
-                        .font(.system(size: 9))
+                        .scaledFont(size: 9)
                     Text(assistant.autoWindowLabel)
-                        .font(.mono(9))
+                        .scaledMono(9)
                 }
                 .foregroundStyle(Theme.green)
             }
@@ -172,7 +172,7 @@ struct AssistantCard: View {
 
     private func modeChip(_ level: TrustLevel) -> some View {
         Text(level.label)
-            .font(.mono(9))
+            .scaledMono(9)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .background(
@@ -200,10 +200,10 @@ struct TeamManageSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("统一管理助理")
-                    .font(.system(size: 15, weight: .semibold))
+                    .scaledFont(size: 15, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Text("设置一次即可。选择「自动」后设定节奏；「协助」只出草稿，等你确认。")
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                     .foregroundStyle(Theme.secondary)
             }
 
@@ -215,7 +215,7 @@ struct TeamManageSheet: View {
                                 AssistantAvatar(assistant: assistant, size: 30)
                                 TextField("名称", text: $assistant.name)
                                     .textFieldStyle(.plain)
-                                    .font(.system(size: 13, weight: .medium))
+                                    .scaledFont(size: 13, weight: .medium)
                                     .foregroundStyle(Theme.text)
                                 Spacer()
                                 Picker("", selection: $assistant.trustLevel) {
@@ -252,10 +252,10 @@ struct TeamManageSheet: View {
 
                                     Spacer()
                                 }
-                                .font(.system(size: 11))
+                                .scaledFont(size: 11)
 
                                 Text("自动只覆盖读资讯、拉评论、生成草稿；发送、发布、交付仍需你确认。")
-                                    .font(.system(size: 10))
+                                    .scaledFont(size: 10)
                                     .foregroundStyle(Theme.muted)
                             }
                         }

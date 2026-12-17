@@ -53,20 +53,20 @@ struct OnboardingView: View {
                     .fill(Theme.accent.opacity(0.16))
                     .overlay(
                         Image(systemName: "scale.3d")
-                            .font(.system(size: 18, weight: .semibold))
+                            .scaledFont(size: 18, weight: .semibold)
                             .foregroundStyle(Theme.accent)
                     )
                     .frame(width: 38, height: 38)
                 Text("OpenLawyer")
-                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    .scaledFont(size: 20, weight: .semibold, design: .rounded)
                     .foregroundStyle(Theme.text)
             }
 
             Text(step == 1 ? "连接模型 API" : "绑定你的手机")
-                .font(.system(size: 25, weight: .semibold, design: .rounded))
+                .scaledFont(size: 25, weight: .semibold, design: .rounded)
                 .foregroundStyle(Theme.text)
             Text(step == 1 ? "填写你自己的模型接口，测试连接成功后进入下一步。" : "用手机扫码连接这台 Mac，随后进入工作台。")
-                .font(.system(size: 13))
+                .scaledFont(size: 13)
                 .foregroundStyle(Theme.secondary)
                 .multilineTextAlignment(.center)
 
@@ -89,16 +89,16 @@ struct OnboardingView: View {
                     .frame(width: 20, height: 20)
                 if done {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 9, weight: .bold))
+                        .scaledFont(size: 9, weight: .bold)
                         .foregroundStyle(Theme.green)
                 } else {
                     Text("\(index)")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(active ? Theme.accent : Theme.muted)
                 }
             }
             Text(title)
-                .font(.system(size: 11, weight: active || done ? .semibold : .regular))
+                .scaledFont(size: 11, weight: active || done ? .semibold : .regular)
                 .foregroundStyle(active || done ? Theme.text : Theme.muted)
         }
         .padding(.horizontal, 10)
@@ -119,16 +119,16 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
                 Image(systemName: "cpu")
-                    .font(.system(size: 14, weight: .medium))
+                    .scaledFont(size: 14, weight: .medium)
                     .foregroundStyle(Theme.accent)
                     .frame(width: 30, height: 30)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(0.12)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("模型接入配置")
-                        .font(.system(size: 13, weight: .semibold))
+                        .scaledFont(size: 13, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text("支持 OpenAI 兼容接口。连接成功前不会进入工作台。")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.muted)
                 }
             }
@@ -158,7 +158,7 @@ struct OnboardingView: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                     Text(errorMessage)
                 }
-                .font(.system(size: 11.5))
+                .scaledFont(size: 11.5)
                 .foregroundStyle(Theme.red)
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -166,7 +166,7 @@ struct OnboardingView: View {
             }
 
             Text("模型接口地址、模型名称与 API Key 均由你自行填写，应用不预置任何模型地址；API Key 仅保存在本机。")
-                .font(.system(size: 10))
+                .scaledFont(size: 10)
                 .foregroundStyle(Theme.muted)
                 .lineSpacing(3)
 
@@ -181,7 +181,7 @@ struct OnboardingView: View {
                                 .controlSize(.small)
                         } else {
                             Image(systemName: "bolt.fill")
-                                .font(.system(size: 11))
+                                .scaledFont(size: 11)
                         }
                         Text(testing ? "正在连接…" : "连接并继续")
                     }
@@ -221,16 +221,16 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
                 Image(systemName: "qrcode")
-                    .font(.system(size: 14, weight: .medium))
+                    .scaledFont(size: 14, weight: .medium)
                     .foregroundStyle(Theme.accent)
                     .frame(width: 30, height: 30)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(0.12)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("手机扫码绑定")
-                        .font(.system(size: 13, weight: .semibold))
+                        .scaledFont(size: 13, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text("绑定后手机可与这台 Mac 同步客户、日程、对话和交付物。")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.muted)
                 }
             }
@@ -254,10 +254,10 @@ struct OnboardingView: View {
                             .overlay(
                                 VStack(spacing: 8) {
                                     Image(systemName: "qrcode")
-                                        .font(.system(size: 28))
+                                        .scaledFont(size: 28)
                                         .foregroundStyle(Theme.muted)
                                     Text(app.hubRunning ? "正在生成二维码…" : "Hub 未运行")
-                                        .font(.system(size: 11))
+                                        .scaledFont(size: 11)
                                         .foregroundStyle(Theme.muted)
                                 }
                             )
@@ -268,7 +268,7 @@ struct OnboardingView: View {
                             .fill(app.remoteClientConnected ? Theme.green : Theme.amber)
                             .frame(width: 6, height: 6)
                         Text(app.remoteClientConnected ? "已检测到手机连接" : "等待手机扫码…")
-                            .font(.mono(9.5))
+                            .scaledMono(9.5)
                             .foregroundStyle(app.remoteClientConnected ? Theme.green : Theme.muted)
                     }
                 }
@@ -282,10 +282,10 @@ struct OnboardingView: View {
 
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Hub 地址")
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .foregroundStyle(Theme.muted)
                         Text(app.hubURL.isEmpty ? "尚未生成" : app.hubURL)
-                            .font(.mono(10))
+                            .scaledMono(10)
                             .foregroundStyle(Theme.secondary)
                             .textSelection(.enabled)
                             .lineLimit(2)
@@ -321,7 +321,7 @@ struct OnboardingView: View {
 
                     if !hubNote.isEmpty {
                         Text(hubNote)
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .foregroundStyle(Theme.secondary)
                     }
                 }
@@ -343,7 +343,7 @@ struct OnboardingView: View {
                 Spacer()
 
                 Text("进入后可在「设置 → Hub 服务」重新查看二维码")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
 
                 Button {
@@ -351,7 +351,7 @@ struct OnboardingView: View {
                 } label: {
                     HStack(spacing: 7) {
                         Image(systemName: app.remoteClientConnected ? "checkmark.circle.fill" : "arrow.right.circle.fill")
-                            .font(.system(size: 12))
+                            .scaledFont(size: 12)
                         Text(app.remoteClientConnected ? "手机已连接，进入工作台" : "已完成，进入工作台")
                     }
                     .padding(.vertical, 3)
@@ -381,12 +381,12 @@ struct OnboardingView: View {
     private func onboardingStep(_ index: String, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(index)
-                .font(.mono(9))
+                .scaledMono(9)
                 .foregroundStyle(Theme.accent)
                 .frame(width: 17, height: 17)
                 .background(Circle().fill(Theme.accent.opacity(0.14)))
             Text(text)
-                .font(.system(size: 11.5))
+                .scaledFont(size: 11.5)
                 .foregroundStyle(Theme.secondary)
                 .lineSpacing(3)
         }

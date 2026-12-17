@@ -65,7 +65,7 @@ struct DesktopCalendarView: View {
     private var header: some View {
         HStack(spacing: 12) {
             Text("日历")
-                .font(.system(size: 16, weight: .semibold))
+                .scaledFont(size: 16, weight: .semibold)
                 .foregroundStyle(Theme.text)
 
             Picker("", selection: $mode) {
@@ -89,7 +89,7 @@ struct DesktopCalendarView: View {
                 showNewEvent = true
             } label: {
                 Label("新建日程", systemImage: "plus")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .scaledFont(size: 11.5, weight: .medium)
             }
             .buttonStyle(PrimaryButtonStyle())
 
@@ -109,7 +109,7 @@ struct DesktopCalendarView: View {
                     .buttonStyle(.plain)
                 Spacer()
                 Text(visibleMonth.formatted(.dateTime.year().month(.wide)))
-                    .font(.system(size: 14, weight: .semibold))
+                    .scaledFont(size: 14, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Spacer()
                 Button { shiftMonth(1) } label: { Image(systemName: "chevron.right") }
@@ -120,7 +120,7 @@ struct DesktopCalendarView: View {
             HStack(spacing: 0) {
                 ForEach(weekdays, id: \.self) { day in
                     Text(day)
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity)
                 }
@@ -151,7 +151,7 @@ struct DesktopCalendarView: View {
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text("\(calendar.component(.day, from: date))")
-                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                    .scaledFont(size: 12, weight: selected ? .semibold : .regular)
                 HStack(spacing: 3) {
                     ForEach(Array(dayEvents.prefix(3))) { event in
                         Circle()
@@ -212,7 +212,7 @@ struct DesktopCalendarView: View {
                     .buttonStyle(.plain)
                 Spacer()
                 Text("\(start.formatted(.dateTime.month().day())) – \(days.last?.formatted(.dateTime.month().day()) ?? "")")
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(size: 13, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Spacer()
                 Button { shiftWeek(1, from: start) } label: { Image(systemName: "chevron.right") }
@@ -228,9 +228,9 @@ struct DesktopCalendarView: View {
                     } label: {
                         VStack(spacing: 4) {
                             Text(day.formatted(.dateTime.weekday(.narrow)))
-                                .font(.mono(9))
+                                .scaledMono(9)
                             Text(day.formatted(.dateTime.day()))
-                                .font(.system(size: 16, weight: .semibold))
+                                .scaledFont(size: 16, weight: .semibold)
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 62)
@@ -258,10 +258,10 @@ struct DesktopCalendarView: View {
     private var dayHeader: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(selectedDate.formatted(.dateTime.year().month().day().weekday(.wide)))
-                .font(.system(size: 20, weight: .semibold))
+                .scaledFont(size: 20, weight: .semibold)
                 .foregroundStyle(Theme.text)
             Text("共 \(dayEvents.count) 项安排")
-                .font(.mono(10))
+                .scaledMono(10)
                 .foregroundStyle(Theme.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -287,7 +287,7 @@ struct DesktopCalendarView: View {
                     .buttonStyle(.plain)
                 Spacer()
                 Text("\(String(year)) 年")
-                    .font(.system(size: 15, weight: .semibold))
+                    .scaledFont(size: 15, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Spacer()
                 Button { visibleMonth = calendar.date(byAdding: .year, value: 1, to: visibleMonth) ?? visibleMonth }
@@ -309,9 +309,9 @@ struct DesktopCalendarView: View {
                     } label: {
                         VStack(spacing: 4) {
                             Text(month.formatted(.dateTime.month(.wide)))
-                                .font(.system(size: 12, weight: .medium))
+                                .scaledFont(size: 12, weight: .medium)
                             Text(count == 0 ? "无安排" : "\(count) 项")
-                                .font(.mono(9))
+                                .scaledMono(9)
                                 .foregroundStyle(count == 0 ? Theme.muted : Theme.accent)
                         }
                         .frame(maxWidth: .infinity)
@@ -341,17 +341,17 @@ struct DesktopCalendarView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(selectedDate.formatted(.dateTime.month().day().weekday(.wide)))
-                    .font(.system(size: 12, weight: .semibold))
+                    .scaledFont(size: 12, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Spacer()
                 Text("\(dayEvents.count) 项")
-                    .font(.mono(9))
+                    .scaledMono(9)
                     .foregroundStyle(Theme.muted)
             }
 
             if dayEvents.isEmpty {
                 Text("这一天没有安排")
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                     .foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
@@ -365,10 +365,10 @@ struct DesktopCalendarView: View {
                             HStack(alignment: .top, spacing: 9) {
                                 VStack(alignment: .trailing, spacing: 2) {
                                     Text(event.start.formatted(date: .omitted, time: .shortened))
-                                        .font(.mono(10))
+                                        .scaledMono(10)
                                         .foregroundStyle(Theme.text)
                                     Text(event.end.formatted(date: .omitted, time: .shortened))
-                                        .font(.mono(8))
+                                        .scaledMono(8)
                                         .foregroundStyle(Theme.muted)
                                 }
                                 .frame(width: 44, alignment: .trailing)
@@ -380,17 +380,17 @@ struct DesktopCalendarView: View {
 
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(event.title)
-                                        .font(.system(size: 12, weight: .medium))
+                                        .scaledFont(size: 12, weight: .medium)
                                         .foregroundStyle(event.isDone ? Theme.muted : Theme.text)
                                         .strikethrough(event.isDone)
                                     if let contact = app.contacts.first(where: { $0.id == event.contactId }) {
                                         Text(contact.name)
-                                            .font(.system(size: 10))
+                                            .scaledFont(size: 10)
                                             .foregroundStyle(Theme.accent)
                                     }
                                     if !event.detail.isEmpty {
                                         Text(event.detail)
-                                            .font(.system(size: 10))
+                                            .scaledFont(size: 10)
                                             .foregroundStyle(Theme.secondary)
                                             .lineLimit(2)
                                     }
@@ -454,14 +454,14 @@ struct MacEventDetailView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(eventKindLabel(current.kind))
-                    .font(.mono(9))
+                    .scaledMono(9)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
                     .background(Capsule().fill(eventTint(current.kind).opacity(0.14)))
                     .foregroundStyle(eventTint(current.kind))
                 if current.isDone {
                     Text("已完成")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
                         .background(Capsule().fill(Theme.green.opacity(0.14)))
@@ -473,11 +473,11 @@ struct MacEventDetailView: View {
             }
 
             Text(current.title)
-                .font(.system(size: 20, weight: .semibold))
+                .scaledFont(size: 20, weight: .semibold)
                 .foregroundStyle(Theme.text)
 
             Text("\(current.start.formatted(date: .abbreviated, time: .shortened)) – \(current.end.formatted(date: .omitted, time: .shortened))")
-                .font(.mono(10))
+                .scaledMono(10)
                 .foregroundStyle(Theme.secondary)
 
             if !current.location.isEmpty {
@@ -491,7 +491,7 @@ struct MacEventDetailView: View {
             }
             if !current.detail.isEmpty {
                 Text(current.detail)
-                    .font(.system(size: 12))
+                    .scaledFont(size: 12)
                     .foregroundStyle(Theme.secondary)
                     .lineSpacing(4)
             }
@@ -517,10 +517,10 @@ struct MacEventDetailView: View {
                     AssistantAvatar(assistant: assistant, size: 30)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(assistant.name)
-                            .font(.system(size: 12, weight: .medium))
+                            .scaledFont(size: 12, weight: .medium)
                             .foregroundStyle(Theme.text)
                         Text("由助理从对话加入日历")
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .foregroundStyle(Theme.muted)
                     }
                     Spacer()
@@ -550,11 +550,11 @@ struct MacEventDetailView: View {
     private func detailLine(_ label: String, _ value: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(label)
-                .font(.system(size: 10.5))
+                .scaledFont(size: 10.5)
                 .foregroundStyle(Theme.muted)
                 .frame(width: 34, alignment: .leading)
             Text(value)
-                .font(.system(size: 11.5))
+                .scaledFont(size: 11.5)
                 .foregroundStyle(Theme.text)
             Spacer(minLength: 0)
         }

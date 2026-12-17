@@ -171,10 +171,10 @@ struct PlatformBindSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("绑定\(target.name)")
-                        .font(.system(size: 16, weight: .semibold))
+                        .scaledFont(size: 16, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text("与抖音一致：独立浏览器会话 + 人工确认发布")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
@@ -184,10 +184,10 @@ struct PlatformBindSheet: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("步骤")
-                    .font(.system(size: 12, weight: .semibold))
+                    .scaledFont(size: 12, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Text("1. 打开\(target.name)创作者中心，在 Edge 里完成扫码登录。\n2. 回到这里点「检测浏览器」，确认已进入创作者后台。\n3. 标记绑定后即可用于多平台发布草稿。")
-                    .font(.system(size: 10.5))
+                    .scaledFont(size: 10.5)
                     .foregroundStyle(Theme.secondary)
                     .lineSpacing(4)
 
@@ -213,7 +213,7 @@ struct PlatformBindSheet: View {
                 if !status.isEmpty {
                     ScrollView {
                         Text(status)
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(status.contains("login_required") ? Theme.amber : Theme.secondary)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -231,7 +231,7 @@ struct PlatformBindSheet: View {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(Theme.green)
                     Text("已绑定 · 浏览器会话")
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(Theme.green)
                     Spacer()
                     Button("解除绑定") {
@@ -256,7 +256,7 @@ struct PlatformBindSheet: View {
             }
 
             Text("平台登录与验证在浏览器完成，OpenLawyer 不保存账号密码。")
-                .font(.system(size: 9.5))
+                .scaledFont(size: 9.5)
                 .foregroundStyle(Theme.muted)
         }
         .padding(20)
@@ -289,10 +289,10 @@ struct MultiPlatformPublishSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("多平台发布")
-                        .font(.system(size: 16, weight: .semibold))
+                        .scaledFont(size: 16, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text("同一份成片，分别填写各平台草稿，确认后再发布")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
@@ -324,11 +324,11 @@ struct MultiPlatformPublishSheet: View {
                             Text(platform.name)
                             if bindings[platform.rawValue] == nil {
                                 Text("未绑定")
-                                    .font(.mono(8))
+                                    .scaledMono(8)
                                     .foregroundStyle(Theme.muted)
                             }
                         }
-                        .font(.system(size: 11, weight: .medium))
+                        .scaledFont(size: 11, weight: .medium)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
                         .background(
@@ -351,11 +351,11 @@ struct MultiPlatformPublishSheet: View {
                         ForEach(PlatformTarget.allCases.filter { status[$0] != nil }) { platform in
                             HStack(alignment: .top, spacing: 7) {
                                 Text(platform.name)
-                                    .font(.mono(9))
+                                    .scaledMono(9)
                                     .foregroundStyle(platform.tint)
                                     .frame(width: 40, alignment: .leading)
                                 Text(status[platform] ?? "")
-                                    .font(.mono(8))
+                                    .scaledMono(8)
                                     .foregroundStyle(Theme.secondary)
                                     .textSelection(.enabled)
                             }
@@ -370,7 +370,7 @@ struct MultiPlatformPublishSheet: View {
 
             HStack {
                 Text("抖音走现有官方/浏览器通道；其他平台默认只填草稿并截图。")
-                    .font(.system(size: 9.5))
+                    .scaledFont(size: 9.5)
                     .foregroundStyle(Theme.muted)
                 Spacer()
                 Button("1. 生成草稿") { prepare() }

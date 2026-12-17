@@ -10,10 +10,10 @@ struct PairingSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("绑定手机")
-                        .font(.system(size: 16, weight: .semibold))
+                        .scaledFont(size: 16, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text("用手机扫码建立与这台 Mac 的绑定")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
@@ -37,7 +37,7 @@ struct PairingSheet: View {
                     .frame(width: 240, height: 240)
                     .overlay(
                         Text("Hub 未运行")
-                            .font(.system(size: 12))
+                            .scaledFont(size: 12)
                             .foregroundStyle(Theme.muted)
                     )
             }
@@ -51,11 +51,11 @@ struct PairingSheet: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(app.hubURL)
-                    .font(.mono(10))
+                    .scaledMono(10)
                     .foregroundStyle(Theme.secondary)
                     .textSelection(.enabled)
                 Text("令牌 \(app.hubToken.prefix(12))…")
-                    .font(.mono(9))
+                    .scaledMono(9)
                     .foregroundStyle(Theme.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -89,7 +89,7 @@ struct PairingSheet: View {
             }
 
             Text("如果扫码后连不上：确认 Mac 防火墙已允许 OpenLawyer，且两端 Tailscale 都在线。")
-                .font(.system(size: 9.5))
+                .scaledFont(size: 9.5)
                 .foregroundStyle(Theme.muted)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -102,12 +102,12 @@ struct PairingSheet: View {
     private func step(_ index: String, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(index)
-                .font(.mono(9))
+                .scaledMono(9)
                 .foregroundStyle(Theme.accent)
                 .frame(width: 16, height: 16)
                 .background(Circle().fill(Theme.accent.opacity(0.14)))
             Text(text)
-                .font(.system(size: 11))
+                .scaledFont(size: 11)
                 .foregroundStyle(Theme.secondary)
                 .lineSpacing(3)
         }

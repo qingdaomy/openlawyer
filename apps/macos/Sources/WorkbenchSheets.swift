@@ -41,7 +41,7 @@ struct EditContactSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("编辑客户 · \(contact.name)")
-                .font(.system(size: 15, weight: .semibold))
+                .scaledFont(size: 15, weight: .semibold)
                 .foregroundStyle(Theme.text)
 
             HStack(spacing: 12) {
@@ -61,7 +61,7 @@ struct EditContactSheet: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("客户类型")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                     Picker("", selection: $type) {
                         ForEach(types, id: \.self) { Text($0).tag($0) }
@@ -70,7 +70,7 @@ struct EditContactSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("客户阶段")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                     Picker("", selection: $stage) {
                         ForEach(stages, id: \.self) { Text($0).tag($0) }
@@ -81,7 +81,7 @@ struct EditContactSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("维护周期（天）")
-                    .font(.system(size: 10.5))
+                    .scaledFont(size: 10.5)
                     .foregroundStyle(Theme.secondary)
                 HStack(spacing: 8) {
                     TextField("30", value: $cycleDays, format: .number)
@@ -90,11 +90,11 @@ struct EditContactSheet: View {
                     Stepper("", value: $cycleDays, in: 1...3650, step: 1)
                         .labelsHidden()
                     Text("天")
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(Theme.secondary)
                     Spacer()
                     Text("下次维护 \(nextFollowupText)")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                 }
             }
@@ -153,10 +153,10 @@ struct RecordContactSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("记录联系 · \(contact.name)")
-                .font(.system(size: 15, weight: .semibold))
+                .scaledFont(size: 15, weight: .semibold)
                 .foregroundStyle(Theme.text)
             Text("会刷新最近联系时间，并按每 \(contact.followupCycleDays) 天自动顺延下次维护日期。")
-                .font(.system(size: 10.5))
+                .scaledFont(size: 10.5)
                 .foregroundStyle(Theme.muted)
 
             LabeledTextEditor(label: "沟通内容", text: $note, placeholder: "电话沟通了合同履行进度，对方下周提供对账单…", height: 100)
@@ -207,7 +207,7 @@ struct AddMatterSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("新增事项")
-                    .font(.system(size: 15, weight: .semibold))
+                    .scaledFont(size: 15, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Spacer()
                 Button("关闭") { dismiss() }
@@ -219,7 +219,7 @@ struct AddMatterSheet: View {
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("所属客户")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                     Picker("", selection: $contactID) {
                         ForEach(app.contacts) { item in
@@ -237,7 +237,7 @@ struct AddMatterSheet: View {
                     LabeledInput(label: "事项名称", text: $title, placeholder: "张伟劳动仲裁")
                     VStack(alignment: .leading, spacing: 6) {
                         Text("类型")
-                            .font(.system(size: 10.5))
+                            .scaledFont(size: 10.5)
                             .foregroundStyle(Theme.secondary)
                         Picker("", selection: $category) {
                             ForEach(categories, id: \.self) { Text($0).tag($0) }
@@ -249,7 +249,7 @@ struct AddMatterSheet: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("阶段")
-                            .font(.system(size: 10.5))
+                            .scaledFont(size: 10.5)
                             .foregroundStyle(Theme.secondary)
                         Picker("", selection: $stage) {
                             ForEach(stages, id: \.self) { Text($0).tag($0) }
@@ -263,12 +263,12 @@ struct AddMatterSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle("设置关键期限", isOn: $hasDeadline)
                         .toggleStyle(.checkbox)
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(Theme.secondary)
                     if hasDeadline {
                         DatePicker("关键期限", selection: $deadline, displayedComponents: [.date, .hourAndMinute])
                             .datePickerStyle(.compact)
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                     }
                 }
 
@@ -362,7 +362,7 @@ struct EventEditorSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(existing == nil ? "新建日程" : "编辑日程")
-                    .font(.system(size: 15, weight: .semibold))
+                    .scaledFont(size: 15, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Spacer()
                 Button("关闭") { dismiss() }
@@ -375,7 +375,7 @@ struct EventEditorSheet: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("类型")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                     Picker("", selection: $kind) {
                         ForEach(kinds, id: \.0) { Text($0.1).tag($0.0) }
@@ -387,15 +387,15 @@ struct EventEditorSheet: View {
 
             HStack(spacing: 12) {
                 DatePicker("开始", selection: $start, displayedComponents: [.date, .hourAndMinute])
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                 DatePicker("结束", selection: $end, displayedComponents: [.date, .hourAndMinute])
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
             }
 
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("关联客户")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                     Picker("", selection: $contactID) {
                         Text("不关联").tag("")
@@ -412,7 +412,7 @@ struct EventEditorSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("关联事项")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                     Picker("", selection: $matterID) {
                         Text("不关联").tag("")

@@ -19,7 +19,7 @@ struct RootView: View {
 
             if let toast = app.toast {
                 Text(toast)
-                    .font(.system(size: 12, weight: .medium))
+                    .scaledFont(size: 12, weight: .medium)
                     .foregroundStyle(Theme.text)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)

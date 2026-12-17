@@ -25,7 +25,7 @@ struct ClientsView: View {
                         app.showAddContact = true
                     } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 12, weight: .semibold))
+                            .scaledFont(size: 12, weight: .semibold)
                     }
                     .buttonStyle(GhostButtonStyle())
                     .help("新增客户")
@@ -33,11 +33,11 @@ struct ClientsView: View {
 
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(Theme.muted)
                     TextField("搜索姓名、公司、标签", text: $query)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12))
+                        .scaledFont(size: 12)
                         .foregroundStyle(Theme.text)
                 }
                 .padding(.horizontal, 10)
@@ -68,7 +68,7 @@ struct ClientsView: View {
         } label: {
             HStack(spacing: 12) {
                 Text(String(contact.name.prefix(1)))
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(size: 13, weight: .semibold)
                     .foregroundStyle(Theme.accent)
                     .frame(width: 32, height: 32)
                     .background(Circle().fill(Theme.accentSoft))
@@ -76,14 +76,14 @@ struct ClientsView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 7) {
                         Text(contact.name)
-                            .font(.system(size: 13, weight: .medium))
+                            .scaledFont(size: 13, weight: .medium)
                             .foregroundStyle(Theme.text)
                         Text(contact.type)
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(Theme.muted)
                     }
                     Text(contact.displayCompany)
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(Theme.secondary)
                 }
 
@@ -96,12 +96,12 @@ struct ClientsView: View {
                 }
 
                 Text(contact.source)
-                    .font(.mono(9))
+                    .scaledMono(9)
                     .foregroundStyle(Theme.muted)
                     .frame(width: 84, alignment: .trailing)
 
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
+                    .scaledFont(size: 9, weight: .semibold)
                     .foregroundStyle(Theme.muted)
             }
             .padding(.horizontal, 12)

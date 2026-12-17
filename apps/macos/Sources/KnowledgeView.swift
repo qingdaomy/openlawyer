@@ -137,7 +137,7 @@ struct KnowledgeView: View {
                     showImportContracts = true
                 } label: {
                     Label("导入合同", systemImage: "square.and.arrow.down.on.square")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .scaledFont(size: 11.5, weight: .medium)
                 }
                 .buttonStyle(GhostButtonStyle())
 
@@ -145,7 +145,7 @@ struct KnowledgeView: View {
                     app.showAddDocument = true
                 } label: {
                     Label("粘贴文本", systemImage: "plus")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .scaledFont(size: 11.5, weight: .medium)
                 }
                 .buttonStyle(GhostButtonStyle())
                 .help("粘贴文书文本入库")
@@ -219,21 +219,21 @@ struct KnowledgeView: View {
             if !app.documents.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(Theme.muted)
                     TextField("搜索标题、类型、标签或正文", text: $docQuery)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12))
+                        .scaledFont(size: 12)
                         .foregroundStyle(Theme.text)
                     if !docQuery.isEmpty {
                         Text("\(filteredDocuments.count) / \(app.documents.count)")
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(Theme.muted)
                         Button {
                             docQuery = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 12))
+                                .scaledFont(size: 12)
                                 .foregroundStyle(Theme.muted)
                         }
                         .buttonStyle(.plain)
@@ -340,14 +340,14 @@ struct KnowledgeView: View {
     private func sectionBar(title: String, count: Int, hint: String) -> some View {
         HStack(spacing: 8) {
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
+                .scaledFont(size: 13, weight: .semibold)
                 .foregroundStyle(Theme.text)
             Text("\(count)")
-                .font(.mono(9))
+                .scaledMono(9)
                 .foregroundStyle(Theme.muted)
             Spacer()
             Text(hint)
-                .font(.system(size: 10))
+                .scaledFont(size: 10)
                 .foregroundStyle(Theme.muted)
                 .lineLimit(1)
         }
@@ -362,11 +362,11 @@ struct KnowledgeView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12, weight: .medium))
+                        .scaledFont(size: 12, weight: .medium)
                         .foregroundStyle(Theme.teal)
                     TextField("搜索法条或法规名，例如：竞业限制", text: $lawQuery)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
+                        .scaledFont(size: 12.5)
                         .foregroundStyle(Theme.text)
                         .onSubmit { runLawSearch() }
                     if !lawQuery.isEmpty {
@@ -375,7 +375,7 @@ struct KnowledgeView: View {
                             lawResults = []
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 12))
+                                .scaledFont(size: 12)
                                 .foregroundStyle(Theme.muted)
                         }
                         .buttonStyle(.plain)
@@ -399,7 +399,7 @@ struct KnowledgeView: View {
 
                 HStack(spacing: 7) {
                     Text("常用")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                     ForEach(lawExamples, id: \.self) { item in
                         Button {
@@ -407,7 +407,7 @@ struct KnowledgeView: View {
                             runLawSearch()
                         } label: {
                             Text(item)
-                                .font(.system(size: 10.5, weight: .medium))
+                                .scaledFont(size: 10.5, weight: .medium)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
                                 .background(Capsule().fill(Theme.panelAlt))
@@ -420,7 +420,7 @@ struct KnowledgeView: View {
                     let stats = LegalKnowledge.stats()
                     if stats.laws > 0 {
                         Text("离线 · \(stats.laws) 部 · \(stats.articles) 条")
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(Theme.muted)
                             .lineLimit(1)
                     }
@@ -453,14 +453,14 @@ struct KnowledgeView: View {
             } else {
                 HStack(spacing: 8) {
                     Text("检索结果")
-                        .font(.system(size: 13, weight: .semibold))
+                        .scaledFont(size: 13, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text("\(lawResults.count) 条")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                     Spacer()
                     Text("内容可选中复制，引用前请核对现行有效版本")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 }
 
@@ -476,7 +476,7 @@ struct KnowledgeView: View {
             }
 
             Text("数据来源：国家法律法规数据库 · 离线包")
-                .font(.system(size: 9))
+                .scaledFont(size: 9)
                 .foregroundStyle(Theme.muted)
         }
     }
@@ -515,13 +515,13 @@ private struct KnowledgeModeTile: View {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .fill(mode.tint.opacity(selected ? 0.24 : 0.11))
                         Image(systemName: mode.icon)
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .scaledFont(size: 11.5, weight: .semibold)
                             .foregroundStyle(selected ? mode.tint : mode.tint.opacity(0.86))
                     }
                     .frame(width: 25, height: 25)
                     Spacer(minLength: 0)
                     Text("\(count)")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(selected ? mode.tint : Theme.muted)
                         .lineLimit(1)
                 }
@@ -529,11 +529,11 @@ private struct KnowledgeModeTile: View {
                 Spacer(minLength: 7)
 
                 Text(mode.rawValue)
-                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                    .scaledFont(size: 12, weight: selected ? .semibold : .medium)
                     .foregroundStyle(selected ? Theme.text : Theme.secondary)
                     .lineLimit(1)
                 Text(mode.caption)
-                    .font(.system(size: 8.5))
+                    .scaledFont(size: 8.5)
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
                     .padding(.top, 1)
@@ -615,25 +615,25 @@ private struct DocumentCard: View {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(tint.opacity(0.14))
                     Image(systemName: "doc.text.fill")
-                        .font(.system(size: 13, weight: .semibold))
+                        .scaledFont(size: 13, weight: .semibold)
                         .foregroundStyle(tint)
                 }
                 .frame(width: 32, height: 32)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(document.title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .scaledFont(size: 13, weight: .semibold)
                         .foregroundStyle(Theme.text)
                         .lineLimit(2)
                     HStack(spacing: 6) {
                         Text(document.type)
-                            .font(.mono(8.5))
+                            .scaledMono(8.5)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2.5)
                             .background(Capsule().fill(tint.opacity(0.14)))
                             .foregroundStyle(tint)
                         Text(document.createdAt.formatted(date: .numeric, time: .omitted))
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(Theme.muted)
                     }
                 }
@@ -641,7 +641,7 @@ private struct DocumentCard: View {
             }
 
             Text(preview)
-                .font(.system(size: 11.5))
+                .scaledFont(size: 11.5)
                 .foregroundStyle(Theme.secondary)
                 .lineSpacing(4)
                 .lineLimit(4)
@@ -696,11 +696,11 @@ private struct LawArticleCard: View {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(article.lawName)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .scaledFont(size: 12.5, weight: .semibold)
                         .foregroundStyle(Theme.text)
                         .lineLimit(2)
                     Text(article.articleNo)
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
                         .background(Capsule().fill(Theme.teal.opacity(0.14)))
@@ -712,7 +712,7 @@ private struct LawArticleCard: View {
             }
 
             Text(article.text)
-                .font(.system(size: 11.5))
+                .scaledFont(size: 11.5)
                 .foregroundStyle(Theme.secondary)
                 .lineSpacing(4)
                 .textSelection(.enabled)
@@ -721,9 +721,9 @@ private struct LawArticleCard: View {
 
             HStack(spacing: 5) {
                 Image(systemName: "checkmark.seal")
-                    .font(.system(size: 9))
+                    .scaledFont(size: 9)
                 Text(article.status.isEmpty ? "现行有效" : article.status)
-                    .font(.mono(8.5))
+                    .scaledMono(8.5)
                 Spacer()
             }
             .foregroundStyle(Theme.muted)
@@ -762,18 +762,18 @@ private struct GenerationRunCard: View {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(Theme.accent.opacity(0.14))
                     Image(systemName: "doc.text.magnifyingglass")
-                        .font(.system(size: 13, weight: .semibold))
+                        .scaledFont(size: 13, weight: .semibold)
                         .foregroundStyle(Theme.accent)
                 }
                 .frame(width: 32, height: 32)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(run.recipeName)
-                        .font(.system(size: 13, weight: .semibold))
+                        .scaledFont(size: 13, weight: .semibold)
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                     Text(run.createdAt.formatted(date: .abbreviated, time: .shortened))
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 0)
@@ -782,7 +782,7 @@ private struct GenerationRunCard: View {
             }
 
             Text(preview)
-                .font(.system(size: 11.5))
+                .scaledFont(size: 11.5)
                 .foregroundStyle(Theme.secondary)
                 .lineSpacing(4)
                 .lineLimit(4)
@@ -795,14 +795,14 @@ private struct GenerationRunCard: View {
 
             HStack(spacing: 6) {
                 Image(systemName: "cpu")
-                    .font(.system(size: 9))
+                    .scaledFont(size: 9)
                 Text(run.model)
-                    .font(.mono(8.5))
+                    .scaledMono(8.5)
                     .lineLimit(1)
                 Spacer()
                 if !run.status.isEmpty {
                     Text(run.status)
-                        .font(.mono(8.5))
+                        .scaledMono(8.5)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
                         .background(Capsule().fill(Theme.panelAlt))
@@ -839,18 +839,18 @@ struct RecipeCard: View {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(Theme.red.opacity(0.13))
                     Image(systemName: "square.stack.3d.up.fill")
-                        .font(.system(size: 13, weight: .semibold))
+                        .scaledFont(size: 13, weight: .semibold)
                         .foregroundStyle(Theme.red)
                 }
                 .frame(width: 32, height: 32)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(recipe.name)
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .scaledFont(size: 13.5, weight: .semibold)
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                     Text("\(recipe.scenario) · v\(recipe.version) · \(recipe.variables.count) 个变量")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)
                 }
@@ -858,7 +858,7 @@ struct RecipeCard: View {
             }
 
             Text(recipe.prompt)
-                .font(.system(size: 11.5))
+                .scaledFont(size: 11.5)
                 .foregroundStyle(Theme.secondary)
                 .lineSpacing(4)
                 .lineLimit(3)
@@ -880,7 +880,7 @@ struct RecipeCard: View {
 
             HStack(spacing: 8) {
                 Text("\(recipe.checklist.count) 项质检")
-                    .font(.mono(8.5))
+                    .scaledMono(8.5)
                     .foregroundStyle(Theme.muted)
                 Spacer()
                 Button("运行配方") { app.runRecipe = recipe }
@@ -909,7 +909,7 @@ private struct CompactActionButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 10.5, weight: emphasized ? .semibold : .medium))
+            .scaledFont(size: 10.5, weight: emphasized ? .semibold : .medium)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(

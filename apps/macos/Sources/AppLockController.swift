@@ -357,16 +357,16 @@ struct LockScreenView: View {
                         .strokeBorder(Theme.accent.opacity(0.38), lineWidth: 1)
                         .frame(width: 104, height: 104)
                     Image(systemName: "touchid")
-                        .font(.system(size: 42, weight: .regular))
+                        .scaledFont(size: 42, weight: .regular)
                         .foregroundStyle(Theme.accent)
                 }
 
                 VStack(spacing: 9) {
                     Text("OpenLawyer 已锁定")
-                        .font(.system(size: 25, weight: .semibold, design: .rounded))
+                        .scaledFont(size: 25, weight: .semibold, design: .rounded)
                         .foregroundStyle(Theme.text)
                     Text(lock.guidanceText)
-                        .font(.system(size: 13.5))
+                        .scaledFont(size: 13.5)
                         .foregroundStyle(Theme.secondary)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 420)
@@ -382,7 +382,7 @@ struct LockScreenView: View {
                                     .controlSize(.small)
                             } else {
                                 Image(systemName: lock.primaryButtonSymbol)
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .scaledFont(size: 14, weight: .semibold)
                             }
                             Text(lock.primaryButtonTitle)
                         }
@@ -407,7 +407,7 @@ struct LockScreenView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                         Text(error)
                     }
-                    .font(.system(size: 12.5))
+                    .scaledFont(size: 12.5)
                     .foregroundStyle(Theme.amber)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 440)
@@ -419,10 +419,10 @@ struct LockScreenView: View {
 
                 HStack(spacing: 8) {
                     Image(systemName: "lock.fill")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                     Text("启动、休眠唤醒、锁屏或重新打开窗口时，需要重新验证身份。")
                 }
-                .font(.system(size: 12))
+                .scaledFont(size: 12)
                 .foregroundStyle(Theme.muted)
             }
             .padding(42)

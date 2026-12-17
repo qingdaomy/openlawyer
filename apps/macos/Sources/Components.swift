@@ -22,7 +22,7 @@ struct AssistantAvatar: View {
             .fill(tint.opacity(0.16))
             .overlay(
                 Image(systemName: assistant.symbol)
-                    .font(.system(size: size * 0.42, weight: .medium))
+                    .scaledFont(size: size * 0.42, weight: .medium)
                     .foregroundStyle(tint)
             )
             .overlay(
@@ -39,7 +39,7 @@ struct TagChip: View {
 
     var body: some View {
         Text(text)
-            .font(.mono(10))
+            .scaledMono(10)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .background(
@@ -59,13 +59,13 @@ struct StatCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .medium))
+                .scaledFont(size: 16, weight: .medium)
                 .foregroundStyle(tint)
             Text(value)
-                .font(.system(size: 30, weight: .semibold, design: .rounded))
+                .scaledFont(size: 30, weight: .semibold, design: .rounded)
                 .foregroundStyle(Theme.text)
             Text(label)
-                .font(.system(size: 13.5, weight: .medium))
+                .scaledFont(size: 13.5, weight: .medium)
                 .foregroundStyle(Theme.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -104,15 +104,15 @@ struct SectionCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(size: 13, weight: .semibold)
                     .foregroundStyle(tint)
                 Text(section.title)
-                    .font(.system(size: 14, weight: .semibold))
+                    .scaledFont(size: 14, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Spacer(minLength: 0)
             }
             Text(section.body)
-                .font(.system(size: 13.5))
+                .scaledFont(size: 13.5)
                 .foregroundStyle(Theme.secondary)
                 .lineSpacing(5)
                 .textSelection(.enabled)
@@ -131,13 +131,13 @@ struct EmptyHint: View {
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 26, weight: .light))
+                .scaledFont(size: 26, weight: .light)
                 .foregroundStyle(Theme.muted)
             Text(title)
-                .font(.system(size: 13, weight: .medium))
+                .scaledFont(size: 13, weight: .medium)
                 .foregroundStyle(Theme.secondary)
             Text(detail)
-                .font(.system(size: 11))
+                .scaledFont(size: 11)
                 .foregroundStyle(Theme.muted)
                 .multilineTextAlignment(.center)
         }
@@ -167,10 +167,10 @@ struct PageHeader: View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title)
-                    .font(.system(size: 24, weight: .semibold))
+                    .scaledFont(size: 24, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Text(subtitle)
-                    .font(.system(size: 12.5))
+                    .scaledFont(size: 12.5)
                     .foregroundStyle(Theme.secondary)
             }
             Spacer()
@@ -186,7 +186,7 @@ struct TrustPill: View {
 
     var body: some View {
         Text(level.label)
-            .font(.mono(10))
+            .scaledMono(10)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .background(
@@ -206,7 +206,7 @@ struct LabeledInput: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
-                .font(.system(size: 10.5))
+                .scaledFont(size: 10.5)
                 .foregroundStyle(Theme.secondary)
 
             Group {
@@ -217,7 +217,7 @@ struct LabeledInput: View {
                 }
             }
             .textFieldStyle(.plain)
-            .font(.system(size: 12.5))
+            .scaledFont(size: 12.5)
             .foregroundStyle(Theme.text)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -242,19 +242,19 @@ struct LabeledTextEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
-                .font(.system(size: 10.5))
+                .scaledFont(size: 10.5)
                 .foregroundStyle(Theme.secondary)
 
             ZStack(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(placeholder)
-                        .font(.system(size: 12.5))
+                        .scaledFont(size: 12.5)
                         .foregroundStyle(Theme.muted)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 9)
                 }
                 TextEditor(text: $text)
-                    .font(.system(size: 12.5))
+                    .scaledFont(size: 12.5)
                     .foregroundStyle(Theme.text)
                     .scrollContentBackground(.hidden)
                     .background(Color.clear)

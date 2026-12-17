@@ -146,14 +146,14 @@ struct ContentHubViewContent: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Text("平台数据")
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(size: 13, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Text(snapshot == nil ? "暂无数据" : "已采集")
-                    .font(.mono(8))
+                    .scaledMono(8)
                     .foregroundStyle(snapshot == nil ? Theme.muted : Theme.green)
                 if let snapshot {
                     Text(Date(timeIntervalSince1970: snapshot.ts / 1000).formatted(date: .omitted, time: .shortened))
-                        .font(.mono(8))
+                        .scaledMono(8)
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
@@ -166,7 +166,7 @@ struct ContentHubViewContent: View {
                         HStack(spacing: 4) {
                             PlatformLogo(platform: platform, size: 12)
                             Text(platform.name)
-                                .font(.system(size: 10, weight: .medium))
+                                .scaledFont(size: 10, weight: .medium)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
@@ -194,7 +194,7 @@ struct ContentHubViewContent: View {
 
             if snapshot == nil {
                 Text("\(dataPlatform.name)还没有采集到数据。登录后等待下一轮采集。")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
             }
         }
@@ -204,10 +204,10 @@ struct ContentHubViewContent: View {
     private func dataMetric(_ label: String, _ value: String, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label)
-                .font(.mono(8))
+                .scaledMono(8)
                 .foregroundStyle(Theme.muted)
             Text(value)
-                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                .scaledFont(size: 18, weight: .semibold, design: .rounded)
                 .foregroundStyle(value == "--" ? Theme.muted : Theme.text)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -251,10 +251,10 @@ struct ContentHubViewContent: View {
                     .opacity(bound ? 1 : 0.55)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(platform.name)
-                        .font(.system(size: 11, weight: .medium))
+                        .scaledFont(size: 11, weight: .medium)
                         .foregroundStyle(Theme.text)
                     Text(statusText)
-                        .font(.mono(8))
+                        .scaledMono(8)
                         .foregroundStyle(statusTint)
                 }
                 Spacer(minLength: 4)
@@ -277,12 +277,12 @@ struct ContentHubViewContent: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("已发布作品")
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(size: 13, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Spacer()
                 if let metrics = app.douyinMetrics {
                     Text("抖音 · \(metrics.latest.items.count) 条")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                 }
             }
@@ -292,11 +292,11 @@ struct ContentHubViewContent: View {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.desc.isEmpty ? item.aweme_id : item.desc)
-                                .font(.system(size: 11.5, weight: .medium))
+                                .scaledFont(size: 11.5, weight: .medium)
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(1)
                             Text(Date(timeIntervalSince1970: item.create_time).formatted(date: .abbreviated, time: .shortened))
-                                .font(.mono(8))
+                                .scaledMono(8)
                                 .foregroundStyle(Theme.muted)
                         }
                         Spacer()
@@ -308,7 +308,7 @@ struct ContentHubViewContent: View {
                 }
             } else {
                 Text("暂无数据，等待每小时采集。")
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                     .foregroundStyle(Theme.muted)
             }
         }
@@ -318,10 +318,10 @@ struct ContentHubViewContent: View {
     private func smallStat(_ label: String, _ value: Int) -> some View {
         VStack(alignment: .trailing, spacing: 1) {
             Text("\(value)")
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .scaledFont(size: 13, weight: .semibold, design: .rounded)
                 .foregroundStyle(Theme.text)
             Text(label)
-                .font(.mono(8))
+                .scaledMono(8)
                 .foregroundStyle(Theme.muted)
         }
         .frame(width: 46, alignment: .trailing)
@@ -331,18 +331,18 @@ struct ContentHubViewContent: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("今日流水线")
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(size: 13, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Spacer()
                 Text(Date().formatted(date: .abbreviated, time: .omitted))
-                    .font(.mono(9))
+                    .scaledMono(9)
                     .foregroundStyle(Theme.muted)
             }
 
             ForEach(Array(pipelineSteps.enumerated()), id: \.offset) { _, step in
                 HStack(spacing: 10) {
                     Text(step.time)
-                        .font(.mono(10))
+                        .scaledMono(10)
                         .foregroundStyle(Theme.muted)
                         .frame(width: 38, alignment: .leading)
 
@@ -351,13 +351,13 @@ struct ContentHubViewContent: View {
                         .frame(width: 6, height: 6)
 
                     Text(step.title)
-                        .font(.system(size: 12))
+                        .scaledFont(size: 12)
                         .foregroundStyle(Theme.text)
 
                     Spacer()
 
                     Text(step.state)
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(step.tint)
                 }
                 .padding(.vertical, 3)
@@ -366,7 +366,7 @@ struct ContentHubViewContent: View {
             if lastVideoMessage == nil {
                 HStack {
                     Text(app.production == nil ? "还没有成片，先用当前文案生成一版。" : "正在生成成片…")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                     Spacer()
                     Button("生成成片") { app.startProduction() }
@@ -384,13 +384,13 @@ struct ContentHubViewContent: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("发布账号")
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(size: 13, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Spacer()
                 HStack(spacing: 4) {
                     Circle().fill(Theme.green).frame(width: 5, height: 5)
                     Text("已连接")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.green)
                 }
             }
@@ -404,7 +404,7 @@ struct ContentHubViewContent: View {
             }
 
             Text("发布前会先给你预览。账号受限时会自动暂停并在页面显示状态，不会静默重试。")
-                .font(.system(size: 10))
+                .scaledFont(size: 10)
                 .foregroundStyle(Theme.muted)
                 .lineSpacing(3)
         }
@@ -415,11 +415,11 @@ struct ContentHubViewContent: View {
     private func accountRow(_ label: String, _ value: String) -> some View {
         HStack {
             Text(label)
-                .font(.system(size: 11))
+                .scaledFont(size: 11)
                 .foregroundStyle(Theme.secondary)
             Spacer()
             Text(value)
-                .font(.mono(10))
+                .scaledMono(10)
                 .foregroundStyle(Theme.text)
         }
     }
@@ -428,7 +428,7 @@ struct ContentHubViewContent: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("今日选题")
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(size: 13, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Spacer()
                 Button {
@@ -458,7 +458,7 @@ struct ContentHubViewContent: View {
                 )
             } else {
                 Text(app.contentDraft)
-                    .font(.system(size: 12))
+                    .scaledFont(size: 12)
                     .foregroundStyle(Theme.text)
                     .lineSpacing(5)
                     .textSelection(.enabled)

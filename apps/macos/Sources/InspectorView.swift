@@ -14,7 +14,7 @@ struct InspectorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("上下文")
-                .font(.mono(9))
+                .scaledMono(9)
                 .foregroundStyle(Theme.muted)
                 .padding(.top, 18)
 
@@ -76,16 +76,16 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
                     Text(String(contact.name.prefix(1)))
-                        .font(.system(size: 16, weight: .semibold))
+                        .scaledFont(size: 16, weight: .semibold)
                         .foregroundStyle(Theme.accent)
                         .frame(width: 40, height: 40)
                         .background(Circle().fill(Theme.accentSoft))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(contact.name)
-                            .font(.system(size: 14, weight: .semibold))
+                            .scaledFont(size: 14, weight: .semibold)
                             .foregroundStyle(Theme.text)
                         Text(contact.type)
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(Theme.muted)
                     }
                 }
@@ -104,7 +104,7 @@ struct InspectorView: View {
                 if !contact.tags.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("标签")
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(Theme.muted)
                         HStack(spacing: 5) {
                             ForEach(contact.tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }, id: \.self) { tag in
@@ -117,10 +117,10 @@ struct InspectorView: View {
                 if !contact.note.isEmpty {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("备注")
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(Theme.muted)
                         Text(contact.note)
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .foregroundStyle(Theme.secondary)
                             .lineSpacing(3)
                     }
@@ -156,7 +156,7 @@ struct InspectorView: View {
 
                 if contact.email.isEmpty {
                     Text("这位客户还没有邮箱地址，先补充后再发送。")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.amber)
                 }
 
@@ -165,25 +165,25 @@ struct InspectorView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("事项")
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(Theme.muted)
                         Spacer()
                         Button("＋ 新增") { showAddMatter = true }
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .buttonStyle(.plain)
                             .foregroundStyle(Theme.accent)
                     }
                     let items = app.matters.filter { $0.contactId == contact.id }
                     if items.isEmpty {
                         Text("还没有事项")
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .foregroundStyle(Theme.muted)
                     } else {
                         ForEach(items) { matter in
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     Text(matter.title)
-                                        .font(.system(size: 11.5, weight: .medium))
+                                        .scaledFont(size: 11.5, weight: .medium)
                                         .foregroundStyle(Theme.text)
                                     Spacer(minLength: 0)
                                     Button(matter.isActive ? "结案" : "重开") {
@@ -199,23 +199,23 @@ struct InspectorView: View {
                                         }
                                         app.updateMatter(updated)
                                     }
-                                    .font(.system(size: 9))
+                                    .scaledFont(size: 9)
                                     .buttonStyle(.plain)
                                     .foregroundStyle(Theme.accent)
                                 }
                                 HStack(spacing: 6) {
                                     Text("\(matter.category) · \(matter.stage)")
-                                        .font(.mono(8.5))
+                                        .scaledMono(8.5)
                                         .foregroundStyle(Theme.secondary)
                                     if let deadline = matter.nextDeadlineAt {
                                         Text("期限 \(deadline.formatted(.dateTime.month().day()))")
-                                            .font(.mono(8.5))
+                                            .scaledMono(8.5)
                                             .foregroundStyle(deadline < Date() ? Theme.red : Theme.amber)
                                     }
                                 }
                                 if !matter.summary.isEmpty {
                                     Text(matter.summary)
-                                        .font(.system(size: 10))
+                                        .scaledFont(size: 10)
                                         .foregroundStyle(Theme.secondary)
                                         .lineLimit(2)
                                 }
@@ -231,35 +231,35 @@ struct InspectorView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("客户时间线")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
 
                     let activities = (try? app.store.activities(for: contact.id)) ?? []
                     if activities.isEmpty {
                         Text("还没有记录")
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .foregroundStyle(Theme.muted)
                     } else {
                         ForEach(Array(activities.prefix(12))) { activity in
                             HStack(alignment: .top, spacing: 8) {
                                 Image(systemName: activitySymbol(activity.kind))
-                                    .font(.system(size: 10))
+                                    .scaledFont(size: 10)
                                     .foregroundStyle(Theme.accent)
                                     .frame(width: 16, height: 16)
                                     .background(Circle().fill(Theme.accent.opacity(0.12)))
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(activity.title)
-                                        .font(.system(size: 11, weight: .medium))
+                                        .scaledFont(size: 11, weight: .medium)
                                         .foregroundStyle(Theme.text)
                                     if !activity.detail.isEmpty {
                                         Text(activity.detail)
-                                            .font(.system(size: 10))
+                                            .scaledFont(size: 10)
                                             .foregroundStyle(Theme.secondary)
                                             .lineLimit(2)
                                     }
                                     Text(activity.createdAt.formatted(date: .abbreviated, time: .shortened))
-                                        .font(.mono(8))
+                                        .scaledMono(8)
                                         .foregroundStyle(Theme.muted)
                                 }
                                 Spacer(minLength: 0)
@@ -284,11 +284,11 @@ struct InspectorView: View {
     private func detailRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .top) {
             Text(label)
-                .font(.system(size: 11))
+                .scaledFont(size: 11)
                 .foregroundStyle(Theme.muted)
                 .frame(width: 42, alignment: .leading)
             Text(value)
-                .font(.system(size: 11))
+                .scaledFont(size: 11)
                 .foregroundStyle(Theme.text)
                 .textSelection(.enabled)
             Spacer(minLength: 0)
@@ -305,10 +305,10 @@ struct InspectorView: View {
                     AssistantAvatar(assistant: assistant, size: 40)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(assistant.name)
-                            .font(.system(size: 14, weight: .semibold))
+                            .scaledFont(size: 14, weight: .semibold)
                             .foregroundStyle(Theme.text)
                         Text(assistant.tagline)
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .foregroundStyle(Theme.muted)
                     }
                 }
@@ -317,7 +317,7 @@ struct InspectorView: View {
                     TrustPill(level: assistant.trustLevel)
                     Spacer()
                     Text(assistant.enabled ? "运行中" : "已停用")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(assistant.enabled ? Theme.green : Theme.muted)
                 }
 
@@ -326,13 +326,13 @@ struct InspectorView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("能力")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                     ForEach(capabilities(for: assistant.roleKey), id: \.self) { item in
                         HStack(spacing: 6) {
                             Circle().fill(Theme.accent.opacity(0.6)).frame(width: 4, height: 4)
                             Text(item)
-                                .font(.system(size: 11))
+                                .scaledFont(size: 11)
                                 .foregroundStyle(Theme.secondary)
                         }
                     }
@@ -377,17 +377,17 @@ struct InspectorView: View {
                         .fill(Theme.accent.opacity(0.14))
                         .overlay(
                             Image(systemName: "sparkles")
-                                .font(.system(size: 16))
+                                .scaledFont(size: 16)
                                 .foregroundStyle(Theme.accent)
                         )
                         .frame(width: 40, height: 40)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(app.settings.lawyerName)
-                        .font(.system(size: 14, weight: .semibold))
+                        .scaledFont(size: 14, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text(app.settings.firmName.isEmpty ? "本地工作区" : app.settings.firmName)
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                 }
             }
@@ -403,7 +403,7 @@ struct InspectorView: View {
 
             VStack(alignment: .leading, spacing: 7) {
                 Text("快捷动作")
-                    .font(.mono(9))
+                    .scaledMono(9)
                     .foregroundStyle(Theme.muted)
                 quickButton("去对话", "bubble.left") { app.section = .chat }
                 quickButton("看客户", "person.2") { app.section = .clients }
@@ -414,7 +414,7 @@ struct InspectorView: View {
             Spacer(minLength: 0)
 
             Text("数据保存在本机 · \(app.dbPath)")
-                .font(.mono(8.5))
+                .scaledMono(8.5)
                 .foregroundStyle(Theme.muted)
                 .lineLimit(2)
                 .textSelection(.enabled)
@@ -438,9 +438,9 @@ struct InspectorView: View {
         Button(action: action) {
             HStack(spacing: 7) {
                 Image(systemName: symbol)
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                 Text(title)
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                 Spacer()
             }
             .padding(.horizontal, 9)
@@ -470,10 +470,10 @@ struct SendEmailSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("发送邮件 · \(contact.name)")
-                        .font(.system(size: 15, weight: .semibold))
+                        .scaledFont(size: 15, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text(contact.email.isEmpty ? "这位客户还没有邮箱地址" : "收件人：\(contact.email)")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(contact.email.isEmpty ? Theme.amber : Theme.muted)
                 }
                 Spacer()
@@ -486,12 +486,12 @@ struct SendEmailSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("附件（来自知识库）")
-                    .font(.system(size: 10.5))
+                    .scaledFont(size: 10.5)
                     .foregroundStyle(Theme.secondary)
 
                 if app.documents.isEmpty {
                     Text("知识库还没有文档")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 } else {
                     ScrollView {
@@ -506,10 +506,10 @@ struct SendEmailSheet: View {
                                 )) {
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(document.title)
-                                            .font(.system(size: 11))
+                                            .scaledFont(size: 11)
                                             .foregroundStyle(Theme.text)
                                         Text(document.type)
-                                            .font(.mono(8))
+                                            .scaledMono(8)
                                             .foregroundStyle(Theme.muted)
                                     }
                                 }
@@ -523,7 +523,7 @@ struct SendEmailSheet: View {
 
             if !status.isEmpty {
                 Text(status)
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(status.contains("失败") ? Theme.red : Theme.green)
             }
 
@@ -601,10 +601,10 @@ struct AddClientActivitySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("记录客户服务 · \(contact.name)")
-                .font(.system(size: 15, weight: .semibold))
+                .scaledFont(size: 15, weight: .semibold)
                 .foregroundStyle(Theme.text)
             Text("每一次咨询、合同、邮件、面谈和交付都会进入客户时间线。")
-                .font(.system(size: 10))
+                .scaledFont(size: 10)
                 .foregroundStyle(Theme.muted)
 
             Picker("类型", selection: $kind) {
@@ -618,7 +618,7 @@ struct AddClientActivitySheet: View {
                 .textFieldStyle(.roundedBorder)
 
             TextEditor(text: $detail)
-                .font(.system(size: 11.5))
+                .scaledFont(size: 11.5)
                 .scrollContentBackground(.hidden)
                 .padding(8)
                 .frame(height: 120)

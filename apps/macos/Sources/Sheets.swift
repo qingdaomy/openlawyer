@@ -34,7 +34,7 @@ struct AddContactSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("新增客户")
-                .font(.system(size: 15, weight: .semibold))
+                .scaledFont(size: 15, weight: .semibold)
                 .foregroundStyle(Theme.text)
 
             HStack(spacing: 12) {
@@ -54,7 +54,7 @@ struct AddContactSheet: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("客户类型")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                     Picker("", selection: $type) {
                         ForEach(types, id: \.self) { Text($0).tag($0) }
@@ -65,7 +65,7 @@ struct AddContactSheet: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("客户来源")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                     Picker("", selection: $source) {
                         ForEach(sources, id: \.self) { Text($0).tag($0) }
@@ -82,7 +82,7 @@ struct AddContactSheet: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("客户阶段")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                     Picker("", selection: $stage) {
                         ForEach(stages, id: \.self) { Text($0).tag($0) }
@@ -91,14 +91,14 @@ struct AddContactSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("维护周期（天）")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                     HStack(spacing: 8) {
                         TextField("30", value: $cycleDays, format: .number)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 70)
                         Text("天")
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .foregroundStyle(Theme.secondary)
                         Spacer()
                     }
@@ -107,7 +107,7 @@ struct AddContactSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("客户标签")
-                    .font(.system(size: 10.5))
+                    .scaledFont(size: 10.5)
                     .foregroundStyle(Theme.secondary)
 
                 ScrollView {
@@ -125,7 +125,7 @@ struct AddContactSheet: View {
                                 }
                             } label: {
                                 Text(tag)
-                                    .font(.system(size: 10))
+                                    .scaledFont(size: 10)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 5)
                                     .background(
@@ -145,7 +145,7 @@ struct AddContactSheet: View {
                 .frame(maxHeight: 96)
 
                 Text("点击添加，再点一次移除")
-                    .font(.system(size: 9))
+                    .scaledFont(size: 9)
                     .foregroundStyle(Theme.muted)
             }
 
@@ -199,11 +199,11 @@ struct AddDocumentSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("导入知识文档")
-                .font(.system(size: 15, weight: .semibold))
+                .scaledFont(size: 15, weight: .semibold)
                 .foregroundStyle(Theme.text)
 
             Text("先支持粘贴文本。docx / pdf 解析在后续版本接入。")
-                .font(.system(size: 10.5))
+                .scaledFont(size: 10.5)
                 .foregroundStyle(Theme.muted)
 
             HStack(spacing: 12) {
@@ -211,7 +211,7 @@ struct AddDocumentSheet: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("类型")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                     Picker("", selection: $type) {
                         ForEach(types, id: \.self) { Text($0).tag($0) }
@@ -261,10 +261,10 @@ struct RunRecipeSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(recipe.name)
-                        .font(.system(size: 15, weight: .semibold))
+                        .scaledFont(size: 15, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text("\(recipe.scenario) · 填 \(recipe.variables.count) 个字段，助理出稿")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
@@ -291,7 +291,7 @@ struct RunRecipeSheet: View {
 
                     VStack(alignment: .leading, spacing: 5) {
                         Text("质检清单")
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(Theme.muted)
                         HStack(spacing: 5) {
                             ForEach(recipe.checklist, id: \.self) { item in
@@ -350,10 +350,10 @@ struct OutputSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(app.lastOutputTitle)
-                        .font(.system(size: 15, weight: .semibold))
+                        .scaledFont(size: 15, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text("可复制、导出 PDF 或发送给客户")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
@@ -373,7 +373,7 @@ struct OutputSheet: View {
 
             ScrollView {
                 Text(app.lastOutput)
-                    .font(.system(size: 12.5))
+                    .scaledFont(size: 12.5)
                     .foregroundStyle(Theme.text)
                     .lineSpacing(6)
                     .textSelection(.enabled)
@@ -410,7 +410,7 @@ struct AddRecipeSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("新建交付配方")
-                .font(.system(size: 15, weight: .semibold))
+                .scaledFont(size: 15, weight: .semibold)
                 .foregroundStyle(Theme.text)
 
             HStack(spacing: 12) {

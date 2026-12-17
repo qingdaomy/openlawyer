@@ -39,18 +39,18 @@ struct ImagePreviewOverlay: View {
                 HStack(spacing: 10) {
                     if !title.isEmpty {
                         Text(title)
-                            .font(.system(size: 12, weight: .medium))
+                            .scaledFont(size: 12, weight: .medium)
                             .foregroundStyle(.white.opacity(0.85))
                     }
                     Spacer()
                     Text("点击空白处返回")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(.white.opacity(0.45))
                     Button {
                         onClose()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .semibold))
+                            .scaledFont(size: 11, weight: .semibold)
                             .foregroundStyle(.white)
                             .frame(width: 26, height: 26)
                             .background(Circle().fill(.white.opacity(0.16)))

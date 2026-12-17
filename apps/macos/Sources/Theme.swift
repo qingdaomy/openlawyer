@@ -119,7 +119,7 @@ private struct HoverModifier: ViewModifier {
 struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
+            .scaledFont(size: 13, weight: .semibold)
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(
@@ -133,7 +133,7 @@ struct PrimaryButtonStyle: ButtonStyle {
 struct GhostButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .medium))
+            .scaledFont(size: 13, weight: .medium)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(
@@ -151,7 +151,7 @@ struct GhostButtonStyle: ButtonStyle {
 struct DangerButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12, weight: .medium))
+            .scaledFont(size: 12, weight: .medium)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(

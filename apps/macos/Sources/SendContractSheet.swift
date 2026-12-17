@@ -35,10 +35,10 @@ struct SendContractSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("发送给客户")
-                        .font(.system(size: 15, weight: .semibold))
+                        .scaledFont(size: 15, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text("客户有邮箱可直接发送；没有邮箱时下载 PDF 后自行发送。")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
@@ -54,19 +54,19 @@ struct SendContractSheet: View {
                     if let contact {
                         HStack(spacing: 8) {
                             Text(contact.name)
-                                .font(.system(size: 13, weight: .semibold))
+                                .scaledFont(size: 13, weight: .semibold)
                                 .foregroundStyle(Theme.text)
                             Text(contact.displayCompany)
-                                .font(.system(size: 10.5))
+                                .scaledFont(size: 10.5)
                                 .foregroundStyle(Theme.muted)
                             Spacer()
                             if hasEmail {
                                 Text(contact.email)
-                                    .font(.mono(9))
+                                    .scaledMono(9)
                                     .foregroundStyle(Theme.green)
                             } else {
                                 Text("无邮箱")
-                                    .font(.mono(9))
+                                    .scaledMono(9)
                                     .foregroundStyle(Theme.amber)
                             }
                         }
@@ -75,7 +75,7 @@ struct SendContractSheet: View {
                             TextField("邮件主题", text: $subject)
                                 .textFieldStyle(.roundedBorder)
                             TextEditor(text: $mailBody)
-                                .font(.system(size: 11.5))
+                                .scaledFont(size: 11.5)
                                 .scrollContentBackground(.hidden)
                                 .padding(8)
                                 .frame(height: 180)
@@ -88,16 +88,16 @@ struct SendContractSheet: View {
 
                             if account?.isValid != true {
                                 Text("尚未绑定发件邮箱，请先到 设置 → 邮件 完成绑定。")
-                                    .font(.system(size: 10))
+                                    .scaledFont(size: 10)
                                     .foregroundStyle(Theme.amber)
                             }
                         } else {
                             VStack(alignment: .leading, spacing: 7) {
                                 Text("这位客户还没有邮箱地址。")
-                                    .font(.system(size: 12, weight: .medium))
+                                    .scaledFont(size: 12, weight: .medium)
                                     .foregroundStyle(Theme.text)
                                 Text("可以下载 PDF 后通过微信、当面或其他方式发送。需要邮件发送时，请先在客户资料中补充邮箱。")
-                                    .font(.system(size: 10.5))
+                                    .scaledFont(size: 10.5)
                                     .foregroundStyle(Theme.secondary)
                             }
                             .padding(12)
@@ -112,7 +112,7 @@ struct SendContractSheet: View {
 
                         if let errorText {
                             Text(errorText)
-                                .font(.system(size: 10))
+                                .scaledFont(size: 10)
                                 .foregroundStyle(Theme.red)
                         }
 
@@ -138,7 +138,7 @@ struct SendContractSheet: View {
                         }
                     } else {
                         Text("还没有客户，请先在客户页添加。")
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .foregroundStyle(Theme.muted)
                             .frame(maxWidth: .infinity, minHeight: 220)
                     }
@@ -177,10 +177,10 @@ struct SendContractSheet: View {
                         HStack(spacing: 7) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.name)
-                                    .font(.system(size: 11.5, weight: item.id == contact?.id ? .semibold : .regular))
+                                    .scaledFont(size: 11.5, weight: item.id == contact?.id ? .semibold : .regular)
                                     .foregroundStyle(Theme.text)
                                 Text(item.email.isEmpty ? "无邮箱 · 可下载" : item.email)
-                                    .font(.system(size: 9))
+                                    .scaledFont(size: 9)
                                     .foregroundStyle(item.email.isEmpty ? Theme.muted : Theme.green)
                                     .lineLimit(1)
                             }

@@ -59,12 +59,12 @@ struct ChatView: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(app.chatThread == "group" ? "群聊 · 总控" : (app.assistants.first { $0.id == app.chatThread }?.name ?? "单聊"))
-                    .font(.system(size: 15, weight: .semibold))
+                    .scaledFont(size: 15, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Text(app.chatThread == "group"
                      ? "总控统一跟进 · @助理可点名 · 发送、发布、交付前都会先给你预览"
                      : "只和该助理对话 · 反馈与任务留在这个线程")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
             }
             Spacer()
@@ -91,7 +91,7 @@ struct ChatView: View {
     private func productionCard(_ production: AppState.ProductionState) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "film")
-                .font(.system(size: 13, weight: .medium))
+                .scaledFont(size: 13, weight: .medium)
                 .foregroundStyle(Theme.amber)
                 .frame(width: 26, height: 26)
                 .background(Circle().fill(Theme.amber.opacity(0.14)))
@@ -99,17 +99,17 @@ struct ChatView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("内容助理正在制作成片")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .scaledFont(size: 11.5, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Spacer()
                     Text("预计 \(AppState.timeString(production.eta))")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                 }
                 ProgressView(value: production.progress)
                     .tint(Theme.amber)
                 Text(production.stage)
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.secondary)
             }
         }
@@ -130,7 +130,7 @@ struct ChatView: View {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
                             Text("助理正在处理当前任务…")
-                                .font(.system(size: 11))
+                                .scaledFont(size: 11)
                                 .foregroundStyle(Theme.secondary)
                         }
                         .padding(.leading, 4)
@@ -163,7 +163,7 @@ struct ChatView: View {
             HStack(spacing: 8) {
                 Spacer(minLength: 80)
                 Text(message.text)
-                    .font(.system(size: 12.5))
+                    .scaledFont(size: 12.5)
                     .foregroundStyle(Theme.text)
                     .lineSpacing(4)
                     .textSelection(.enabled)
@@ -188,20 +188,20 @@ struct ChatView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
                         Text(assistantFor(message)?.name ?? "助理")
-                            .font(.system(size: 11, weight: .semibold))
+                            .scaledFont(size: 11, weight: .semibold)
                             .foregroundStyle(Theme.secondary)
                         Text(message.createdAt.formatted(date: .omitted, time: .shortened))
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(Theme.muted)
                     }
                     if let context = requestContext(for: message) {
                         Text("回复：\(context)")
-                            .font(.system(size: 9.5, weight: .medium))
+                            .scaledFont(size: 9.5, weight: .medium)
                             .foregroundStyle(Theme.accent.opacity(0.9))
                             .lineLimit(1)
                     }
                     Text(message.text)
-                        .font(.system(size: 12.5))
+                        .scaledFont(size: 12.5)
                         .foregroundStyle(Theme.text)
                         .lineSpacing(5)
                         .textSelection(.enabled)
@@ -246,7 +246,7 @@ struct ChatView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                                     .overlay(alignment: .bottomTrailing) {
                                         Text("点击放大")
-                                            .font(.system(size: 9))
+                                            .scaledFont(size: 9)
                                             .foregroundStyle(.white.opacity(0.85))
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 3)
@@ -264,7 +264,7 @@ struct ChatView: View {
                                     Image(systemName: "doc.richtext")
                                         .foregroundStyle(Theme.accent)
                                     Text("打开文件")
-                                        .font(.system(size: 11))
+                                        .scaledFont(size: 11)
                                         .foregroundStyle(Theme.text)
                                 }
                                 .padding(.horizontal, 12)
@@ -282,10 +282,10 @@ struct ChatView: View {
                                         .fill(Theme.panelAlt)
                                     VStack(spacing: 6) {
                                         Image(systemName: "play.rectangle.fill")
-                                            .font(.system(size: 26))
+                                            .scaledFont(size: 26)
                                             .foregroundStyle(Theme.accent)
                                         Text("成片已生成 · 点击预览")
-                                            .font(.system(size: 10))
+                                            .scaledFont(size: 10)
                                             .foregroundStyle(Theme.secondary)
                                     }
                                 }
@@ -341,7 +341,7 @@ struct ChatView: View {
                     .frame(width: 26, height: 26)
                     .overlay(
                         Image(systemName: "person")
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .foregroundStyle(Theme.muted)
                     )
             }
@@ -379,7 +379,7 @@ struct ChatView: View {
                         imageData = nil
                         self.imagePreview = nil
                     }
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.red)
                     Spacer()
                 }
@@ -404,16 +404,16 @@ struct ChatView: View {
             if let skill = activeSkill {
                 HStack(spacing: 7) {
                     Image(systemName: skill.skillKind == "expert" ? "person.crop.rectangle.stack.fill" : "sparkles")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .scaledFont(size: 10.5, weight: .semibold)
                         .foregroundStyle(Theme.accent)
                     Text("正在使用\(skill.skillKind == "expert" ? "专家" : "技能")：\(skill.skillName ?? "")")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .scaledFont(size: 10.5, weight: .medium)
                         .foregroundStyle(Theme.text)
                     Button {
                         activeSkill = nil
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 8.5, weight: .bold))
+                            .scaledFont(size: 8.5, weight: .bold)
                             .foregroundStyle(Theme.secondary)
                             .frame(width: 18, height: 18)
                             .background(Circle().fill(Theme.panelAlt))
@@ -440,7 +440,7 @@ struct ChatView: View {
                     pickImage()
                 } label: {
                     Image(systemName: "photo")
-                        .font(.system(size: 12, weight: .medium))
+                        .scaledFont(size: 12, weight: .medium)
                         .foregroundStyle(Theme.accent)
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Theme.panel))
@@ -455,7 +455,7 @@ struct ChatView: View {
                 )
                     .lineLimit(1...4)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
+                    .scaledFont(size: 12.5)
                     .foregroundStyle(Theme.text)
                     .onSubmit(send)
                     .focused($inputFocused)
@@ -467,7 +467,7 @@ struct ChatView: View {
                     send()
                 } label: {
                     Image(systemName: "arrow.up")
-                        .font(.system(size: 12, weight: .bold))
+                        .scaledFont(size: 12, weight: .bold)
                         .foregroundStyle(Theme.onAccent)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Theme.accent))

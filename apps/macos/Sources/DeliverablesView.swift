@@ -26,13 +26,13 @@ struct DeliverablesView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("在群聊里直接说：")
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(Theme.secondary)
                     Text("“帮我做一张律师个人专属海报”")
                     Text("“帮我做一份介绍 PPT”")
                     Text("“帮我做一个对外展示 H5”")
                 }
-                .font(.system(size: 12))
+                .scaledFont(size: 12)
                 .foregroundStyle(Theme.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .panel(padding: 14)
@@ -69,14 +69,14 @@ struct DeliverablesView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.title)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .scaledFont(size: 12.5, weight: .medium)
                     .foregroundStyle(Theme.text)
                 Text("\(typeLabel(item.type)) · \(item.createdAt.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.mono(9))
+                    .scaledMono(9)
                     .foregroundStyle(Theme.muted)
                 if let url = item.url, !url.isEmpty {
                     Text(url)
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.accent)
                         .textSelection(.enabled)
                         .lineLimit(1)
@@ -121,7 +121,7 @@ struct DeliverablesView: View {
                     .stroke(Theme.border, lineWidth: 1))
         } else {
             Image(systemName: symbol(item.type))
-                .font(.system(size: 14, weight: .medium))
+                .scaledFont(size: 14, weight: .medium)
                 .foregroundStyle(tint(item.type))
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(tint(item.type).opacity(0.12)))

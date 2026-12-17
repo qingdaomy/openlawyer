@@ -16,10 +16,10 @@ struct ImportContractsSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("批量导入合同")
-                        .font(.system(size: 15, weight: .semibold))
+                        .scaledFont(size: 15, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text("支持 PDF、Word、RTF、TXT、Markdown；本地解析，不上传原文。")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
@@ -31,13 +31,13 @@ struct ImportContractsSheet: View {
                 if files.isEmpty {
                     VStack(spacing: 8) {
                         Image(systemName: "doc.badge.plus")
-                            .font(.system(size: 28))
+                            .scaledFont(size: 28)
                             .foregroundStyle(Theme.muted)
                         Text("还没有选择文件")
-                            .font(.system(size: 12))
+                            .scaledFont(size: 12)
                             .foregroundStyle(Theme.secondary)
                         Text("可以一次选中多份合同，导入后自动转成可复用的配方。")
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .foregroundStyle(Theme.muted)
                     }
                     .frame(maxWidth: .infinity, minHeight: 220)
@@ -46,15 +46,15 @@ struct ImportContractsSheet: View {
                         ForEach(files, id: \.self) { url in
                             HStack(spacing: 8) {
                                 Image(systemName: icon(for: url))
-                                    .font(.system(size: 11))
+                                    .scaledFont(size: 11)
                                     .foregroundStyle(Theme.purple)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(url.lastPathComponent)
-                                        .font(.system(size: 11.5))
+                                        .scaledFont(size: 11.5)
                                         .foregroundStyle(Theme.text)
                                         .lineLimit(1)
                                     Text(sizeText(url))
-                                        .font(.mono(8))
+                                        .scaledMono(8)
                                         .foregroundStyle(Theme.muted)
                                 }
                                 Spacer()
@@ -62,7 +62,7 @@ struct ImportContractsSheet: View {
                                     files.removeAll { $0 == url }
                                 } label: {
                                     Image(systemName: "xmark")
-                                        .font(.system(size: 9))
+                                        .scaledFont(size: 9)
                                 }
                                 .buttonStyle(GhostButtonStyle())
                             }
@@ -86,18 +86,18 @@ struct ImportContractsSheet: View {
 
             Toggle("同时提炼为合同配方（可复制给小文修改生成）", isOn: $makeRecipes)
                 .toggleStyle(.checkbox)
-                .font(.system(size: 11.5))
+                .scaledFont(size: 11.5)
                 .foregroundStyle(Theme.secondary)
 
             Text("批量提炼先使用本地结构识别，不消耗模型额度；导入后可直接使用、复制给小文或继续编辑。")
-                .font(.system(size: 9.5))
+                .scaledFont(size: 9.5)
                 .foregroundStyle(Theme.muted)
 
             HStack(spacing: 8) {
                 if busy {
                     ProgressView().controlSize(.small)
                     Text(progress)
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.accent)
                 }
                 Spacer()

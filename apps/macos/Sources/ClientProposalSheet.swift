@@ -22,10 +22,10 @@ struct ClientProposalSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("客户方案 · \(contact.name)")
-                        .font(.system(size: 16, weight: .semibold))
+                        .scaledFont(size: 16, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text("根据客户情况生成可发送的服务方案")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
@@ -38,7 +38,7 @@ struct ClientProposalSheet: View {
                     VStack(alignment: .leading, spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("服务类型")
-                                .font(.system(size: 10.5, weight: .medium))
+                                .scaledFont(size: 10.5, weight: .medium)
                                 .foregroundStyle(Theme.secondary)
                             Picker("", selection: $serviceType) {
                                 ForEach(types, id: \.self) { Text($0).tag($0) }
@@ -48,10 +48,10 @@ struct ClientProposalSheet: View {
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text("客户需求 / 背景")
-                                .font(.system(size: 10.5, weight: .medium))
+                                .scaledFont(size: 10.5, weight: .medium)
                                 .foregroundStyle(Theme.secondary)
                             TextEditor(text: $needs)
-                                .font(.system(size: 11))
+                                .scaledFont(size: 11)
                                 .frame(height: 110)
                                 .scrollContentBackground(.hidden)
                                 .padding(6)
@@ -66,14 +66,14 @@ struct ClientProposalSheet: View {
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("预算")
-                                    .font(.system(size: 10.5))
+                                    .scaledFont(size: 10.5)
                                     .foregroundStyle(Theme.secondary)
                                 TextField("例如 5 万 / 年", text: $budget)
                                     .textFieldStyle(.roundedBorder)
                             }
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("周期")
-                                    .font(.system(size: 10.5))
+                                    .scaledFont(size: 10.5)
                                     .foregroundStyle(Theme.secondary)
                                 TextField("例如 一年", text: $term)
                                     .textFieldStyle(.roundedBorder)
@@ -82,7 +82,7 @@ struct ClientProposalSheet: View {
 
                         if !status.isEmpty {
                             Text(status)
-                                .font(.system(size: 10))
+                                .scaledFont(size: 10)
                                 .foregroundStyle(busy ? Theme.accent : Theme.red)
                         }
 
@@ -91,7 +91,7 @@ struct ClientProposalSheet: View {
                             .disabled(busy || !app.settings.isModelConfigured)
                         if !app.settings.isModelConfigured {
                             Text("模型未配置，请先在设置中填写模型接口地址、模型名称和 API Key。")
-                                .font(.system(size: 9.5))
+                                .scaledFont(size: 9.5)
                                 .foregroundStyle(Theme.amber)
                         }
                     }
@@ -102,7 +102,7 @@ struct ClientProposalSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("方案正文")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .scaledFont(size: 11.5, weight: .semibold)
                             .foregroundStyle(Theme.text)
                         Spacer()
                         Button("导出 PDF") {
@@ -126,7 +126,7 @@ struct ClientProposalSheet: View {
                     }
 
                     TextEditor(text: $output)
-                        .font(.system(size: 12))
+                        .scaledFont(size: 12)
                         .lineSpacing(3)
                         .scrollContentBackground(.hidden)
                         .padding(10)

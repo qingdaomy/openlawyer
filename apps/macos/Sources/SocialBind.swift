@@ -37,7 +37,7 @@ struct PlatformTile: View {
                                     .opacity(bound ? 1 : 0.6)
                             } else {
                                 Image(systemName: symbol)
-                                    .font(.system(size: 18, weight: .medium))
+                                    .scaledFont(size: 18, weight: .medium)
                                     .foregroundStyle(bound ? tint : Theme.muted)
                             }
                         }
@@ -48,11 +48,11 @@ struct PlatformTile: View {
                     )
 
                 Text(name)
-                    .font(.system(size: 11, weight: .medium))
+                    .scaledFont(size: 11, weight: .medium)
                     .foregroundStyle(bound ? Theme.text : Theme.secondary)
 
                 Text(bound ? "已绑定" : (enabled ? "未绑定" : "即将支持"))
-                    .font(.mono(8))
+                    .scaledMono(8)
                     .foregroundStyle(bound ? tint : Theme.muted)
             }
             .frame(width: 88, height: 96)
@@ -90,10 +90,10 @@ struct DouyinBindSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(existing == nil ? "绑定抖音" : "抖音已绑定")
-                        .font(.system(size: 16, weight: .semibold))
+                        .scaledFont(size: 16, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text("新媒体发布 · 独立账号 · 本地 CLI")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
@@ -103,10 +103,10 @@ struct DouyinBindSheet: View {
 
             VStack(alignment: .leading, spacing: 9) {
                 Text("推荐：浏览器接管登录")
-                    .font(.system(size: 12, weight: .semibold))
+                    .scaledFont(size: 12, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Text("1. 打开创作者中心，在 Edge 里完成扫码/登录。\n2. 回到这里点「检测登录」，成功后自动接管。")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.secondary)
                     .lineSpacing(3)
                 HStack(spacing: 8) {
@@ -124,7 +124,7 @@ struct DouyinBindSheet: View {
 
                     if !bridgeStatus.isEmpty {
                         Text(bridgeStatus)
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .foregroundStyle(bridgeStatus.contains("已接管") ? Theme.green : Theme.amber)
                     }
                 }
@@ -151,21 +151,21 @@ struct DouyinBindSheet: View {
                     .frame(width: 64, height: 64)
                     .overlay(
                         Image(systemName: "music.note")
-                            .font(.system(size: 26, weight: .semibold))
+                            .scaledFont(size: 26, weight: .semibold)
                             .foregroundStyle(.white)
                     )
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("抖音")
-                        .font(.system(size: 14, weight: .semibold))
+                        .scaledFont(size: 14, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     if let existing {
                         Text("已绑定 · @\(existing.handle)")
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .foregroundStyle(Theme.green)
                     } else {
                         Text("扫码登录后即可用于发布与评论管理")
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .foregroundStyle(Theme.secondary)
                     }
                 }
@@ -174,11 +174,11 @@ struct DouyinBindSheet: View {
 
             if let existing {
                 Text("绑定时间：\(existing.boundAt.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
 
                 Text("解绑只会移除本机的绑定标记，不会退出抖音账号；重新登录会生成新的扫码会话。")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)
 
@@ -217,7 +217,7 @@ struct DouyinBindSheet: View {
                 }
 
                 Text(displayStatus)
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                     .foregroundStyle(status.contains("失败") ? Theme.red : Theme.secondary)
                     .lineSpacing(3)
 
@@ -251,12 +251,12 @@ struct DouyinBindSheet: View {
                 DisclosureGroup("扫码不好用？导入 Cookie", isExpanded: $showCookie) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("在已登录抖音的浏览器中打开开发者工具 → Network → 任意请求 → 复制完整的 cookie 请求头，粘贴到这里。")
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .foregroundStyle(Theme.muted)
                             .lineSpacing(3)
 
                         TextEditor(text: $cookie)
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .frame(height: 70)
                             .padding(6)
                             .background(
@@ -288,11 +288,11 @@ struct DouyinBindSheet: View {
                     }
                     .padding(.top, 6)
                 }
-                .font(.system(size: 11))
+                .scaledFont(size: 11)
                 .foregroundStyle(Theme.secondary)
 
                 Text("CLI：\(DouyinCLI.rootURL()?.path ?? "未安装")")
-                    .font(.mono(8))
+                    .scaledMono(8)
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
             }

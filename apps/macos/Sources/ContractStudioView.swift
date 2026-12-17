@@ -19,17 +19,17 @@ struct ContractStudioSection: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("标准模板 + 律师范本学习 + AI 诊断")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .scaledFont(size: 12.5, weight: .medium)
                         .foregroundStyle(Theme.text)
                     Text("先用标准结构起草，再由模型按清单审查风险，最后导出规范排版 PDF。")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                 }
                 Spacer()
                 Button("批量导入合同") { showImport = true }
                     .buttonStyle(GhostButtonStyle())
                 Text("\(app.contractTemplates.count) 个模板")
-                    .font(.mono(9))
+                    .scaledMono(9)
                     .foregroundStyle(Theme.muted)
             }
             .panel(padding: 14)
@@ -37,15 +37,15 @@ struct ContractStudioSection: View {
             if !templateDocuments.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("从你上传的范本提炼")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .scaledFont(size: 11.5, weight: .medium)
                         .foregroundStyle(Theme.text)
                     ForEach(templateDocuments.prefix(4)) { document in
                         HStack(spacing: 8) {
                             Image(systemName: "doc.text")
-                                .font(.system(size: 11))
+                                .scaledFont(size: 11)
                                 .foregroundStyle(Theme.purple)
                             Text(document.title)
-                                .font(.system(size: 11.5))
+                                .scaledFont(size: 11.5)
                                 .foregroundStyle(Theme.secondary)
                                 .lineLimit(1)
                             Spacer()
@@ -92,15 +92,15 @@ private struct ContractTemplateCard: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(template.name)
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .scaledFont(size: 13.5, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text(template.category)
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(template.builtin ? Theme.accent : Theme.purple)
                 }
                 Spacer()
                 Text(template.builtin ? "标准" : "我的")
-                    .font(.mono(8))
+                    .scaledMono(8)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
                     .background(Capsule().fill((template.builtin ? Theme.accent : Theme.purple).opacity(0.14)))
@@ -108,7 +108,7 @@ private struct ContractTemplateCard: View {
             }
 
             Text(template.summary)
-                .font(.system(size: 10.5))
+                .scaledFont(size: 10.5)
                 .foregroundStyle(Theme.secondary)
                 .lineLimit(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -117,11 +117,11 @@ private struct ContractTemplateCard: View {
                 Label("\(template.sections.count) 条", systemImage: "list.number")
                 Label("\(template.fields.count) 项", systemImage: "square.and.pencil")
             }
-            .font(.mono(9))
+            .scaledMono(9)
             .foregroundStyle(Theme.muted)
 
             Text(template.source)
-                .font(.system(size: 9))
+                .scaledFont(size: 9)
                 .foregroundStyle(Theme.muted)
                 .lineLimit(1)
 
@@ -225,10 +225,10 @@ private struct ContractComposeSheet: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(template.name)
-                    .font(.system(size: 16, weight: .semibold))
+                    .scaledFont(size: 16, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Text("\(template.category) · \(template.sections.count) 条 · \(template.source)")
-                    .font(.mono(9))
+                    .scaledMono(9)
                     .foregroundStyle(Theme.muted)
             }
             Spacer()
@@ -253,11 +253,11 @@ private struct ContractComposeSheet: View {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("服务客户")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .scaledFont(size: 10.5, weight: .medium)
                         .foregroundStyle(Theme.secondary)
                     if app.contacts.isEmpty {
                         Text("还没有客户，请先到客户页添加。")
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .foregroundStyle(Theme.amber)
                     } else {
                         Picker("", selection: $clientID) {
@@ -270,26 +270,26 @@ private struct ContractComposeSheet: View {
                     }
                     if let client = selectedClient {
                         Text("合同任务会记录到 \(client.name) 的客户时间线。")
-                            .font(.system(size: 9.5))
+                            .scaledFont(size: 9.5)
                             .foregroundStyle(Theme.muted)
                     }
                 }
 
                 Text("填写要素")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .scaledFont(size: 11.5, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Text("留空的项会用【待补充】标注，不会编造。")
-                    .font(.system(size: 9.5))
+                    .scaledFont(size: 9.5)
                     .foregroundStyle(Theme.muted)
 
                 ForEach(template.fields) { field in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(field.label)
-                            .font(.system(size: 10.5, weight: .medium))
+                            .scaledFont(size: 10.5, weight: .medium)
                             .foregroundStyle(Theme.secondary)
                         if field.multiline {
                             TextEditor(text: binding(for: field.key))
-                                .font(.system(size: 11))
+                                .scaledFont(size: 11)
                                 .frame(height: 62)
                                 .scrollContentBackground(.hidden)
                                 .padding(5)
@@ -302,22 +302,22 @@ private struct ContractComposeSheet: View {
                         } else {
                             TextField(field.placeholder, text: binding(for: field.key))
                                 .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 11))
+                                .scaledFont(size: 11)
                         }
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text("诊断清单")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .scaledFont(size: 10.5, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     ForEach(template.checklist, id: \.self) { item in
                         HStack(alignment: .top, spacing: 5) {
                             Image(systemName: "checkmark.seal")
-                                .font(.system(size: 9))
+                                .scaledFont(size: 9)
                                 .foregroundStyle(Theme.green)
                             Text(item)
-                                .font(.system(size: 9.5))
+                                .scaledFont(size: 9.5)
                                 .foregroundStyle(Theme.secondary)
                         }
                     }
@@ -332,12 +332,12 @@ private struct ContractComposeSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("合同正文")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .scaledFont(size: 11.5, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 if busy {
                     ProgressView().controlSize(.small)
                     Text(status)
-                        .font(.system(size: 9.5))
+                        .scaledFont(size: 9.5)
                         .foregroundStyle(Theme.accent)
                 }
                 Spacer()
@@ -356,7 +356,7 @@ private struct ContractComposeSheet: View {
             }
 
             TextEditor(text: $draft)
-                .font(.system(size: 12))
+                .scaledFont(size: 12)
                 .lineSpacing(3)
                 .scrollContentBackground(.hidden)
                 .padding(10)
@@ -369,11 +369,11 @@ private struct ContractComposeSheet: View {
 
             HStack {
                 Text("AI 诊断")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .scaledFont(size: 11.5, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 if !issues.isEmpty {
                     Text("\(issues.count) 项")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.amber)
                 }
                 Spacer()
@@ -387,7 +387,7 @@ private struct ContractComposeSheet: View {
             ScrollView {
                 if issues.isEmpty {
                     Text(draft.isEmpty ? "填写左侧要素后点「AI 生成 + 诊断」" : "尚无诊断结果，点上方重新生成，或再次运行诊断")
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.muted)
                         .padding(8)
                 } else {
@@ -395,13 +395,13 @@ private struct ContractComposeSheet: View {
                         ForEach(issues) { issue in
                             HStack(alignment: .top, spacing: 7) {
                                 Text(issue.level)
-                                    .font(.mono(8))
+                                    .scaledMono(8)
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 2)
                                     .background(Capsule().fill(issueColor(issue).opacity(0.15)))
                                     .foregroundStyle(issueColor(issue))
                                 Text(issue.text)
-                                    .font(.system(size: 10.5))
+                                    .scaledFont(size: 10.5)
                                     .foregroundStyle(Theme.secondary)
                                     .textSelection(.enabled)
                                 Spacer(minLength: 0)

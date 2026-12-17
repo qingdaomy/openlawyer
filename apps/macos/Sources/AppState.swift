@@ -62,6 +62,7 @@ final class AppState: ObservableObject {
     @Published var messages: [ChatMessage] = []
     @Published var settings: AppSettings = .default
     @Published var appearance: AppAppearance = AppearanceStore.load()
+    @Published var fontSize: AppFontSize = FontSizeStore.load()
     @Published var brief: Brief?
 
     @Published var selectedContactID: String?
@@ -2397,6 +2398,11 @@ final class AppState: ObservableObject {
 
     func applyAppearance() {
         NSApp.appearance = appearance.nsAppearance
+    }
+
+    func setFontSize(_ value: AppFontSize) {
+        fontSize = value
+        FontSizeStore.save(value)
     }
 
     func saveSettings() {

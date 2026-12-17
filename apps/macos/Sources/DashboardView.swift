@@ -47,7 +47,7 @@ struct DashboardView: View {
                             app.showAddContact = true
                         } label: {
                             Label("新增客户", systemImage: "person.badge.plus")
-                                .font(.system(size: 11.5, weight: .medium))
+                                .scaledFont(size: 11.5, weight: .medium)
                         }
                         .buttonStyle(GhostButtonStyle())
 
@@ -55,7 +55,7 @@ struct DashboardView: View {
                             showCalendar = true
                         } label: {
                             Label("日历", systemImage: "calendar")
-                                .font(.system(size: 11.5, weight: .medium))
+                                .scaledFont(size: 11.5, weight: .medium)
                         }
                         .buttonStyle(GhostButtonStyle())
                     }
@@ -128,11 +128,11 @@ struct DashboardView: View {
     private var quickCapture: some View {
         HStack(spacing: 8) {
             Image(systemName: "sparkles")
-                .font(.system(size: 12))
+                .scaledFont(size: 12)
                 .foregroundStyle(Theme.accent)
             TextField("说一句话：新增客户李总，某某科技公司，每 30 天维护；明天上午 10 点和张先生面谈；已联系王总…", text: $quickText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
+                .scaledFont(size: 12.5)
                 .foregroundStyle(Theme.text)
                 .onSubmit { runQuickCommand() }
             if !quickText.isEmpty {
@@ -156,17 +156,17 @@ struct DashboardView: View {
     private func panelHeader(_ title: String, count: Int? = nil, actionTitle: String? = nil, action: (() -> Void)? = nil) -> some View {
         HStack(spacing: 8) {
             Text(title)
-                .font(.system(size: 14.5, weight: .semibold))
+                .scaledFont(size: 14.5, weight: .semibold)
                 .foregroundStyle(Theme.text)
             if let count {
                 Text("\(count)")
-                    .font(.mono(10))
+                    .scaledMono(10)
                     .foregroundStyle(Theme.muted)
             }
             Spacer()
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.accent)
             }
@@ -186,29 +186,29 @@ struct DashboardView: View {
                             app.toggleEventDone(event)
                         } label: {
                             Image(systemName: event.isDone ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 13))
+                                .scaledFont(size: 13)
                                 .foregroundStyle(event.isDone ? Theme.green : Theme.muted)
                         }
                         .buttonStyle(.plain)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(event.title)
-                                .font(.system(size: 12.5, weight: .medium))
+                                .scaledFont(size: 12.5, weight: .medium)
                                 .foregroundStyle(event.isDone ? Theme.muted : Theme.text)
                                 .strikethrough(event.isDone)
                             HStack(spacing: 6) {
                                 Text("\(event.start.formatted(date: .omitted, time: .shortened))–\(event.end.formatted(date: .omitted, time: .shortened))")
-                                    .font(.mono(9))
+                                    .scaledMono(9)
                                     .foregroundStyle(Theme.secondary)
                                 if let contact = app.contacts.first(where: { $0.id == event.contactId }) {
                                     Text(contact.name)
-                                        .font(.system(size: 10))
+                                        .scaledFont(size: 10)
                                         .foregroundStyle(Theme.accent)
                                 }
                             }
                         }
                         Spacer(minLength: 0)
                         Text(eventKindLabel(event.kind))
-                            .font(.mono(8))
+                            .scaledMono(8)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Capsule().fill(eventTint(event.kind).opacity(0.14)))
@@ -219,16 +219,16 @@ struct DashboardView: View {
                 if !upcomingEvents.isEmpty {
                     Divider().overlay(Theme.border)
                     Text("接下来")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                     ForEach(upcomingEvents) { event in
                         HStack(spacing: 8) {
                             Text(event.start.formatted(.dateTime.month().day().hour().minute()))
-                                .font(.mono(9))
+                                .scaledMono(9)
                                 .foregroundStyle(Theme.secondary)
                                 .frame(width: 96, alignment: .leading)
                             Text(event.title)
-                                .font(.system(size: 11.5))
+                                .scaledFont(size: 11.5)
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(1)
                             Spacer()
@@ -257,10 +257,10 @@ struct DashboardView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(contact.name)
-                                    .font(.system(size: 12.5, weight: .medium))
+                                    .scaledFont(size: 12.5, weight: .medium)
                                     .foregroundStyle(Theme.text)
                                 Text("\(contact.displayCompany) · 每 \(contact.followupCycleDays) 天维护")
-                                    .font(.system(size: 10))
+                                    .scaledFont(size: 10)
                                     .foregroundStyle(Theme.secondary)
                                     .lineLimit(1)
                             }
@@ -272,7 +272,7 @@ struct DashboardView: View {
 
                         if let next = contact.nextFollowupAt {
                             Text(contact.isFollowupDue ? "已到期" : next.formatted(.dateTime.month().day()))
-                                .font(.mono(9))
+                                .scaledMono(9)
                                 .foregroundStyle(contact.isFollowupDue ? Theme.amber : Theme.secondary)
                         }
                         Button("已联系") {
@@ -313,26 +313,26 @@ struct DashboardView: View {
                         HStack(alignment: .top, spacing: 9) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(matter.title)
-                                    .font(.system(size: 12.5, weight: .medium))
+                                    .scaledFont(size: 12.5, weight: .medium)
                                     .foregroundStyle(Theme.text)
                                 HStack(spacing: 6) {
                                     if let contact = app.contacts.first(where: { $0.id == matter.contactId }) {
                                         Text(contact.name)
-                                            .font(.system(size: 10))
+                                            .scaledFont(size: 10)
                                             .foregroundStyle(Theme.accent)
                                     }
                                     Text(matter.category)
-                                        .font(.mono(9))
+                                        .scaledMono(9)
                                         .foregroundStyle(Theme.muted)
                                     Text(matter.stage)
-                                        .font(.mono(9))
+                                        .scaledMono(9)
                                         .foregroundStyle(Theme.secondary)
                                 }
                             }
                             Spacer(minLength: 0)
                             if let deadline = matter.nextDeadlineAt {
                                 Text(deadline.formatted(.dateTime.month().day()))
-                                    .font(.mono(9))
+                                    .scaledMono(9)
                                     .foregroundStyle(deadline < Date() ? Theme.red : Theme.amber)
                             }
                         }
@@ -369,11 +369,11 @@ struct DashboardView: View {
                 HStack {
                     Circle().fill(Theme.amber).frame(width: 6, height: 6)
                     Text(task.title)
-                        .font(.system(size: 11.5))
+                        .scaledFont(size: 11.5)
                         .foregroundStyle(Theme.text)
                     Spacer()
                     Text("已等待 \(Int(Date().timeIntervalSince(task.createdAt) / 60)) 分钟")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                     Button("取消") { app.cancelWorkflow(id: task.id) }
                         .buttonStyle(DangerButtonStyle())
@@ -390,10 +390,10 @@ struct DashboardView: View {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(run.recipeName)
-                            .font(.system(size: 13, weight: .medium))
+                            .scaledFont(size: 13, weight: .medium)
                             .foregroundStyle(Theme.text)
                         Text("\(run.model) · \(run.createdAt.formatted(date: .omitted, time: .shortened))")
-                            .font(.mono(10))
+                            .scaledMono(10)
                             .foregroundStyle(Theme.muted)
                     }
                     Spacer()
@@ -418,21 +418,21 @@ struct ApprovalRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: kindSymbol)
-                .font(.system(size: 12, weight: .medium))
+                .scaledFont(size: 12, weight: .medium)
                 .foregroundStyle(Theme.amber)
                 .frame(width: 22, height: 22)
                 .background(Circle().fill(Theme.amber.opacity(0.12)))
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(approval.title)
-                    .font(.system(size: 14, weight: .medium))
+                    .scaledFont(size: 14, weight: .medium)
                     .foregroundStyle(Theme.text)
                 Text(approval.detail)
-                    .font(.system(size: 12))
+                    .scaledFont(size: 12)
                     .foregroundStyle(Theme.secondary)
                     .lineSpacing(4)
                 Text("完成时间：\(approval.createdAt.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.mono(9))
+                    .scaledMono(9)
                     .foregroundStyle(Theme.muted)
             }
 
@@ -473,10 +473,10 @@ struct ApprovalsOverviewSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("待你审批")
-                        .font(.system(size: 16, weight: .semibold))
+                        .scaledFont(size: 16, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text("\(app.pendingApprovals.count) 条待处理")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()

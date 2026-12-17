@@ -9,6 +9,7 @@ struct OpenLawyerApp: App {
         WindowGroup {
             AppLockGate(lock: lock)
                 .environmentObject(app)
+                .environment(\.fontScale, CGFloat(app.fontSize.scale))
                 .frame(minWidth: 1180, minHeight: 760)
                 .preferredColorScheme(app.appearance.colorScheme)
                 .onAppear { app.applyAppearance() }
