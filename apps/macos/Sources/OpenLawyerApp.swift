@@ -3,10 +3,11 @@ import SwiftUI
 @main
 struct OpenLawyerApp: App {
     @StateObject private var app = AppState()
+    @StateObject private var lock = AppLockController()
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            AppLockGate(lock: lock)
                 .environmentObject(app)
                 .frame(minWidth: 1180, minHeight: 760)
                 .preferredColorScheme(.dark)
@@ -17,8 +18,15 @@ struct OpenLawyerApp: App {
             CommandGroup(after: .newItem) {
                 Button("打开对话") { app.section = .chat }
                     .keyboardShortcut("k", modifiers: .command)
+                    .disabled(lock.isLocked)
                 Button("刷新简报") { app.refreshBrief() }
                     .keyboardShortcut("r", modifiers: .command)
+                    .disabled(lock.isLocked)
+            }
+            CommandMenu("安全") {
+                Button("立即锁定 OpenLawyer") { lock.lockManually() }
+                    .keyboardShortcut("l", modifiers: [.command, .control])
+                    .disabled(lock.isLocked)
             }
         }
     }
