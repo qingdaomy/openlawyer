@@ -22,6 +22,7 @@ final class MobileState: ObservableObject {
     @Published var messages: [ChatMessage] = []
     @Published var settings: AppSettings = .default
     @Published var appearance: AppAppearance = AppearanceStore.load()
+    @Published var fontSize: AppFontSize = FontSizeStore.load()
     @Published var pendingTasks: [String: String] = [:]
     var isThinking: Bool { !pendingTasks.isEmpty }
     func isThinking(in thread: String) -> Bool {
@@ -497,6 +498,11 @@ final class MobileState: ObservableObject {
         appearance = value
         AppearanceStore.save(value)
         applyAppearance()
+    }
+
+    func setFontSize(_ value: AppFontSize) {
+        fontSize = value
+        FontSizeStore.save(value)
     }
 
     func applyAppearance() {

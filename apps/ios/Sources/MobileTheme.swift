@@ -98,13 +98,13 @@ struct MStat: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
+                .scaledFont(size: 12, weight: .medium)
                 .foregroundStyle(tint)
             Text(value)
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .scaledFont(size: 22, weight: .semibold, design: .rounded)
                 .foregroundStyle(MTheme.text)
             Text(label)
-                .font(.system(size: 10))
+                .scaledFont(size: 10)
                 .foregroundStyle(MTheme.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -118,7 +118,7 @@ struct MChip: View {
 
     var body: some View {
         Text(text)
-            .font(.mono(9))
+            .scaledMono(9)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .background(
@@ -150,7 +150,7 @@ struct MAvatar: View {
             .fill(tint.opacity(0.16))
             .overlay(
                 Image(systemName: assistant.symbol)
-                    .font(.system(size: size * 0.42, weight: .medium))
+                    .scaledFont(size: size * 0.42, weight: .medium)
                     .foregroundStyle(tint)
             )
             .overlay(
@@ -181,15 +181,15 @@ struct MSectionCard: View {
             HStack(spacing: 6) {
                 Circle().fill(tint).frame(width: 5, height: 5)
                 Text(section.title)
-                    .font(.system(size: 11, weight: .semibold))
+                    .scaledFont(size: 11, weight: .semibold)
                     .foregroundStyle(MTheme.text)
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
+                    .scaledFont(size: 9, weight: .semibold)
                     .foregroundStyle(MTheme.muted)
             }
             Text(section.body)
-                .font(.system(size: 12))
+                .scaledFont(size: 12)
                 .foregroundStyle(MTheme.secondary)
                 .lineSpacing(4)
                 .lineLimit(4)

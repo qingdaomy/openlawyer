@@ -93,7 +93,7 @@ struct MobileSocialMetrics: View {
                             MobilePlatformLogo(platform: platform.id, size: 18)
                             Text(platform.name)
                         }
-                        .font(.system(size: 11, weight: .medium))
+                        .scaledFont(size: 11, weight: .medium)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
                         .background(
@@ -125,11 +125,11 @@ struct MobileSocialMetrics: View {
 
             HStack {
                 Text("\(current.name)作品")
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(size: 13, weight: .semibold)
                     .foregroundStyle(MTheme.text)
                 if let snapshot {
                     Text(Date(timeIntervalSince1970: snapshot.ts / 1000).formatted(date: .omitted, time: .shortened))
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(MTheme.muted)
                 }
                 Spacer()
@@ -139,11 +139,11 @@ struct MobileSocialMetrics: View {
                 ForEach(snapshot.items) { item in
                     VStack(alignment: .leading, spacing: 8) {
                         Text(item.desc.isEmpty ? item.aweme_id : item.desc)
-                            .font(.system(size: 12, weight: .medium))
+                            .scaledFont(size: 12, weight: .medium)
                             .foregroundStyle(MTheme.text)
                             .lineLimit(2)
                         Text(Date(timeIntervalSince1970: item.create_time).formatted(date: .abbreviated, time: .shortened))
-                            .font(.mono(8))
+                            .scaledMono(8)
                             .foregroundStyle(MTheme.muted)
                         HStack(spacing: 14) {
                             metric("播放", item.stats.play_count)
@@ -158,7 +158,7 @@ struct MobileSocialMetrics: View {
                 }
             } else {
                 Text("还没有采集到\(current.name)数据。Mac 每小时采集一次，稍后下拉刷新。")
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                     .foregroundStyle(MTheme.muted)
                     .frame(maxWidth: .infinity, minHeight: 120)
                     .mCard()
@@ -172,21 +172,21 @@ struct MobileSocialMetrics: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 Image(systemName: current.symbol)
-                    .font(.system(size: 18, weight: .medium))
+                    .scaledFont(size: 18, weight: .medium)
                     .foregroundStyle(current.tint)
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(current.tint.opacity(0.13)))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(current.name)
-                        .font(.system(size: 16, weight: .semibold))
+                        .scaledFont(size: 16, weight: .semibold)
                         .foregroundStyle(MTheme.text)
                     Text(statusSubtitle)
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(loggedIn ? MTheme.green : MTheme.amber)
                 }
                 Spacer()
                 Text(loggedIn ? "已登录" : "待检测")
-                    .font(.mono(8))
+                    .scaledMono(8)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(Capsule().fill((bound ? MTheme.amber : MTheme.accent).opacity(0.12)))
@@ -202,18 +202,18 @@ struct MobileSocialMetrics: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("数据指标")
-                    .font(.system(size: 12, weight: .semibold))
+                    .scaledFont(size: 12, weight: .semibold)
                     .foregroundStyle(MTheme.text)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 92))], spacing: 8) {
                     ForEach(current.metrics, id: \.self) { item in
                         HStack(spacing: 5) {
                             Circle().fill(current.tint).frame(width: 5, height: 5)
                             Text(item)
-                                .font(.system(size: 10.5))
+                                .scaledFont(size: 10.5)
                                 .foregroundStyle(MTheme.secondary)
                             Spacer()
                             Text("--")
-                                .font(.mono(9))
+                                .scaledMono(9)
                                 .foregroundStyle(MTheme.muted)
                         }
                         .padding(.horizontal, 8)
@@ -226,13 +226,13 @@ struct MobileSocialMetrics: View {
             .mCard()
 
             Text(emptyDataText)
-                .font(.system(size: 10.5))
+                .scaledFont(size: 10.5)
                 .foregroundStyle(loggedIn ? MTheme.secondary : MTheme.amber)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .mCard(padding: 12)
 
             Text("没有数据时显示 --。")
-                .font(.system(size: 9.5))
+                .scaledFont(size: 9.5)
                 .foregroundStyle(MTheme.muted)
         }
     }
@@ -240,10 +240,10 @@ struct MobileSocialMetrics: View {
     private func capability(_ label: String, _ value: String, tint: Color) -> some View {
         HStack(spacing: 6) {
             Text(label)
-                .font(.mono(9))
+                .scaledMono(9)
                 .foregroundStyle(MTheme.muted)
             Text(value)
-                .font(.system(size: 10, weight: .medium))
+                .scaledFont(size: 10, weight: .medium)
                 .foregroundStyle(tint)
             Spacer(minLength: 0)
         }
@@ -273,10 +273,10 @@ struct MobileSocialMetrics: View {
     private func metric(_ label: String, _ value: Int) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text("\(value)")
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .scaledFont(size: 13, weight: .semibold, design: .rounded)
                 .foregroundStyle(MTheme.text)
             Text(label)
-                .font(.mono(8))
+                .scaledMono(8)
                 .foregroundStyle(MTheme.muted)
         }
     }

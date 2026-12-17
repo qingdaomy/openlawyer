@@ -37,7 +37,7 @@ struct MobileDashboard: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("今日工作入口")
-                        .font(.system(size: 13, weight: .semibold))
+                        .scaledFont(size: 13, weight: .semibold)
                         .foregroundStyle(MTheme.text)
 
                     VStack(spacing: 9) {
@@ -101,7 +101,7 @@ struct MobileDashboard: View {
 
                     if !todayEvents.isEmpty {
                         Text("今日日程")
-                            .font(.system(size: 13, weight: .semibold))
+                            .scaledFont(size: 13, weight: .semibold)
                             .foregroundStyle(MTheme.text)
                             .padding(.top, 2)
 
@@ -114,23 +114,23 @@ struct MobileDashboard: View {
                                         state.updateEvent(updated)
                                     } label: {
                                         Image(systemName: event.isDone ? "checkmark.circle.fill" : "circle")
-                                            .font(.system(size: 15))
+                                            .scaledFont(size: 15)
                                             .foregroundStyle(event.isDone ? MTheme.green : MTheme.muted)
                                     }
                                     .buttonStyle(.plain)
 
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(event.title)
-                                            .font(.system(size: 12.5, weight: .medium))
+                                            .scaledFont(size: 12.5, weight: .medium)
                                             .foregroundStyle(event.isDone ? MTheme.muted : MTheme.text)
                                             .strikethrough(event.isDone)
                                         HStack(spacing: 6) {
                                             Text("\(event.start.formatted(date: .omitted, time: .shortened))–\(event.end.formatted(date: .omitted, time: .shortened))")
-                                                .font(.mono(9))
+                                                .scaledMono(9)
                                                 .foregroundStyle(MTheme.secondary)
                                             if let contact = state.contacts.first(where: { $0.id == event.contactId }) {
                                                 Text(contact.name)
-                                                    .font(.system(size: 10))
+                                                    .scaledFont(size: 10)
                                                     .foregroundStyle(MTheme.accent)
                                             }
                                         }
@@ -144,7 +144,7 @@ struct MobileDashboard: View {
 
                     if !maintenanceContacts.isEmpty {
                         Text("本周待维护")
-                            .font(.system(size: 13, weight: .semibold))
+                            .scaledFont(size: 13, weight: .semibold)
                             .foregroundStyle(MTheme.text)
                             .padding(.top, 2)
 
@@ -153,17 +153,17 @@ struct MobileDashboard: View {
                                 HStack(spacing: 10) {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(contact.name)
-                                            .font(.system(size: 12.5, weight: .medium))
+                                            .scaledFont(size: 12.5, weight: .medium)
                                             .foregroundStyle(MTheme.text)
                                         Text("每 \(contact.followupCycleDays) 天维护 · \(contact.isFollowupDue ? "已到期" : (contact.nextFollowupAt?.formatted(date: .abbreviated, time: .omitted) ?? "—"))")
-                                            .font(.mono(9))
+                                            .scaledMono(9)
                                             .foregroundStyle(contact.isFollowupDue ? MTheme.amber : MTheme.muted)
                                     }
                                     Spacer()
                                     Button("已联系") {
                                         state.recordContact(contact, note: "手机端快捷记录")
                                     }
-                                    .font(.system(size: 11, weight: .medium))
+                                    .scaledFont(size: 11, weight: .medium)
                                     .foregroundStyle(MTheme.accent)
                                 }
                                 .mCard(padding: 11)
@@ -208,17 +208,17 @@ struct DashboardEntryCard: View {
     var body: some View {
         HStack(spacing: 11) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .medium))
+                .scaledFont(size: 16, weight: .medium)
                 .foregroundStyle(tint)
                 .frame(width: 38, height: 38)
                 .background(Circle().fill(tint.opacity(0.13)))
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .scaledFont(size: 13.5, weight: .semibold)
                     .foregroundStyle(MTheme.text)
                 Text(detail)
-                    .font(.system(size: 10.5))
+                    .scaledFont(size: 10.5)
                     .foregroundStyle(MTheme.secondary)
                     .lineLimit(1)
             }
@@ -226,10 +226,10 @@ struct DashboardEntryCard: View {
             Spacer(minLength: 6)
 
             Text(badge)
-                .font(.mono(9))
+                .scaledMono(9)
                 .foregroundStyle(tint)
             Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .semibold))
+                .scaledFont(size: 10, weight: .semibold)
                 .foregroundStyle(MTheme.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -253,7 +253,7 @@ struct MobileApprovalsList: View {
             VStack(alignment: .leading, spacing: 12) {
                 if state.pending.isEmpty {
                     Text("没有待审批事项")
-                        .font(.system(size: 12))
+                        .scaledFont(size: 12)
                         .foregroundStyle(MTheme.muted)
                         .frame(maxWidth: .infinity, minHeight: 120)
                         .mCard()
@@ -265,7 +265,7 @@ struct MobileApprovalsList: View {
 
                 if !handled.isEmpty {
                     Text("最近处理")
-                        .font(.system(size: 12, weight: .semibold))
+                        .scaledFont(size: 12, weight: .semibold)
                         .foregroundStyle(MTheme.text)
                         .padding(.top, 4)
                     ForEach(handled) { approval in
@@ -294,28 +294,28 @@ struct MobileApprovalsList: View {
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: kindSymbol(approval.kind))
-                    .font(.system(size: 12, weight: .medium))
+                    .scaledFont(size: 12, weight: .medium)
                     .foregroundStyle(approval.isPending ? MTheme.amber : MTheme.muted)
                     .frame(width: 24, height: 24)
                     .background(Circle().fill((approval.isPending ? MTheme.amber : MTheme.muted).opacity(0.12)))
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(approval.title)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .scaledFont(size: 12.5, weight: .medium)
                         .foregroundStyle(MTheme.text)
                         .multilineTextAlignment(.leading)
                     Text(approval.detail)
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(MTheme.secondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     Text("完成时间：\(approval.createdAt.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(MTheme.muted)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .scaledFont(size: 10, weight: .semibold)
                     .foregroundStyle(MTheme.muted)
                     .padding(.top, 4)
             }
@@ -347,23 +347,23 @@ struct ApprovalDetailSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 8) {
                         Text(kindLabel)
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 4)
                             .background(Capsule().fill(MTheme.amber.opacity(0.14)))
                             .foregroundStyle(MTheme.amber)
                         Spacer()
                         Text("完成时间：\(approval.createdAt.formatted(date: .abbreviated, time: .shortened))")
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(MTheme.muted)
                     }
 
                     Text(approval.title)
-                        .font(.system(size: 20, weight: .semibold))
+                        .scaledFont(size: 20, weight: .semibold)
                         .foregroundStyle(MTheme.text)
 
                     Text(approval.detail)
-                        .font(.system(size: 13))
+                        .scaledFont(size: 13)
                         .foregroundStyle(MTheme.secondary)
                         .lineSpacing(5)
 
@@ -371,21 +371,21 @@ struct ApprovalDetailSheet: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("处理说明")
-                            .font(.system(size: 12, weight: .semibold))
+                            .scaledFont(size: 12, weight: .semibold)
                             .foregroundStyle(MTheme.text)
                         Text("批准后由对应助理执行；驳回后动作不会发生。所有决定都会写入审计记录。")
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .foregroundStyle(MTheme.secondary)
                             .lineSpacing(4)
                     }
 
                     if state.hubConnected {
                         Text("当前连接：Mac Hub")
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(MTheme.green)
                     } else {
                         Text("未连接 Mac，决定仅保存在本机")
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(MTheme.muted)
                     }
                 }
@@ -405,7 +405,7 @@ struct ApprovalDetailSheet: View {
                         state.decide(approval, status: "rejected")
                         dismiss()
                     }
-                    .font(.system(size: 14, weight: .medium))
+                    .scaledFont(size: 14, weight: .medium)
                     .foregroundStyle(MTheme.red)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
@@ -415,7 +415,7 @@ struct ApprovalDetailSheet: View {
                         state.decide(approval, status: "approved")
                         dismiss()
                     }
-                    .font(.system(size: 14, weight: .semibold))
+                    .scaledFont(size: 14, weight: .semibold)
                     .foregroundStyle(MTheme.onAccent)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
@@ -475,16 +475,16 @@ struct BriefDetailSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 10) {
                         Image(systemName: symbol)
-                            .font(.system(size: 18, weight: .medium))
+                            .scaledFont(size: 18, weight: .medium)
                             .foregroundStyle(tint)
                             .frame(width: 42, height: 42)
                             .background(Circle().fill(tint.opacity(0.13)))
                         VStack(alignment: .leading, spacing: 3) {
                             Text(section.title)
-                                .font(.system(size: 17, weight: .semibold))
+                                .scaledFont(size: 17, weight: .semibold)
                                 .foregroundStyle(MTheme.text)
                             Text(kindLabel)
-                                .font(.mono(9))
+                                .scaledMono(9)
                                 .foregroundStyle(tint)
                         }
                     }
@@ -495,11 +495,11 @@ struct BriefDetailSheet: View {
                         ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                             HStack(alignment: .top, spacing: 8) {
                                 Text("\(index + 1)")
-                                    .font(.mono(9))
+                                    .scaledMono(9)
                                     .foregroundStyle(tint)
                                     .frame(width: 18, alignment: .leading)
                                 Text(line)
-                                    .font(.system(size: 12))
+                                    .scaledFont(size: 12)
                                     .foregroundStyle(MTheme.secondary)
                                     .lineSpacing(3)
                                     .textSelection(.enabled)
@@ -532,7 +532,7 @@ struct BriefDetailSheet: View {
                     .buttonStyle(.bordered)
 
                     Text("详情来自每日简报。需要来源链接或进一步核实，可交给对应助理继续。")
-                        .font(.system(size: 9.5))
+                        .scaledFont(size: 9.5)
                         .foregroundStyle(MTheme.muted)
                 }
                 .padding(14)

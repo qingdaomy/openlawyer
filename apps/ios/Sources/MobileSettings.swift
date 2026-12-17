@@ -27,22 +27,22 @@ struct MobileSettings: View {
                                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                                         .fill(selected ? MTheme.accent.opacity(0.18) : MTheme.panelAlt)
                                     Image(systemName: option.symbol)
-                                        .font(.system(size: 12, weight: .semibold))
+                                        .scaledFont(size: 12, weight: .semibold)
                                         .foregroundStyle(selected ? MTheme.accent : MTheme.secondary)
                                 }
                                 .frame(width: 30, height: 30)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(option.title)
-                                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                                        .scaledFont(size: 13, weight: selected ? .semibold : .medium)
                                         .foregroundStyle(MTheme.text)
                                     Text(option.detail)
-                                        .font(.system(size: 10))
+                                        .scaledFont(size: 10)
                                         .foregroundStyle(MTheme.muted)
                                         .multilineTextAlignment(.leading)
                                 }
                                 Spacer(minLength: 4)
                                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 15, weight: .semibold))
+                                    .scaledFont(size: 15, weight: .semibold)
                                     .foregroundStyle(selected ? MTheme.accent : MTheme.muted.opacity(0.55))
                             }
                             .padding(.vertical, 2)
@@ -51,7 +51,47 @@ struct MobileSettings: View {
                         .buttonStyle(.plain)
                     }
                     Text("外观仅保存在本机，更改立即生效。")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
+                        .foregroundStyle(MTheme.muted)
+                }
+                .listRowBackground(MTheme.panel)
+
+                Section("字体大小") {
+                    ForEach(AppFontSize.allCases) { option in
+                        let selected = state.fontSize == option
+                        Button {
+                            state.setFontSize(option)
+                        } label: {
+                            HStack(spacing: 11) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(selected ? MTheme.accent.opacity(0.18) : MTheme.panelAlt)
+                                    Text("A")
+                                        .font(.system(size: 10 * CGFloat(option.scale), weight: .semibold))
+                                        .foregroundStyle(selected ? MTheme.accent : MTheme.secondary)
+                                }
+                                .frame(width: 30, height: 30)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(option.title)
+                                        .scaledFont(size: 13, weight: selected ? .semibold : .medium)
+                                        .foregroundStyle(MTheme.text)
+                                    Text(option.detail)
+                                        .scaledFont(size: 10)
+                                        .foregroundStyle(MTheme.muted)
+                                        .multilineTextAlignment(.leading)
+                                }
+                                Spacer(minLength: 4)
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .scaledFont(size: 15, weight: .semibold)
+                                    .foregroundStyle(selected ? MTheme.accent : MTheme.muted.opacity(0.55))
+                            }
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Text("字体大小仅保存在本机，更改立即生效。")
+                        .scaledFont(size: 10)
                         .foregroundStyle(MTheme.muted)
                 }
                 .listRowBackground(MTheme.panel)
@@ -70,12 +110,12 @@ struct MobileSettings: View {
 
                     if !state.modelTestResult.isEmpty {
                         Text(state.modelTestResult)
-                            .font(.mono(10))
+                            .scaledMono(10)
                             .foregroundStyle(state.modelTestResult.contains("成功") ? MTheme.green : MTheme.red)
                     }
 
                     Text("接口地址与模型名称由律师填写自有配置，应用不预置任何模型地址。API Key 仅保存在本机。")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(MTheme.muted)
                 }
                 .listRowBackground(MTheme.panel)
@@ -88,10 +128,10 @@ struct MobileSettings: View {
                                 .frame(width: 6, height: 6)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("已连接 Mac")
-                                    .font(.system(size: 12, weight: .medium))
+                                    .scaledFont(size: 12, weight: .medium)
                                     .foregroundStyle(MTheme.text)
                                 Text(state.hubURL)
-                                    .font(.mono(8))
+                                    .scaledMono(8)
                                     .foregroundStyle(MTheme.muted)
                                     .lineLimit(1)
                             }
@@ -109,14 +149,14 @@ struct MobileSettings: View {
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "qrcode.viewfinder")
-                                    .font(.system(size: 20))
+                                    .scaledFont(size: 20)
                                     .foregroundStyle(MTheme.accent)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("连接 Mac")
-                                        .font(.system(size: 13, weight: .semibold))
+                                        .scaledFont(size: 13, weight: .semibold)
                                         .foregroundStyle(MTheme.text)
                                     Text("扫描桌面端「绑定手机」二维码")
-                                        .font(.system(size: 10))
+                                        .scaledFont(size: 10)
                                         .foregroundStyle(MTheme.muted)
                                 }
                                 Spacer()
@@ -124,7 +164,7 @@ struct MobileSettings: View {
                                     ProgressView().controlSize(.small)
                                 } else {
                                     Image(systemName: "chevron.right")
-                                        .font(.system(size: 10, weight: .semibold))
+                                        .scaledFont(size: 10, weight: .semibold)
                                         .foregroundStyle(MTheme.muted)
                                 }
                             }
@@ -135,12 +175,12 @@ struct MobileSettings: View {
                             HStack(spacing: 7) {
                                 ProgressView().controlSize(.small)
                                 Text("正在连接…")
-                                    .font(.system(size: 11))
+                                    .scaledFont(size: 11)
                                     .foregroundStyle(MTheme.secondary)
                             }
                         } else {
                             Text("扫码后会自动连接。连不上会直接显示原因。")
-                                .font(.system(size: 10))
+                                .scaledFont(size: 10)
                                 .foregroundStyle(MTheme.muted)
                         }
 
@@ -155,7 +195,7 @@ struct MobileSettings: View {
                     }
 
                     Text("手机与 Mac 需在同一 Tailscale 网络或同一局域网。")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(MTheme.muted)
                 }
                 .listRowBackground(MTheme.panel)
@@ -166,23 +206,23 @@ struct MobileSettings: View {
                         Text("每日资讯上限：\(state.settings.dailyIntelLimit) 条")
                     }
                     Text("发送、发布、交付始终需要你确认。")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(MTheme.muted)
                 }
                 .listRowBackground(MTheme.panel)
 
                 Section("数据") {
                     Text("本地优先 · 数据保存在本机")
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(MTheme.secondary)
                 }
                 .listRowBackground(MTheme.panel)
 
                 Section("关于") {
                     Text("OpenLawyer v0.1.0 · Apache-2.0")
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                     Text("总控、内容、客户、文书、日程、资讯六位助理。")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(MTheme.muted)
                 }
                 .listRowBackground(MTheme.panel)

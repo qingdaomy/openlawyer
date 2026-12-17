@@ -28,20 +28,20 @@ struct MobileMe: View {
                             Circle()
                                 .fill(MTheme.accentSoft)
                             Text(String((lawyerName.isEmpty ? "律" : lawyerName).prefix(1)))
-                                .font(.system(size: 22, weight: .semibold))
+                                .scaledFont(size: 22, weight: .semibold)
                                 .foregroundStyle(MTheme.accent)
                         }
                         .frame(width: 54, height: 54)
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(lawyerName.isEmpty ? "律师" : lawyerName)
-                                .font(.system(size: 16, weight: .semibold))
+                                .scaledFont(size: 16, weight: .semibold)
                                 .foregroundStyle(MTheme.text)
                             Text(firmName.isEmpty ? "未填写律所" : firmName)
-                                .font(.system(size: 11))
+                                .scaledFont(size: 11)
                                 .foregroundStyle(MTheme.secondary)
                             Text(practiceAreas.isEmpty ? "未选择执业方向" : practiceAreas.sorted().joined(separator: " · "))
-                                .font(.system(size: 9))
+                                .scaledFont(size: 9)
                                 .foregroundStyle(MTheme.purple)
                                 .lineLimit(1)
                         }
@@ -55,7 +55,7 @@ struct MobileMe: View {
                     TextField("律所 / 团队", text: $firmName)
                     VStack(alignment: .leading, spacing: 7) {
                         Text("执业方向（可多选）")
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .foregroundStyle(MTheme.secondary)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 6)], spacing: 6) {
                             ForEach(areas, id: \.self) { area in
@@ -69,10 +69,10 @@ struct MobileMe: View {
                                     HStack(spacing: 4) {
                                         if practiceAreas.contains(area) {
                                             Image(systemName: "checkmark")
-                                                .font(.system(size: 8, weight: .bold))
+                                                .scaledFont(size: 8, weight: .bold)
                                         }
                                         Text(area)
-                                            .font(.system(size: 10))
+                                            .scaledFont(size: 10)
                                     }
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 6)
@@ -103,9 +103,9 @@ struct MobileMe: View {
                                     get: { assistantNames[assistant.id] ?? assistant.name },
                                     set: { assistantNames[assistant.id] = $0 }
                                 ))
-                                .font(.system(size: 12, weight: .medium))
+                                .scaledFont(size: 12, weight: .medium)
                                 Text(roleTitle(assistant.roleKey))
-                                    .font(.system(size: 9))
+                                    .scaledFont(size: 9)
                                     .foregroundStyle(MTheme.muted)
                             }
                         }
@@ -167,7 +167,7 @@ struct MobileMe: View {
                             .foregroundStyle(state.hubConnected ? MTheme.green : MTheme.amber)
                     }
                     Text("OpenLawyer v0.1.0 · Apache-2.0")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                         .foregroundStyle(MTheme.muted)
                 }
                 .listRowBackground(MTheme.panel)

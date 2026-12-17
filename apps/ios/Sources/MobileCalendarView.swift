@@ -89,7 +89,7 @@ struct MobileCalendarView: View {
                 Button { shiftMonth(-1) } label: { Image(systemName: "chevron.left") }
                 Spacer()
                 Text(visibleMonth.formatted(.dateTime.year().month(.wide)))
-                    .font(.system(size: 14, weight: .semibold))
+                    .scaledFont(size: 14, weight: .semibold)
                     .foregroundStyle(MTheme.text)
                 Spacer()
                 Button { shiftMonth(1) } label: { Image(systemName: "chevron.right") }
@@ -99,7 +99,7 @@ struct MobileCalendarView: View {
             HStack(spacing: 0) {
                 ForEach(weekdays, id: \.self) { day in
                     Text(day)
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(MTheme.muted)
                         .frame(maxWidth: .infinity)
                 }
@@ -131,7 +131,7 @@ struct MobileCalendarView: View {
         } label: {
             VStack(spacing: 2) {
                 Text("\(calendar.component(.day, from: date))")
-                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                    .scaledFont(size: 12, weight: selected ? .semibold : .regular)
                 Circle()
                     .fill(selected ? MTheme.onAccent : (hasEvent ? tint : Color.clear))
                     .frame(width: 4, height: 4)
@@ -178,7 +178,7 @@ struct MobileCalendarView: View {
                 Button { shiftWeek(-1, from: start) } label: { Image(systemName: "chevron.left") }
                 Spacer()
                 Text("\(start.formatted(.dateTime.month().day())) – \(days.last?.formatted(.dateTime.month().day()) ?? "")")
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(size: 13, weight: .semibold)
                     .foregroundStyle(MTheme.text)
                 Spacer()
                 Button { shiftWeek(1, from: start) } label: { Image(systemName: "chevron.right") }
@@ -193,9 +193,9 @@ struct MobileCalendarView: View {
                     } label: {
                         VStack(spacing: 3) {
                             Text(day.formatted(.dateTime.weekday(.narrow)))
-                                .font(.mono(9))
+                                .scaledMono(9)
                             Text(day.formatted(.dateTime.day()))
-                                .font(.system(size: 15, weight: .semibold))
+                                .scaledFont(size: 15, weight: .semibold)
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
@@ -223,10 +223,10 @@ struct MobileCalendarView: View {
     private var dayView: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(selectedDate.formatted(.dateTime.year().month().day().weekday(.wide)))
-                .font(.system(size: 18, weight: .semibold))
+                .scaledFont(size: 18, weight: .semibold)
                 .foregroundStyle(MTheme.text)
             Text("共 \(dayEvents.count) 项安排")
-                .font(.mono(10))
+                .scaledMono(10)
                 .foregroundStyle(MTheme.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -251,7 +251,7 @@ struct MobileCalendarView: View {
                     label: { Image(systemName: "chevron.left") }
                 Spacer()
                 Text("\(String(year)) 年")
-                    .font(.system(size: 15, weight: .semibold))
+                    .scaledFont(size: 15, weight: .semibold)
                     .foregroundStyle(MTheme.text)
                 Spacer()
                 Button { visibleMonth = calendar.date(byAdding: .year, value: 1, to: visibleMonth) ?? visibleMonth }
@@ -272,9 +272,9 @@ struct MobileCalendarView: View {
                     } label: {
                         VStack(spacing: 4) {
                             Text(month.formatted(.dateTime.month(.wide)))
-                                .font(.system(size: 12, weight: .medium))
+                                .scaledFont(size: 12, weight: .medium)
                             Text(count == 0 ? "无安排" : "\(count) 项")
-                                .font(.mono(9))
+                                .scaledMono(9)
                                 .foregroundStyle(count == 0 ? MTheme.muted : MTheme.accent)
                         }
                         .frame(maxWidth: .infinity)
@@ -304,17 +304,17 @@ struct MobileCalendarView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("\(selectedDate.formatted(.dateTime.month().day().weekday(.wide))) 的安排")
-                    .font(.system(size: 12, weight: .semibold))
+                    .scaledFont(size: 12, weight: .semibold)
                     .foregroundStyle(MTheme.text)
                 Spacer()
                 Text("\(dayEvents.count) 项")
-                    .font(.mono(9))
+                    .scaledMono(9)
                     .foregroundStyle(MTheme.muted)
             }
 
             if dayEvents.isEmpty {
                 Text("这一天没有安排")
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                     .foregroundStyle(MTheme.muted)
                     .padding(.vertical, 10)
             } else {
@@ -325,10 +325,10 @@ struct MobileCalendarView: View {
                     HStack(alignment: .top, spacing: 9) {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(event.start.formatted(date: .omitted, time: .shortened))
-                                .font(.mono(10))
+                                .scaledMono(10)
                                 .foregroundStyle(MTheme.text)
                             Text(event.end.formatted(date: .omitted, time: .shortened))
-                                .font(.mono(8))
+                                .scaledMono(8)
                                 .foregroundStyle(MTheme.muted)
                         }
                         .frame(width: 44, alignment: .trailing)
@@ -340,11 +340,11 @@ struct MobileCalendarView: View {
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(event.title)
-                                .font(.system(size: 12, weight: .medium))
+                                .scaledFont(size: 12, weight: .medium)
                                 .foregroundStyle(MTheme.text)
                             if !event.detail.isEmpty {
                                 Text(event.detail)
-                                    .font(.system(size: 10))
+                                    .scaledFont(size: 10)
                                     .foregroundStyle(MTheme.secondary)
                                     .lineLimit(2)
                             }
@@ -382,43 +382,43 @@ struct EventDetailSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 8) {
                         Text(eventKindLabel(current.kind))
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 4)
                             .background(Capsule().fill(eventTint(current.kind).opacity(0.14)))
                             .foregroundStyle(eventTint(current.kind))
                         Spacer()
                         Text(current.start.formatted(.dateTime.month().day().weekday(.wide)))
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(MTheme.muted)
                     }
 
                     Text(current.title)
-                        .font(.system(size: 20, weight: .semibold))
+                        .scaledFont(size: 20, weight: .semibold)
                         .foregroundStyle(MTheme.text)
                         .textSelection(.enabled)
 
                     HStack(spacing: 6) {
                         Image(systemName: "clock")
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                         Text("\(current.start.formatted(date: .omitted, time: .shortened)) – \(current.end.formatted(date: .omitted, time: .shortened))")
-                            .font(.mono(10))
+                            .scaledMono(10)
                     }
                     .foregroundStyle(MTheme.secondary)
 
                     if let contact = state.contacts.first(where: { $0.id == current.contactId }) {
                         HStack(spacing: 6) {
                             Image(systemName: "person")
-                                .font(.system(size: 11))
+                                .scaledFont(size: 11)
                             Text(contact.name)
-                                .font(.system(size: 12, weight: .medium))
+                                .scaledFont(size: 12, weight: .medium)
                         }
                         .foregroundStyle(MTheme.secondary)
                     }
 
                     if !current.detail.isEmpty {
                         Text(current.detail)
-                            .font(.system(size: 13))
+                            .scaledFont(size: 13)
                             .foregroundStyle(MTheme.secondary)
                             .lineSpacing(5)
                             .textSelection(.enabled)
@@ -430,7 +430,7 @@ struct EventDetailSheet: View {
                             updated.status = current.isDone ? "scheduled" : "done"
                             state.updateEvent(updated)
                         }
-                        .font(.system(size: 12, weight: .semibold))
+                        .scaledFont(size: 12, weight: .semibold)
                         .foregroundStyle(MTheme.accent)
 
                         Spacer()
@@ -439,7 +439,7 @@ struct EventDetailSheet: View {
                             state.deleteEvent(current)
                             dismiss()
                         }
-                        .font(.system(size: 12, weight: .medium))
+                        .scaledFont(size: 12, weight: .medium)
                         .foregroundStyle(MTheme.red)
                     }
                     .padding(.vertical, 4)
@@ -451,10 +451,10 @@ struct EventDetailSheet: View {
                             MAvatar(assistant: assistant, size: 32)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(assistant.name)
-                                    .font(.system(size: 12, weight: .medium))
+                                    .scaledFont(size: 12, weight: .medium)
                                     .foregroundStyle(MTheme.text)
                                 Text("负责这件事的助理")
-                                    .font(.system(size: 10))
+                                    .scaledFont(size: 10)
                                     .foregroundStyle(MTheme.muted)
                             }
                             Spacer()
@@ -463,7 +463,7 @@ struct EventDetailSheet: View {
                                 state.tab = .chat
                                 dismiss()
                             }
-                            .font(.system(size: 11, weight: .medium))
+                            .scaledFont(size: 11, weight: .medium)
                             .foregroundStyle(MTheme.accent)
                         }
                         .padding(12)

@@ -90,7 +90,7 @@ struct QRScannerSheet: View {
                 VStack {
                     Spacer()
                     Text("对准桌面端的绑定二维码")
-                        .font(.system(size: 12, weight: .medium))
+                        .scaledFont(size: 12, weight: .medium)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)

@@ -34,7 +34,7 @@ struct MobileClientDetail: View {
                 }
                 if !current.note.isEmpty {
                     Text(current.note)
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(MTheme.secondary)
                 }
             }
@@ -63,33 +63,33 @@ struct MobileClientDetail: View {
                 let items = state.matters(for: current.id)
                 if items.isEmpty {
                     Text("还没有事项")
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(MTheme.muted)
                 } else {
                     ForEach(items) { matter in
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
                                 Text(matter.title)
-                                    .font(.system(size: 12.5, weight: .medium))
+                                    .scaledFont(size: 12.5, weight: .medium)
                                     .foregroundStyle(MTheme.text)
                                 Spacer()
                                 Text(matter.stage)
-                                    .font(.mono(9))
+                                    .scaledMono(9)
                                     .foregroundStyle(matter.isActive ? MTheme.accent : MTheme.muted)
                             }
                             HStack(spacing: 6) {
                                 Text(matter.category)
-                                    .font(.mono(9))
+                                    .scaledMono(9)
                                     .foregroundStyle(MTheme.muted)
                                 if let deadline = matter.nextDeadlineAt {
                                     Text("期限 \(deadline.formatted(date: .abbreviated, time: .omitted))")
-                                        .font(.mono(9))
+                                        .scaledMono(9)
                                         .foregroundStyle(deadline < Date() ? MTheme.red : MTheme.amber)
                                 }
                             }
                             if !matter.summary.isEmpty {
                                 Text(matter.summary)
-                                    .font(.system(size: 10.5))
+                                    .scaledFont(size: 10.5)
                                     .foregroundStyle(MTheme.secondary)
                                     .lineLimit(2)
                             }
@@ -112,32 +112,32 @@ struct MobileClientDetail: View {
                     HStack {
                         ProgressView().controlSize(.small)
                         Text("同步中…")
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .foregroundStyle(MTheme.muted)
                     }
                 } else if activities.isEmpty {
                     Text("还没有服务记录")
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(MTheme.muted)
                 } else {
                     ForEach(activities) { activity in
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: symbol(activity.kind))
-                                .font(.system(size: 12))
+                                .scaledFont(size: 12)
                                 .foregroundStyle(MTheme.accent)
                                 .frame(width: 22, height: 22)
                                 .background(Circle().fill(MTheme.accent.opacity(0.12)))
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(activity.title)
-                                    .font(.system(size: 12, weight: .medium))
+                                    .scaledFont(size: 12, weight: .medium)
                                     .foregroundStyle(MTheme.text)
                                 if !activity.detail.isEmpty {
                                     Text(activity.detail)
-                                        .font(.system(size: 10))
+                                        .scaledFont(size: 10)
                                         .foregroundStyle(MTheme.secondary)
                                 }
                                 Text(activity.createdAt.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.mono(8))
+                                    .scaledMono(8)
                                     .foregroundStyle(MTheme.muted)
                             }
                         }
@@ -173,11 +173,11 @@ struct MobileClientDetail: View {
     private func infoRow(_ label: String, _ value: String) -> some View {
         HStack {
             Text(label)
-                .font(.system(size: 11))
+                .scaledFont(size: 11)
                 .foregroundStyle(MTheme.muted)
             Spacer()
             Text(value)
-                .font(.system(size: 11))
+                .scaledFont(size: 11)
                 .foregroundStyle(MTheme.text)
                 .multilineTextAlignment(.trailing)
         }

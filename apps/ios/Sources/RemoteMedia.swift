@@ -49,9 +49,9 @@ struct RemoteImage: View {
             } else if failed {
                 VStack(spacing: 6) {
                     Image(systemName: "photo")
-                        .font(.system(size: 18))
+                        .scaledFont(size: 18)
                     Text("图片加载失败")
-                        .font(.system(size: 10))
+                        .scaledFont(size: 10)
                 }
                 .foregroundStyle(MTheme.muted)
             } else {
@@ -128,14 +128,14 @@ struct ImageViewerSheet: View {
             VStack {
                 HStack {
                     Text("点击空白处返回")
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(.white.opacity(0.5))
                     Spacer()
                     Button {
                         dismiss()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
+                            .scaledFont(size: 13, weight: .semibold)
                             .foregroundStyle(.white)
                             .frame(width: 32, height: 32)
                             .background(Circle().fill(.white.opacity(0.15)))

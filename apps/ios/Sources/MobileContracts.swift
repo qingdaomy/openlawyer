@@ -22,10 +22,10 @@ struct MobileContracts: View {
                     if !state.hubConnected {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("未连接 Mac")
-                                .font(.system(size: 12, weight: .semibold))
+                                .scaledFont(size: 12, weight: .semibold)
                                 .foregroundStyle(MTheme.text)
                             Text("合同配方和远程生成需要 Mac 在线。请到设置重新连接。")
-                                .font(.system(size: 10.5))
+                                .scaledFont(size: 10.5)
                                 .foregroundStyle(MTheme.secondary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -37,13 +37,13 @@ struct MobileContracts: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     Text(template.name)
-                                        .font(.system(size: 14, weight: .semibold))
+                                        .scaledFont(size: 14, weight: .semibold)
                                         .foregroundStyle(MTheme.text)
                                     Spacer()
                                     MChip(text: template.category, tint: MTheme.purple)
                                 }
                                 Text(template.summary)
-                                    .font(.system(size: 10.5))
+                                    .scaledFont(size: 10.5)
                                     .foregroundStyle(MTheme.secondary)
                                     .lineLimit(2)
                                 HStack(spacing: 10) {
@@ -53,7 +53,7 @@ struct MobileContracts: View {
                                     Text(template.source)
                                         .lineLimit(1)
                                 }
-                                .font(.mono(8))
+                                .scaledMono(8)
                                 .foregroundStyle(MTheme.muted)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -64,7 +64,7 @@ struct MobileContracts: View {
 
                     if filtered.isEmpty && state.hubConnected {
                         Text("Mac 上还没有合同配方，可在知识库批量导入合同。")
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .foregroundStyle(MTheme.muted)
                             .frame(maxWidth: .infinity, minHeight: 160)
                     }
@@ -110,13 +110,13 @@ struct MobileContractDetail: View {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(template.name)
-                            .font(.system(size: 18, weight: .semibold))
+                            .scaledFont(size: 18, weight: .semibold)
                             .foregroundStyle(MTheme.text)
                         Text("\(template.category) · \(template.sections.count) 条 · \(template.source)")
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(MTheme.muted)
                         Text(template.summary)
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .foregroundStyle(MTheme.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -124,11 +124,11 @@ struct MobileContractDetail: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("服务客户")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .scaledFont(size: 11.5, weight: .semibold)
                             .foregroundStyle(MTheme.text)
                         if state.contacts.isEmpty {
                             Text("还没有客户，请先在客户页添加。")
-                                .font(.system(size: 10))
+                                .scaledFont(size: 10)
                                 .foregroundStyle(MTheme.amber)
                         } else {
                             Picker("服务客户", selection: $clientID) {
@@ -141,7 +141,7 @@ struct MobileContractDetail: View {
                             .tint(MTheme.accent)
                             if let client = selectedClient {
                                 Text("合同任务和结果会记录到 \(client.name) 的客户时间线。")
-                                    .font(.system(size: 9.5))
+                                    .scaledFont(size: 9.5)
                                     .foregroundStyle(MTheme.muted)
                             }
                         }
@@ -151,19 +151,19 @@ struct MobileContractDetail: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("条款结构")
-                            .font(.system(size: 12, weight: .semibold))
+                            .scaledFont(size: 12, weight: .semibold)
                             .foregroundStyle(MTheme.text)
                         ForEach(Array(template.sections.enumerated()), id: \.offset) { index, section in
                             HStack(alignment: .top, spacing: 7) {
                                 Text("\(index + 1)")
-                                    .font(.mono(9))
+                                    .scaledMono(9)
                                     .foregroundStyle(MTheme.accent)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(section.heading)
-                                        .font(.system(size: 11.5, weight: .medium))
+                                        .scaledFont(size: 11.5, weight: .medium)
                                         .foregroundStyle(MTheme.text)
                                     Text(section.guidance)
-                                        .font(.system(size: 10))
+                                        .scaledFont(size: 10)
                                         .foregroundStyle(MTheme.muted)
                                 }
                             }
@@ -174,10 +174,10 @@ struct MobileContractDetail: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("交给小文的修改要求")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .scaledFont(size: 11.5, weight: .semibold)
                             .foregroundStyle(MTheme.text)
                         TextEditor(text: $instruction)
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .frame(height: 110)
                             .scrollContentBackground(.hidden)
                             .padding(6)
@@ -194,12 +194,12 @@ struct MobileContractDetail: View {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
                             Text(status.isEmpty ? "处理中…" : status)
-                                .font(.system(size: 10.5))
+                                .scaledFont(size: 10.5)
                                 .foregroundStyle(MTheme.accent)
                         }
                     } else if !status.isEmpty {
                         Text(status)
-                            .font(.system(size: 10.5))
+                            .scaledFont(size: 10.5)
                             .foregroundStyle(MTheme.secondary)
                     }
 
@@ -394,15 +394,15 @@ struct MobileContractClientPicker: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(contact.name)
-                                .font(.system(size: 13, weight: .medium))
+                                .scaledFont(size: 13, weight: .medium)
                                 .foregroundStyle(MTheme.text)
                             Text(contact.displayCompany)
-                                .font(.system(size: 10))
+                                .scaledFont(size: 10)
                                 .foregroundStyle(MTheme.muted)
                         }
                         Spacer()
                         Text(contact.email.isEmpty ? "无邮箱" : contact.email)
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(contact.email.isEmpty ? MTheme.amber : MTheme.green)
                             .lineLimit(1)
                     }

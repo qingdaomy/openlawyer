@@ -42,7 +42,7 @@ struct WorkTimelineView: View {
                     ForEach(grouped, id: \.0) { day, items in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(day.formatted(.dateTime.month().day().weekday(.wide)))
-                                .font(.system(size: 12, weight: .semibold))
+                                .scaledFont(size: 12, weight: .semibold)
                                 .foregroundStyle(MTheme.text)
 
                             ForEach(items) { event in
@@ -53,7 +53,7 @@ struct WorkTimelineView: View {
 
                     if grouped.isEmpty {
                         Text("还没有工作安排")
-                            .font(.system(size: 12))
+                            .scaledFont(size: 12)
                             .foregroundStyle(MTheme.muted)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 30)
@@ -76,10 +76,10 @@ struct WorkTimelineView: View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(event.start.formatted(date: .omitted, time: .shortened))
-                    .font(.mono(10))
+                    .scaledMono(10)
                     .foregroundStyle(MTheme.text)
                 Text(event.end.formatted(date: .omitted, time: .shortened))
-                    .font(.mono(8))
+                    .scaledMono(8)
                     .foregroundStyle(MTheme.muted)
             }
             .frame(width: 48, alignment: .trailing)
@@ -92,11 +92,11 @@ struct WorkTimelineView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(event.title)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .scaledFont(size: 12.5, weight: .medium)
                         .foregroundStyle(MTheme.text)
                     Spacer(minLength: 4)
                     Text(eventKindLabel(event.kind))
-                        .font(.mono(8))
+                        .scaledMono(8)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(eventTint(event.kind).opacity(0.13)))
@@ -104,7 +104,7 @@ struct WorkTimelineView: View {
                 }
                 if !event.detail.isEmpty {
                     Text(event.detail)
-                        .font(.system(size: 10.5))
+                        .scaledFont(size: 10.5)
                         .foregroundStyle(MTheme.secondary)
                         .lineSpacing(3)
                 }

@@ -72,11 +72,11 @@ struct MobileTeam: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "qrcode.viewfinder")
-                    .font(.system(size: 18, weight: .medium))
+                    .scaledFont(size: 18, weight: .medium)
                     .foregroundStyle(MTheme.accent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("未连接 Mac")
-                        .font(.system(size: 12, weight: .semibold))
+                        .scaledFont(size: 12, weight: .semibold)
                         .foregroundStyle(MTheme.text)
                 }
                 Spacer()
@@ -84,7 +84,7 @@ struct MobileTeam: View {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .scaledFont(size: 10, weight: .semibold)
                         .foregroundStyle(MTheme.muted)
                 }
             }
@@ -104,17 +104,17 @@ struct MobileTeam: View {
     private var groupCard: some View {
         HStack(spacing: 10) {
             Image(systemName: "bubble.left.and.bubble.right.fill")
-                .font(.system(size: 18, weight: .medium))
+                .scaledFont(size: 18, weight: .medium)
                 .foregroundStyle(MTheme.accent)
                 .frame(width: 36, height: 36)
                 .background(RoundedRectangle(cornerRadius: 10).fill(MTheme.accent.opacity(0.14)))
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("群聊 · 总控")
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(size: 13, weight: .semibold)
                     .foregroundStyle(MTheme.text)
                 Text("所有助理都在，总控统一跟进")
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(MTheme.muted)
             }
             Spacer()
@@ -122,7 +122,7 @@ struct MobileTeam: View {
                 Circle().fill(MTheme.red).frame(width: 7, height: 7)
             }
             Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .semibold))
+                .scaledFont(size: 10, weight: .semibold)
                 .foregroundStyle(MTheme.muted)
         }
         .padding(12)
@@ -134,20 +134,20 @@ struct MobileTeam: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles")
-                    .font(.system(size: 13, weight: .medium))
+                    .scaledFont(size: 13, weight: .medium)
                     .foregroundStyle(MTheme.accent)
                 Text("助理团队还未设置")
-                    .font(.system(size: 13, weight: .semibold))
+                    .scaledFont(size: 13, weight: .semibold)
                     .foregroundStyle(MTheme.text)
             }
 
             Text("先为每位助理选择工作方式：协助（出草稿等你确认）或自动（按你设定的节奏执行）。设置一次即可，之后不用每次再选。")
-                .font(.system(size: 11))
+                .scaledFont(size: 11)
                 .foregroundStyle(MTheme.secondary)
                 .lineSpacing(4)
 
             Button("开始设置") { showManage = true }
-                .font(.system(size: 12, weight: .semibold))
+                .scaledFont(size: 12, weight: .semibold)
                 .foregroundStyle(MTheme.onAccent)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
@@ -173,17 +173,17 @@ struct MobileTeam: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
                         Text(assistant.name)
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .scaledFont(size: 13.5, weight: .semibold)
                             .foregroundStyle(MTheme.text)
                         if state.unreadThreads.contains(assistant.id) {
                             Circle().fill(MTheme.red).frame(width: 7, height: 7)
                         }
                         Text("AI")
-                            .font(.mono(8))
+                            .scaledMono(8)
                             .foregroundStyle(MTheme.muted)
                     }
                     Text(roleLabel(assistant.roleKey))
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(MTheme.muted)
                 }
 
@@ -192,7 +192,7 @@ struct MobileTeam: View {
                 modeChip(assistant.trustLevel)
 
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .scaledFont(size: 10, weight: .semibold)
                     .foregroundStyle(MTheme.muted)
                     .padding(.top, 3)
             }
@@ -205,10 +205,10 @@ struct MobileTeam: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("正在做")
-                        .font(.mono(8))
+                        .scaledMono(8)
                         .foregroundStyle(MTheme.muted)
                     Text(assistant.currentTask.isEmpty ? "待命中" : assistant.currentTask)
-                        .font(.system(size: 11.5))
+                        .scaledFont(size: 11.5)
                         .foregroundStyle(MTheme.text)
                         .lineLimit(2)
                 }
@@ -218,12 +218,12 @@ struct MobileTeam: View {
 
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "arrow.turn.down.right")
-                    .font(.system(size: 9))
+                    .scaledFont(size: 9)
                     .foregroundStyle(MTheme.muted)
                     .padding(.top, 3)
 
                 Text("接下来：\(assistant.nextTask.isEmpty ? "等待你的指令" : assistant.nextTask)")
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                     .foregroundStyle(MTheme.secondary)
                     .lineLimit(2)
             }
@@ -231,9 +231,9 @@ struct MobileTeam: View {
             if assistant.trustLevel == .auto {
                 HStack(spacing: 5) {
                     Image(systemName: "clock")
-                        .font(.system(size: 9))
+                        .scaledFont(size: 9)
                     Text(assistant.autoWindowLabel)
-                        .font(.mono(9))
+                        .scaledMono(9)
                 }
                 .foregroundStyle(MTheme.green)
             }
@@ -251,7 +251,7 @@ struct MobileTeam: View {
 
     private func modeChip(_ level: TrustLevel) -> some View {
         Text(level.label)
-            .font(.mono(9))
+            .scaledMono(9)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(
@@ -266,12 +266,12 @@ struct MobileTeam: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                 Text("助理设置")
-                    .font(.system(size: 11))
+                    .scaledFont(size: 11)
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
+                    .scaledFont(size: 9, weight: .semibold)
             }
             .foregroundStyle(MTheme.secondary)
             .padding(.horizontal, 12)
@@ -309,7 +309,7 @@ struct TeamManageSheet: View {
             List {
                 Section {
                     Text("设置一次即可。选择「自动」后设定节奏；「协助」只出草稿，等你确认。")
-                        .font(.system(size: 11))
+                        .scaledFont(size: 11)
                         .foregroundStyle(MTheme.secondary)
                 }
                 .listRowBackground(MTheme.panel)
@@ -319,7 +319,7 @@ struct TeamManageSheet: View {
                         HStack(spacing: 10) {
                             MAvatar(assistant: assistant, size: 28)
                             TextField("名称", text: $assistant.name)
-                                .font(.system(size: 13))
+                                .scaledFont(size: 13)
                         }
 
                         Picker("模式", selection: $assistant.trustLevel) {
@@ -355,7 +355,7 @@ struct TeamManageSheet: View {
                     } footer: {
                         if assistant.trustLevel == .auto {
                             Text("自动只覆盖读资讯、拉评论、生成草稿；发送、发布、交付仍需你确认。")
-                                .font(.system(size: 10))
+                                .scaledFont(size: 10)
                         }
                     }
                     .listRowBackground(MTheme.panel)

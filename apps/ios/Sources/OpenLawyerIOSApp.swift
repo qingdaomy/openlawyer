@@ -11,6 +11,7 @@ struct OpenLawyerIOSApp: App {
         WindowGroup {
             MobileRootView()
                 .environmentObject(state)
+                .environment(\.fontScale, CGFloat(state.fontSize.scale))
                 .preferredColorScheme(state.appearance.colorScheme)
                 .onAppear { state.applyAppearance() }
                 .onChange(of: state.appearance) { _, _ in state.applyAppearance() }
@@ -51,7 +52,7 @@ struct MobileRootView: View {
 
             if let toast = state.toast {
                 Text(toast)
-                    .font(.system(size: 12, weight: .medium))
+                    .scaledFont(size: 12, weight: .medium)
                     .foregroundStyle(MTheme.text)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)

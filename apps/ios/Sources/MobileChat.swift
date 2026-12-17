@@ -36,7 +36,7 @@ struct MobileChat: View {
                             HStack(spacing: 7) {
                                 ProgressView().controlSize(.small)
                                 Text("\(assistant.name) 正在处理当前任务…")
-                                    .font(.system(size: 11))
+                                    .scaledFont(size: 11)
                                     .foregroundStyle(MTheme.secondary)
                             }
                         }
@@ -153,18 +153,18 @@ struct MobileChat: View {
             MAvatar(assistant: assistant, size: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text("正在做 · \(assistant.currentTask.isEmpty ? "待命中" : assistant.currentTask)")
-                    .font(.system(size: 11, weight: .medium))
+                    .scaledFont(size: 11, weight: .medium)
                     .foregroundStyle(MTheme.text)
                     .lineLimit(1)
                 Text("接下来：\(assistant.nextTask.isEmpty ? "等待你的指令" : assistant.nextTask)")
-                    .font(.mono(9))
+                    .scaledMono(9)
                     .foregroundStyle(MTheme.muted)
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
             if assistant.trustLevel == .auto {
                 Text("自动")
-                    .font(.mono(8))
+                    .scaledMono(8)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(Capsule().fill(MTheme.green.opacity(0.14)))
@@ -185,7 +185,7 @@ struct MobileChat: View {
             HStack {
                 Spacer(minLength: 40)
                 Text(message.text)
-                    .font(.system(size: 12.5))
+                    .scaledFont(size: 12.5)
                     .foregroundStyle(MTheme.text)
                     .lineSpacing(4)
                     .padding(.horizontal, 12)
@@ -213,16 +213,16 @@ struct MobileChat: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(state.assistants.first(where: { $0.id == message.assistantId })?.name ?? "助理")
-                        .font(.system(size: 10, weight: .semibold))
+                        .scaledFont(size: 10, weight: .semibold)
                         .foregroundStyle(MTheme.secondary)
                     if let context = requestContext(for: message) {
                         Text("回复：\(context)")
-                            .font(.system(size: 9.5, weight: .medium))
+                            .scaledFont(size: 9.5, weight: .medium)
                             .foregroundStyle(MTheme.accent.opacity(0.9))
                             .lineLimit(1)
                     }
                     Text(message.text)
-                        .font(.system(size: 12.5))
+                        .scaledFont(size: 12.5)
                         .foregroundStyle(MTheme.text)
                         .lineSpacing(5)
                         .padding(.horizontal, 12)
@@ -259,7 +259,7 @@ struct MobileChat: View {
                                 Image(systemName: "doc.richtext")
                                 Text("打开 / 分享文件")
                             }
-                            .font(.system(size: 11, weight: .medium))
+                            .scaledFont(size: 11, weight: .medium)
                             .foregroundStyle(MTheme.accent)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
@@ -276,7 +276,7 @@ struct MobileChat: View {
                                 Image(systemName: "play.rectangle.fill")
                                 Text("预览成片")
                             }
-                            .font(.system(size: 11, weight: .medium))
+                            .scaledFont(size: 11, weight: .medium)
                             .foregroundStyle(MTheme.accent)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
@@ -334,7 +334,7 @@ struct MobileChat: View {
                             Button(prompt) {
                                 state.send(prompt, taskId: activeTask?.taskId)
                             }
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .foregroundStyle(MTheme.secondary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
@@ -349,10 +349,10 @@ struct MobileChat: View {
             if let skill = activeSkill {
                 HStack(spacing: 7) {
                     Image(systemName: skill.skillKind == "expert" ? "person.crop.rectangle.stack.fill" : "sparkles")
-                        .font(.system(size: 11, weight: .semibold))
+                        .scaledFont(size: 11, weight: .semibold)
                         .foregroundStyle(MTheme.accent)
                     Text("正在使用\(skill.skillKind == "expert" ? "专家" : "技能")：\(skill.skillName)")
-                        .font(.system(size: 11, weight: .medium))
+                        .scaledFont(size: 11, weight: .medium)
                         .foregroundStyle(MTheme.text)
                         .lineLimit(1)
                     Spacer(minLength: 4)
@@ -361,7 +361,7 @@ struct MobileChat: View {
                         skillTaskId = nil
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
+                            .scaledFont(size: 9, weight: .bold)
                             .foregroundStyle(MTheme.secondary)
                             .frame(width: 22, height: 22)
                             .background(Circle().fill(MTheme.panelAlt))
@@ -393,7 +393,7 @@ struct MobileChat: View {
                         self.imagePreview = nil
                         self.selectedImage = nil
                     }
-                    .font(.system(size: 10))
+                    .scaledFont(size: 10)
                     .foregroundStyle(MTheme.red)
                     Spacer()
                 }
@@ -403,7 +403,7 @@ struct MobileChat: View {
             HStack(spacing: 8) {
                 PhotosPicker(selection: $selectedImage, matching: .images) {
                     Image(systemName: "photo")
-                        .font(.system(size: 14, weight: .medium))
+                        .scaledFont(size: 14, weight: .medium)
                         .foregroundStyle(MTheme.accent)
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(MTheme.panel))
@@ -419,7 +419,7 @@ struct MobileChat: View {
 
                 TextField(composerPlaceholder, text: $input, axis: .vertical)
                     .lineLimit(1...4)
-                    .font(.system(size: 12.5))
+                    .scaledFont(size: 12.5)
                     .foregroundStyle(MTheme.text)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
@@ -436,7 +436,7 @@ struct MobileChat: View {
                     sendComposer()
                 } label: {
                     Image(systemName: "arrow.up")
-                        .font(.system(size: 12, weight: .bold))
+                        .scaledFont(size: 12, weight: .bold)
                         .foregroundStyle(MTheme.onAccent)
                         .frame(width: 34, height: 34)
                         .background(Circle().fill(MTheme.accent))
@@ -510,22 +510,22 @@ struct MessageDetailSheet: View {
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(assistant?.name ?? (message.role == "user" ? "我" : "助理"))
-                                .font(.system(size: 12, weight: .semibold))
+                                .scaledFont(size: 12, weight: .semibold)
                                 .foregroundStyle(MTheme.text)
                             Text(message.createdAt.formatted(date: .abbreviated, time: .shortened))
-                                .font(.mono(9))
+                                .scaledMono(9)
                                 .foregroundStyle(MTheme.muted)
                         }
                         Spacer()
                         Text(message.role == "user" ? "我的输入" : "助理输出")
-                            .font(.mono(9))
+                            .scaledMono(9)
                             .foregroundStyle(MTheme.muted)
                     }
 
                     Divider().overlay(MTheme.border)
 
                     Text(message.text)
-                        .font(.system(size: 13))
+                        .scaledFont(size: 13)
                         .foregroundStyle(MTheme.text)
                         .lineSpacing(6)
                         .textSelection(.enabled)
@@ -572,16 +572,16 @@ struct AssistantListSheet: View {
                     MAvatar(assistant: assistant, size: 30)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(assistant.name)
-                            .font(.system(size: 13, weight: .medium))
+                            .scaledFont(size: 13, weight: .medium)
                             .foregroundStyle(MTheme.text)
                         Text(assistant.currentTask.isEmpty ? assistant.tagline : assistant.currentTask)
-                            .font(.system(size: 10))
+                            .scaledFont(size: 10)
                             .foregroundStyle(MTheme.muted)
                             .lineLimit(1)
                     }
                     Spacer()
                     Text(assistant.trustLevel.label)
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(MTheme.secondary)
                 }
                 .listRowBackground(MTheme.panel)

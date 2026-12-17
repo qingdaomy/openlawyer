@@ -26,14 +26,14 @@ struct MobileClients: View {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 6) {
                             Text(contact.name)
-                                .font(.system(size: 13, weight: .medium))
+                                .scaledFont(size: 13, weight: .medium)
                                 .foregroundStyle(MTheme.text)
                             Text(contact.type)
-                                .font(.mono(9))
+                                .scaledMono(9)
                                 .foregroundStyle(MTheme.muted)
                         }
                         Text(contact.displayCompany)
-                            .font(.system(size: 11))
+                            .scaledFont(size: 11)
                             .foregroundStyle(MTheme.secondary)
                         HStack(spacing: 5) {
                             ForEach(contact.tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.prefix(3), id: \.self) { tag in
@@ -49,7 +49,7 @@ struct MobileClients: View {
                                     .foregroundStyle(contact.isFollowupDue ? MTheme.amber : MTheme.muted)
                             }
                         }
-                        .font(.mono(9))
+                        .scaledMono(9)
                         .foregroundStyle(MTheme.muted)
                         .lineLimit(1)
                     }
