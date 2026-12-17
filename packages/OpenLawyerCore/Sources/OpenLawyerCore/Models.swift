@@ -427,6 +427,10 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     public var mediaPath: String?
     public var mediaKind: String?
     public var threadId: String
+    /// 一条需求/任务的根消息 ID；同一任务的追问与助理回复共享同一个 taskId。
+    public var taskId: String?
+    /// 助理消息显式指定的下一步快捷回复；为空数组表示不展示快捷回复，nil 表示按文本推断。
+    public var quickReplies: [String]?
 
     public init(
         id: String = UUID().uuidString,
@@ -436,7 +440,9 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         createdAt: Date = Date(),
         mediaPath: String? = nil,
         mediaKind: String? = nil,
-        threadId: String = "group"
+        threadId: String = "group",
+        taskId: String? = nil,
+        quickReplies: [String]? = nil
     ) {
         self.id = id
         self.role = role
@@ -446,6 +452,8 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         self.mediaPath = mediaPath
         self.mediaKind = mediaKind
         self.threadId = threadId
+        self.taskId = taskId
+        self.quickReplies = quickReplies
     }
 }
 

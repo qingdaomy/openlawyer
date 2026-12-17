@@ -20,7 +20,20 @@ final class MobileState: ObservableObject {
     @Published var brief: Brief?
     @Published var messages: [ChatMessage] = []
     @Published var settings: AppSettings = .default
-    @Published var isThinking = false
+    @Published var pendingTasks: [String: String] = [:]
+    var isThinking: Bool { !pendingTasks.isEmpty }
+    func isThinking(in thread: String) -> Bool {
+        pendingTasks.values.contains(thread)
+    }
+    func beginTask(_ taskId: String, thread: String) {
+        pendingTasks[taskId] = thread
+    }
+    func endTask(_ taskId: String) {
+        pendingTasks.removeValue(forKey: taskId)
+    }
+    func endAllThinking() {
+        pendingTasks.removeAll()
+    }
     @Published var toast: String?
     @Published var selectedAssistantID: String?
     @Published var modelTestResult = ""
@@ -136,21 +149,49 @@ final class MobileState: ObservableObject {
         show(ToastText: "团队设置已保存")
     }
 
-    func send(_ text: String, imageData: Data? = nil, contactId: String? = nil) {
+    private func appendUnique(_ message: ChatMessage) {
+        var incoming = message
+        // 防御：服务端若意外返回用户消息 ID，绝不覆盖用户自己的消息。
+        if incoming.role == "assistant",
+           messages.contains(where: { $0.id == incoming.id && $0.role == "user" }) {
+            incoming.id = UUID().uuidString
+        }
+        if let index = messages.firstIndex(where: { $0.id == incoming.id }) {
+            messages[index] = incoming
+        } else {
+            messages.append(incoming)
+        }
+    }
+
+    func send(_ text: String, imageData: Data? = nil, contactId: String? = nil, taskId explicitTaskId: String? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || imageData != nil, !isThinking else { return }
-        isThinking = true
+        guard !trimmed.isEmpty || imageData != nil else { return }
 
         let prompt = trimmed.isEmpty ? "请看这张图片" : trimmed
         let display = imageData == nil ? prompt : "\(prompt) [图片]"
         let base64 = imageData?.base64EncodedString()
         let mime = "image/jpeg"
         let thread = chatThread
+        let threadMessages = messages.filter { $0.threadId == thread }
+        let scopedTaskId: String? = {
+            if let explicit = explicitTaskId?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+                return explicit
+            }
+            return ChatTaskResolver.resolveTaskId(for: prompt, in: threadMessages, assistants: assistants)
+        }()
+        let taskId = scopedTaskId ?? UUID().uuidString
+        let messageId = scopedTaskId == nil ? taskId : UUID().uuidString
+        let userMessage = ChatMessage(
+            id: messageId,
+            role: "user",
+            text: display,
+            threadId: thread,
+            taskId: taskId
+        )
+        messages.append(userMessage)
+        beginTask(taskId, thread: thread)
 
         if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
-            let messageId = UUID().uuidString
-            messages.append(ChatMessage(id: messageId, role: "user", text: display, threadId: thread))
-
             Task {
                 do {
                     let response = try await client.send(
@@ -160,41 +201,51 @@ final class MobileState: ObservableObject {
                         mimeType: mime,
                         assistantId: thread == "group" ? nil : thread,
                         threadId: thread,
-                        contactId: contactId
+                        contactId: contactId,
+                        taskId: taskId
                     )
-                    self.messages.append(ChatMessage(
+                    let reply = ChatMessage(
                         id: response.messageId,
                         role: "assistant",
                         assistantId: response.assistantId,
                         text: response.text,
-                        threadId: thread
-                    ))
-                    self.knownMessageIDs.insert(response.messageId)
-                    if self.tab != .chat || self.chatThread != thread {
-                        self.unreadThreads.insert(thread)
+                        threadId: thread,
+                        taskId: taskId
+                    )
+                    await MainActor.run {
+                        self.appendUnique(reply)
+                        self.knownMessageIDs.insert(reply.id)
+                        if self.tab != .chat || self.chatThread != thread {
+                            self.unreadThreads.insert(thread)
+                        }
+                        self.endTask(taskId)
                     }
-                    self.isThinking = false
                 } catch {
-                    self.isThinking = false
-                    self.hubConnected = false
-                    self.hubStatus = "连接中断：\(error.localizedDescription)"
-                    self.messages.append(ChatMessage(
-                        role: "assistant",
-                        assistantId: "chief",
-                        text: "Hub 连接中断，消息没有送达。请检查 Mac 是否在线后重连。",
-                        threadId: thread
-                    ))
+                    await MainActor.run {
+                        self.endTask(taskId)
+                        self.hubConnected = false
+                        self.hubStatus = "连接中断：\(error.localizedDescription)"
+                        self.appendUnique(ChatMessage(
+                            role: "assistant",
+                            assistantId: "chief",
+                            text: "Hub 连接中断，消息没有送达。请检查 Mac 是否在线后重连。",
+                            threadId: thread,
+                            taskId: taskId
+                        ))
+                    }
                 }
             }
             return
         }
 
-        let user = ChatMessage(role: "user", text: display, threadId: thread)
-        messages.append(user)
-        try? store.appendMessage(user)
+        try? store.appendMessage(userMessage)
 
         Task {
-            let history = Array(self.messages.filter { $0.threadId == thread }.dropLast().suffix(12))
+            let history = ChatTaskResolver.history(
+                for: taskId,
+                in: self.messages.filter { $0.threadId == thread },
+                excludingMessageId: messageId
+            )
             let (assistant, reply) = await orchestrator.respond(
                 to: prompt,
                 history: history,
@@ -202,10 +253,18 @@ final class MobileState: ObservableObject {
                 mimeType: mime,
                 preferredAssistantId: thread == "group" ? nil : thread
             )
-            let message = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply, threadId: thread)
-            self.messages.append(message)
-            try? self.store.appendMessage(message)
-            self.isThinking = false
+            let message = ChatMessage(
+                role: "assistant",
+                assistantId: assistant.id,
+                text: reply,
+                threadId: thread,
+                taskId: taskId
+            )
+            await MainActor.run {
+                self.appendUnique(message)
+                try? self.store.appendMessage(message)
+                self.endTask(taskId)
+            }
         }
     }
 

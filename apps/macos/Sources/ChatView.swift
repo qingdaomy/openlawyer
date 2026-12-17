@@ -13,76 +13,16 @@ struct ChatView: View {
     @State private var mentionQuery: String?
     @FocusState private var inputFocused: Bool
 
+    private var activeTask: ChatTaskSnapshot? {
+        ChatTaskResolver.activeTask(in: app.threadMessages)
+    }
+
     private var quickPrompts: [String] {
-        guard let last = app.threadMessages.last(where: { $0.role == "assistant" }) else {
-            return ["帮我看看今天的待办", "客户跟进", "内容选题"]
+        guard let task = activeTask, !task.isAwaitingReply, let last = task.lastReply else {
+            return []
         }
-
-        let text = last.text
-
-        if text.contains("选择要发布的平台") || text.contains("全部发布 /") {
-            return ["全部发布", "抖音", "小红书"]
-        }
-
-        if text.contains("还没有可发布的成片") || text.contains("还没有可审的成片") {
-            return ["直接进成片", "先出文案", "先不做"]
-        }
-
-        if text.contains("标题：") && text.count > 100 && !text.contains("分镜脚本") {
-            return ["直接进成片", "自定义片头片尾", "再改一版"]
-        }
-
-        if text.contains("已按配方")
-            || (text.contains("合同编号") && text.contains("第一条"))
-            || (text.contains("第一条") && (text.contains("合同") || text.contains("协议"))) {
-            return ["再改一版", "检查合同风险", "先这样"]
-        }
-
-        if (text.contains("沿用") && text.contains("文案"))
-            || text.contains("直接进成片") || text.contains("先出文案") {
-            return ["直接进成片", "先出文案", "先暂停"]
-        }
-        if text.contains("替换还是") || (text.contains("是指") && text.contains("替换")) {
-            return ["对，替换", "不是，各出一条", "先不出这条"]
-        }
-        if text.contains("审片") && (text.contains("确认") || text.contains("通过")) {
-            return ["审片通过", "重做", "先不发布"]
-        }
-        if text.contains("审片已通过")
-            || text.contains("发布已确认")
-            || text.contains("发布：内容成片")
-            || text.contains("发布审批") {
-            return ["确认发布", "稍后发布", "先不发布"]
-        }
-        if text.contains("可拍") && !text.contains("收到") {
-            return ["可拍", "再改一版", "先不拍"]
-        }
-        if let phrase = quotedReplyPhrase(in: text) {
-            return [phrase, "再改一版", "先不"]
-        }
-        if text.contains("三组") || text.contains("3 组") || text.contains("三个版本") || text.contains("3 个版本") {
-            return ["用第 1 组", "用第 2 组", "用第 3 组"]
-        }
-        if text.contains("逐字稿") || text.contains("分镜") || text.contains("第二版") || text.contains("第一版") {
-            return ["确认这版", "再改一版", "先不拍"]
-        }
-        if text.contains("确认文案") || (text.contains("文案") && text.contains("确认")) {
-            return ["确认文案", "再改一版", "先看分镜"]
-        }
-        if text.contains("您是指") || text.contains("是指") || text.contains("是不是") || text.contains("是否")
-            || text.contains("对吗") || text.contains("回复我") || text.contains("吗？") {
-            return ["对，立刻做", "不是，我再说明", "先算了"]
-        }
-        if text.contains("选题") && (text.contains("1.") || text.contains("第 1")) {
-            return ["按第 1 条做视频", "换一批", "先不拍"]
-        }
-        if text.contains("成片") || text.contains("审片") {
-            return ["确认成片", "重做", "先不发布"]
-        }
-        if text.contains("补充") || text.contains("具体") || text.contains("没太清楚") {
-            return ["我再补充一下", "先看客户", "稍后再说"]
-        }
-        return ["继续", "帮我拆成步骤", "先看今日待办"]
+        let roleKey = app.assistants.first { $0.id == last.assistantId }?.roleKey
+        return ChatQuickReplies.suggestions(for: last, assistantRoleKey: roleKey)
     }
 
     var body: some View {
@@ -178,10 +118,10 @@ struct ChatView: View {
                         messageRow(message)
                     }
 
-                    if app.isThinking {
+                    if app.isThinking(in: app.chatThread) {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text("助理正在处理…")
+                            Text("助理正在处理当前任务…")
                                 .font(.system(size: 11))
                                 .foregroundStyle(Theme.secondary)
                         }
@@ -245,6 +185,12 @@ struct ChatView: View {
                         Text(message.createdAt.formatted(date: .omitted, time: .shortened))
                             .font(.mono(9))
                             .foregroundStyle(Theme.muted)
+                    }
+                    if let context = requestContext(for: message) {
+                        Text("回复：\(context)")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(Theme.accent.opacity(0.9))
+                            .lineLimit(1)
                     }
                     Text(message.text)
                         .font(.system(size: 12.5))
@@ -350,6 +296,29 @@ struct ChatView: View {
         }
     }
 
+    private func requestContext(for message: ChatMessage) -> String? {
+        guard message.role == "assistant" else { return nil }
+        let list = app.threadMessages
+        guard let index = list.firstIndex(where: { $0.id == message.id }) else { return nil }
+        var nearestUser: ChatMessage?
+        if index > 0 {
+            for i in stride(from: index - 1, through: 0, by: -1) where list[i].role == "user" {
+                nearestUser = list[i]
+                break
+            }
+        }
+        let taskId = ChatTaskResolver.resolvedTaskId(for: message, in: list)
+        let nearestTask = nearestUser.map { ChatTaskResolver.resolvedTaskId(for: $0, in: list) }
+        guard nearestTask != taskId,
+              let snapshot = ChatTaskResolver.task(taskId: taskId, in: list) else { return nil }
+        let flat = snapshot.request.text
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !flat.isEmpty else { return nil }
+        let excerpt = String(flat.prefix(26))
+        return flat.count > excerpt.count ? excerpt + "…" : excerpt
+    }
+
     private var lawyerAvatar: some View {
         Group {
             if let avatar = ProfileStore.loadAvatar() {
@@ -378,17 +347,18 @@ struct ChatView: View {
 
     private var composer: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 7) {
-                ForEach(quickPrompts, id: \.self) { prompt in
-                    Button(prompt) {
-                        app.send(prompt)
+            if !quickPrompts.isEmpty {
+                HStack(spacing: 7) {
+                    ForEach(quickPrompts, id: \.self) { prompt in
+                        Button(prompt) {
+                            app.send(prompt, taskId: activeTask?.taskId)
+                        }
+                        .buttonStyle(GhostButtonStyle())
                     }
-                    .buttonStyle(GhostButtonStyle())
-                    .disabled(app.isThinking)
+                    Spacer()
                 }
-                Spacer()
+                .padding(.horizontal, 22)
             }
-            .padding(.horizontal, 22)
 
             if let imagePreview {
                 HStack(spacing: 8) {
@@ -463,7 +433,7 @@ struct ChatView: View {
                         .background(Circle().fill(Theme.accent))
                 }
                 .buttonStyle(.plain)
-                .disabled((input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && imageData == nil) || app.isThinking)
+                .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && imageData == nil)
                 .opacity((input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && imageData == nil) ? 0.4 : 1)
             }
             .padding(.horizontal, 12)
@@ -485,7 +455,7 @@ struct ChatView: View {
 
     private func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || imageData != nil, !app.isThinking else { return }
+        guard !text.isEmpty || imageData != nil else { return }
         let image = imageData
         input = ""
         imageData = nil

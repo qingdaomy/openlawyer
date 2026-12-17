@@ -392,6 +392,7 @@ public struct ChatRequest: Codable, Sendable {
     public let assistantId: String?
     public let threadId: String?
     public let contactId: String?
+    public let taskId: String?
 
     public init(
         text: String,
@@ -400,7 +401,8 @@ public struct ChatRequest: Codable, Sendable {
         mimeType: String? = nil,
         assistantId: String? = nil,
         threadId: String? = nil,
-        contactId: String? = nil
+        contactId: String? = nil,
+        taskId: String? = nil
     ) {
         self.text = text
         self.messageId = messageId
@@ -409,6 +411,7 @@ public struct ChatRequest: Codable, Sendable {
         self.assistantId = assistantId
         self.threadId = threadId
         self.contactId = contactId
+        self.taskId = taskId
     }
 }
 
@@ -789,13 +792,26 @@ public final class HubServer {
                 return
             }
             let thread = body.threadId ?? "group"
+            let userMessageId = body.messageId.flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
+            let taskId = body.taskId.flatMap { $0.isEmpty ? nil : $0 } ?? userMessageId
             let userMessage = ChatMessage(
-                id: body.messageId ?? UUID().uuidString,
+                id: userMessageId,
                 role: "user",
                 text: body.text,
-                threadId: thread
+                threadId: thread,
+                taskId: taskId
             )
             try? store.appendMessage(userMessage)
+            let scopedRequest = ChatRequest(
+                text: body.text,
+                messageId: userMessageId,
+                imageBase64: body.imageBase64,
+                mimeType: body.mimeType,
+                assistantId: body.assistantId,
+                threadId: thread,
+                contactId: body.contactId,
+                taskId: taskId
+            )
             if let contactId = body.contactId, !contactId.isEmpty {
                 let firstLine = body.text
                     .components(separatedBy: .newlines)
@@ -813,7 +829,8 @@ public final class HubServer {
                     role: "assistant",
                     assistantId: outcome.assistantId,
                     text: outcome.reply,
-                    threadId: thread
+                    threadId: thread,
+                    taskId: taskId
                 )
                 try? store.appendMessage(replyMessage)
                 NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
@@ -824,18 +841,47 @@ public final class HubServer {
                 return
             }
 
-            if let messageHandler, messageHandler(body) {
-                NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
-                respondEncodable(connection, status: 200,
-                                 value: ChatResponse(assistantId: body.assistantId ?? "content",
-                                                     text: "已收到，正在执行",
-                                                     messageId: userMessage.id))
-                return
+            if let messageHandler {
+                let beforeIDs = Set(((try? store.messages()) ?? [])
+                    .filter { $0.role == "assistant" && $0.taskId == taskId }
+                    .map(\.id))
+                if messageHandler(scopedRequest) {
+                    // handler 可能已经同步写入了本轮回复；复用那条新消息，避免返回用户消息 ID
+                    // 导致客户端出现重复 ID / 错行。
+                    let allMessages = (try? store.messages()) ?? []
+                    let replyMessage: ChatMessage
+                    if let produced = allMessages.last(where: {
+                        $0.role == "assistant" && $0.taskId == taskId && !beforeIDs.contains($0.id)
+                    }) {
+                        replyMessage = produced
+                    } else {
+                        let ack = ChatMessage(
+                            role: "assistant",
+                            assistantId: body.assistantId ?? "content",
+                            text: "已收到，正在处理，完成后我会发到这里。",
+                            threadId: thread,
+                            taskId: taskId
+                        )
+                        try? store.appendMessage(ack)
+                        replyMessage = ack
+                    }
+                    NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                    respondEncodable(connection, status: 200,
+                                     value: ChatResponse(assistantId: replyMessage.assistantId ?? body.assistantId ?? "content",
+                                                         text: replyMessage.text,
+                                                         messageId: replyMessage.id))
+                    return
+                }
             }
 
             Task {
                 let allMessages = (try? store.messages()) ?? []
-                let history = Array(allMessages.dropLast().suffix(12))
+                let threadMessages = allMessages.filter { $0.threadId == thread }
+                let history = ChatTaskResolver.history(
+                    for: taskId,
+                    in: threadMessages,
+                    excludingMessageId: userMessage.id
+                )
                 let (assistant, reply) = await orchestrator.respond(
                     to: body.text,
                     history: history,
@@ -847,7 +893,8 @@ public final class HubServer {
                     role: "assistant",
                     assistantId: assistant.id,
                     text: reply,
-                    threadId: thread
+                    threadId: thread,
+                    taskId: taskId
                 )
                 try? store.appendMessage(replyMessage)
                 if let contactId = body.contactId, !contactId.isEmpty {

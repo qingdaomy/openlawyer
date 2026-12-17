@@ -1,0 +1,335 @@
+import Foundation
+
+// MARK: - Task-scoped chat resolution
+
+/// 一条用户需求及其在对话中的追问、助理回复。
+public struct ChatTaskSnapshot: Identifiable, Sendable {
+    public var id: String { taskId }
+    public var taskId: String
+    public var request: ChatMessage
+    public var messages: [ChatMessage]
+    public var replies: [ChatMessage]
+    public var lastUserMessage: ChatMessage?
+    /// 最后一条用户消息之后还没有助理回复。
+    public var isAwaitingReply: Bool
+
+    public var lastReply: ChatMessage? { replies.last }
+}
+
+public enum ChatTaskResolver {
+    /// 计算一条消息归属的任务 ID。
+    /// 新消息直接使用 taskId；旧数据没有 taskId 时，用户消息以自身 id 为任务，
+    /// 助理消息归到它之前最近的一条用户消息。
+    public static func resolvedTaskId(for message: ChatMessage, in threadMessages: [ChatMessage]) -> String {
+        if let taskId = message.taskId?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !taskId.isEmpty {
+            return taskId
+        }
+        if message.role == "user" { return message.id }
+        guard let index = threadMessages.firstIndex(where: { $0.id == message.id }) else {
+            return message.id
+        }
+        if index > 0 {
+            for i in stride(from: index - 1, through: 0, by: -1) where threadMessages[i].role == "user" {
+                return effectiveTaskId(forUser: threadMessages[i])
+            }
+        }
+        return message.id
+    }
+
+    private static func effectiveTaskId(forUser message: ChatMessage) -> String {
+        if let taskId = message.taskId?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !taskId.isEmpty {
+            return taskId
+        }
+        return message.id
+    }
+
+    public static func task(taskId: String, in threadMessages: [ChatMessage]) -> ChatTaskSnapshot? {
+        var request: ChatMessage?
+        var messages: [ChatMessage] = []
+        var replies: [ChatMessage] = []
+        var lastUser: ChatMessage?
+        var lastUserIndex = -1
+
+        for (index, message) in threadMessages.enumerated() {
+            guard resolvedTaskId(for: message, in: threadMessages) == taskId else { continue }
+            messages.append(message)
+            if message.role == "user" {
+                if request == nil { request = message }
+                lastUser = message
+                lastUserIndex = index
+            } else if message.role == "assistant" {
+                replies.append(message)
+            }
+        }
+        guard let request else { return nil }
+
+        let awaiting: Bool
+        if lastUserIndex < 0 {
+            awaiting = false
+        } else {
+            let lastReplyIndex = threadMessages.lastIndex {
+                $0.role == "assistant"
+                    && resolvedTaskId(for: $0, in: threadMessages) == taskId
+            }
+            awaiting = lastReplyIndex == nil || lastReplyIndex! < lastUserIndex
+        }
+
+        return ChatTaskSnapshot(
+            taskId: taskId,
+            request: request,
+            messages: messages,
+            replies: replies,
+            lastUserMessage: lastUser,
+            isAwaitingReply: awaiting
+        )
+    }
+
+    /// 当前线程最后一条用户消息所对应的任务。
+    public static func activeTask(in threadMessages: [ChatMessage]) -> ChatTaskSnapshot? {
+        guard let lastUser = threadMessages.last(where: { $0.role == "user" }) else { return nil }
+        let taskId = effectiveTaskId(forUser: lastUser)
+        return task(taskId: taskId, in: threadMessages)
+    }
+
+    /// 根据输入内容查找它要接续的已有任务。
+    /// 优先精确命中某个任务最新回复提供的快捷回复，其次处理片头片尾与确认类短回复。
+    public static func resolveTaskId(
+        for input: String,
+        in threadMessages: [ChatMessage],
+        assistants: [Assistant] = []
+    ) -> String? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        var seen = Set<String>()
+        var taskIds: [String] = []
+        for message in threadMessages.reversed() where message.role == "user" {
+            let id = effectiveTaskId(forUser: message)
+            if seen.insert(id).inserted { taskIds.append(id) }
+        }
+
+        // 1. 命中某个任务最新回复给出的选项，直接续到该任务。
+        for taskId in taskIds {
+            guard let snapshot = task(taskId: taskId, in: threadMessages),
+                  !snapshot.isAwaitingReply,
+                  let reply = snapshot.lastReply else { continue }
+            let roleKey = assistants.first { $0.id == reply.assistantId }?.roleKey
+            let options = ChatQuickReplies.suggestions(for: reply, assistantRoleKey: roleKey)
+            if options.contains(trimmed) { return taskId }
+            if let exact = options.first(where: { $0.count >= 2 && trimmed.contains($0) }) {
+                // 避免“确认发布”误命中“确认”之类过短词
+                if exact.count >= 3 || trimmed == exact { return taskId }
+            }
+        }
+
+        // 2. 片头片尾问题或“您是指……”的短回复，归到当前任务。
+        if let active = activeTask(in: threadMessages),
+           !active.isAwaitingReply,
+           let reply = active.lastReply {
+            let text = reply.text
+            if text.contains("片头片尾") {
+                if trimmed == "默认" || trimmed.contains("默认片头")
+                    || trimmed.contains("片头：") || trimmed.contains("片头:")
+                    || trimmed.contains("片尾：") || trimmed.contains("片尾:")
+                    || trimmed.contains("片头") || trimmed.contains("片尾") {
+                    return active.taskId
+                }
+            }
+            if (text.contains("您是指") || text.contains("是指"))
+                && (trimmed == "对" || trimmed == "是" || trimmed == "不是"
+                    || trimmed.hasPrefix("对，") || trimmed.hasPrefix("不是")) {
+                return active.taskId
+            }
+        }
+        return nil
+    }
+
+    /// 模型对话使用的历史消息：同一任务内的消息优先；
+    /// 新任务参考已完成的其他任务，但不把其他正在处理中的需求混进来。
+    public static func history(
+        for taskId: String,
+        in threadMessages: [ChatMessage],
+        excludingMessageId: String?,
+        limit: Int = 12
+    ) -> [ChatMessage] {
+        var awaitingTasks = Set<String>()
+        var seen = Set<String>()
+        for message in threadMessages where message.role == "user" {
+            let id = effectiveTaskId(forUser: message)
+            if seen.insert(id).inserted,
+               let snapshot = task(taskId: id, in: threadMessages),
+               snapshot.isAwaitingReply {
+                awaitingTasks.insert(id)
+            }
+        }
+
+        let rootIndex = threadMessages.firstIndex {
+            $0.role == "user" && effectiveTaskId(forUser: $0) == taskId
+        } ?? threadMessages.endIndex
+        var result: [ChatMessage] = []
+        for (index, message) in threadMessages.enumerated() {
+            if let excludingMessageId, message.id == excludingMessageId { continue }
+            let owner = resolvedTaskId(for: message, in: threadMessages)
+            if owner == taskId {
+                result.append(message)
+            } else if index < rootIndex && !awaitingTasks.contains(owner) {
+                // 仅带入当前任务发起之前已完成的其他任务；
+                // 当前任务发起之后穿插的其他任务（含已完成）不混入，避免答非所问。
+                result.append(message)
+            }
+        }
+        return Array(result.suffix(limit))
+    }
+}
+
+// MARK: - Quick replies
+
+public enum ChatQuickReplies {
+    public static let platformSelection = ["全部发布", "抖音", "小红书", "先不发布"]
+    public static let videoReview = ["审片通过", "重做", "先不发布"]
+    public static let videoScript = ["默认", "自定义片头片尾", "直接进成片", "再改一版"]
+    public static let videoReady = ["直接进成片", "再改一版", "先不做"]
+
+    public static func suggestions(for message: ChatMessage, assistantRoleKey: String? = nil) -> [String] {
+        if let explicit = message.quickReplies {
+            return explicit
+        }
+        return suggestions(for: message.text, assistantRoleKey: assistantRoleKey)
+    }
+
+    /// 判断一条助理回复是否是可直接拍摄/出片的完整口播文案。
+    public static func looksLikeContentScript(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasScriptMarker = t.contains("标题：") || t.contains("标题:")
+            || t.contains("发布标题") || t.contains("推荐：")
+            || t.contains("口播稿") || t.contains("口播文案") || t.contains("逐字稿")
+        return hasScriptMarker && t.count > 60 && !t.contains("分镜脚本") && !t.contains("请审片")
+    }
+
+    public static func suggestions(for text: String, assistantRoleKey: String? = nil) -> [String] {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 成片制作中 / 重做中
+        if t.contains("开始按律师专属墨金风格制作成片")
+            || t.contains("正在制作成片")
+            || t.contains("重新生成一版成片")
+            || t.contains("成片制作 ·") && t.contains("制作中") {
+            return []
+        }
+        if t.contains("成片生成失败") || t.contains("没有找到可用文案") || t.contains("暂时不能出片") {
+            return ["重新出文案", "换个主题", "先不做"]
+        }
+
+        // 成片完成待审片
+        if t.contains("成片已生成") && (t.contains("审片") || t.contains("请审片")) {
+            return videoReview
+        }
+        if t.contains("成片制作") && t.contains("成片已生成") {
+            return videoReview
+        }
+
+        // 审片通过 / 选择发布平台
+        if t.contains("审片已通过")
+            || t.contains("选择要发布的平台")
+            || t.contains("全部发布 /") {
+            return platformSelection
+        }
+
+        // 发布中，不要再次要求确认发布
+        if t.contains("发布已确认")
+            || t.contains("正在上传")
+            || t.contains("正在发布") {
+            return []
+        }
+
+        // 发布结果
+        if t.contains("多平台发布结果") || (t.contains("发布结果") && t.contains("已发布")) {
+            return ["查看新媒体数据", "再做一条", "先这样"]
+        }
+
+        // 暂停 / 取消
+        if t.contains("已暂停发布") {
+            return ["继续发布", "先不发布"]
+        }
+        if t.contains("已取消") || t.contains("已结束当前内容任务") {
+            return ["重新开始", "先不做"]
+        }
+
+        // 片头片尾问答
+        if t.contains("片头片尾") && (t.contains("默认") || t.contains("一句")) {
+            return videoScript
+        }
+        if t.contains("请直接发：片头") {
+            return ["用默认片头片尾", "先不做"]
+        }
+        if t.contains("片头片尾已记录")
+            || t.contains("片头用本期标题")
+            || t.contains("回复「直接进成片」") {
+            return videoReady
+        }
+
+        // 文案成稿（模型可能用“标题：”“发布标题”“口播稿”等等价写法）
+        if looksLikeContentScript(t) {
+            if t.contains("片头片尾") { return videoScript }
+            return ["直接进成片", "自定义片头片尾", "再改一版"]
+        }
+
+        // 合同 / 文书
+        if t.contains("已按配方")
+            || (t.contains("合同编号") && t.contains("第一条"))
+            || (t.contains("第一条") && (t.contains("合同") || t.contains("协议"))) {
+            return ["再改一版", "检查合同风险", "先这样"]
+        }
+
+        // 文案确认 / 逐字稿 / 分镜
+        if t.contains("确认文案") || (t.contains("文案") && t.contains("确认") && !t.contains("已确认")) {
+            return ["确认文案", "再改一版", "先看分镜"]
+        }
+        if t.contains("逐字稿") || t.contains("分镜") || t.contains("第二版") || t.contains("第一版") {
+            return ["确认这版", "再改一版", "先不拍"]
+        }
+        if (t.contains("沿用") && t.contains("文案"))
+            || t.contains("直接进成片") || t.contains("先出文案") {
+            return videoReady
+        }
+        if t.contains("替换还是") || (t.contains("是指") && t.contains("替换")) {
+            return ["对，替换", "不是，各出一条", "先不出这条"]
+        }
+
+        // 审片 / 可拍 / 成片
+        if t.contains("审片") && (t.contains("确认") || t.contains("通过")) {
+            return videoReview
+        }
+        if t.contains("可拍") && !t.contains("收到") {
+            return ["可拍", "再改一版", "先不拍"]
+        }
+        if t.contains("请审片") || t.contains("审片") || t.contains("成片") {
+            return videoReview
+        }
+
+        // 选题
+        if t.contains("选题") && (t.contains("1.") || t.contains("第 1")) {
+            return ["按第 1 条做视频", "换一批", "先不拍"]
+        }
+
+        // 澄清 / 追问
+        if t.contains("您是指") || t.contains("是指") || t.contains("是不是")
+            || t.contains("是否") || t.contains("对吗") || t.contains("吗？") {
+            return ["对，立刻做", "不是，我再说明", "先算了"]
+        }
+        if t.contains("补充") || t.contains("具体") || t.contains("没太清楚") {
+            return ["我再补充一下", "先看客户", "稍后再说"]
+        }
+
+        switch assistantRoleKey {
+        case "content": return ["直接出文案", "再给 3 个选题", "换一个角度"]
+        case "client": return ["看客户详情", "先预览", "发跟进消息"]
+        case "document": return ["直接出稿", "检查法条", "再改一版"]
+        case "schedule": return ["排到明天", "加个日程", "看本周"]
+        case "intel": return ["转成选题", "继续跟踪", "只看官方的"]
+        default: return ["先做第一步", "帮我拆解", "看今日待办"]
+        }
+    }
+}

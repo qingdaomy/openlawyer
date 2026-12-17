@@ -117,7 +117,9 @@ public final class Store {
             role TEXT NOT NULL,
             assistant_id TEXT,
             text TEXT NOT NULL,
-            created_at REAL NOT NULL
+            created_at REAL NOT NULL,
+            task_id TEXT,
+            quick_replies TEXT
         );
 
         CREATE TABLE IF NOT EXISTS settings (
@@ -188,6 +190,8 @@ public final class Store {
             "ALTER TABLE messages ADD COLUMN media_path TEXT",
             "ALTER TABLE messages ADD COLUMN media_kind TEXT",
             "ALTER TABLE messages ADD COLUMN thread_id TEXT NOT NULL DEFAULT 'group'",
+            "ALTER TABLE messages ADD COLUMN task_id TEXT",
+            "ALTER TABLE messages ADD COLUMN quick_replies TEXT",
             "ALTER TABLE contacts ADD COLUMN stage TEXT NOT NULL DEFAULT '潜在客户'",
             "ALTER TABLE contacts ADD COLUMN followup_cycle_days INTEGER NOT NULL DEFAULT 30",
             "ALTER TABLE contacts ADD COLUMN last_contact_at REAL",
@@ -733,11 +737,27 @@ public final class Store {
     // MARK: - Messages
 
     public func messages(limit: Int = 200) throws -> [ChatMessage] {
+        // 取最新 limit 条，再按时间升序返回；旧实现 LIMIT 从头截断，
+        // 会话超过 200 条后会让新消息从界面、Hub 同步和任务回复中消失。
         let rows = try db.query("""
-        SELECT id, role, assistant_id, text, created_at, media_path, media_kind, thread_id
-        FROM messages ORDER BY created_at ASC LIMIT ?
+        SELECT id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies
+        FROM (
+            SELECT id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies,
+                   rowid AS rid
+            FROM messages
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ?
+        )
+        ORDER BY created_at ASC, rid ASC
         """, [limit]) { row in
-            ChatMessage(
+            let quickReplies: [String]?
+            if let raw = row.optionalString(9),
+               let data = raw.data(using: .utf8) {
+                quickReplies = try? JSONDecoder().decode([String].self, from: data)
+            } else {
+                quickReplies = nil
+            }
+            return ChatMessage(
                 id: row.string(0),
                 role: row.string(1),
                 assistantId: row.optionalString(2),
@@ -745,19 +765,29 @@ public final class Store {
                 createdAt: row.date(4),
                 mediaPath: row.optionalString(5),
                 mediaKind: row.optionalString(6),
-                threadId: row.string(7)
+                threadId: row.string(7),
+                taskId: row.optionalString(8),
+                quickReplies: quickReplies
             )
         }
         return rows
     }
 
     public func appendMessage(_ message: ChatMessage) throws {
+        let quickJSON: String?
+        if let quickReplies = message.quickReplies,
+           let data = try? JSONEncoder().encode(quickReplies) {
+            quickJSON = String(data: data, encoding: .utf8)
+        } else {
+            quickJSON = nil
+        }
         try db.run("""
-        INSERT INTO messages (id, role, assistant_id, text, created_at, media_path, media_kind, thread_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO messages (id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, [
             message.id, message.role, message.assistantId, message.text,
-            message.createdAt, message.mediaPath, message.mediaKind, message.threadId
+            message.createdAt, message.mediaPath, message.mediaKind, message.threadId,
+            message.taskId, quickJSON
         ])
     }
 

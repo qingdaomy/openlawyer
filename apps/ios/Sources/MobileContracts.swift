@@ -289,7 +289,7 @@ struct MobileContractDetail: View {
                     contactId: serviceClient.id
                 )
                 await MainActor.run {
-                    state.isThinking = false
+                    state.endAllThinking()
                     status = "小文已生成，可在群聊查看。"
                     busy = false
                 }

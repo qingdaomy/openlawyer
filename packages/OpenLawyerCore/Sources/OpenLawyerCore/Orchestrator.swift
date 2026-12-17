@@ -370,7 +370,13 @@ public final class Orchestrator {
         let result = filtered.joined(separator: "\n")
             .replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return result.isEmpty ? text : result
+        let cleaned = result.isEmpty ? text : result
+        // 小媒出完整文案时必须询问片头片尾，避免前端快捷回复与后续指令悬空。
+        if ChatQuickReplies.looksLikeContentScript(cleaned),
+           !cleaned.contains("片头片尾") {
+            return cleaned + "\n\n片头片尾用默认，还是你给一句？"
+        }
+        return cleaned
     }
 
     private func modelError(_ note: String?) -> String {

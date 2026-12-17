@@ -30,10 +30,10 @@ struct MobileChat: View {
                         ForEach(state.threadMessages) { message in
                             row(message)
                         }
-                        if state.isThinking {
+                        if state.isThinking(in: state.chatThread) {
                             HStack(spacing: 7) {
                                 ProgressView().controlSize(.small)
-                                Text("\(assistant.name) 正在处理…")
+                                Text("\(assistant.name) 正在处理当前任务…")
                                     .font(.system(size: 11))
                                     .foregroundStyle(MTheme.secondary)
                             }
@@ -205,6 +205,12 @@ struct MobileChat: View {
                     Text(state.assistants.first(where: { $0.id == message.assistantId })?.name ?? "助理")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(MTheme.secondary)
+                    if let context = requestContext(for: message) {
+                        Text("回复：\(context)")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(MTheme.accent.opacity(0.9))
+                            .lineLimit(1)
+                    }
                     Text(message.text)
                         .font(.system(size: 12.5))
                         .foregroundStyle(MTheme.text)
@@ -274,91 +280,60 @@ struct MobileChat: View {
         }
     }
 
+    private var activeTask: ChatTaskSnapshot? {
+        ChatTaskResolver.activeTask(in: state.threadMessages)
+    }
+
     private var quickReplies: [String] {
-        let last = state.threadMessages.last(where: { $0.role == "assistant" })?.text ?? ""
+        guard let task = activeTask, !task.isAwaitingReply, let last = task.lastReply else {
+            return []
+        }
+        let roleKey = state.assistants.first { $0.id == last.assistantId }?.roleKey
+        return ChatQuickReplies.suggestions(for: last, assistantRoleKey: roleKey)
+    }
 
-        if last.contains("选择要发布的平台") || last.contains("全部发布 /") {
-            return ["全部发布", "抖音", "小红书"]
+    private func requestContext(for message: ChatMessage) -> String? {
+        guard message.role == "assistant" else { return nil }
+        let list = state.threadMessages
+        guard let index = list.firstIndex(where: { $0.id == message.id }) else { return nil }
+        var nearestUser: ChatMessage?
+        if index > 0 {
+            for i in stride(from: index - 1, through: 0, by: -1) where list[i].role == "user" {
+                nearestUser = list[i]
+                break
+            }
         }
-        if last.contains("还没有可发布的成片") || last.contains("还没有可审的成片") {
-            return ["直接进成片", "先出文案", "先不做"]
-        }
-        if last.contains("标题：") && last.count > 100 && !last.contains("分镜脚本") {
-            return ["直接进成片", "自定义片头片尾", "再改一版"]
-        }
-        if last.contains("已按配方")
-            || (last.contains("合同编号") && last.contains("第一条")) {
-            return ["再改一版", "检查合同风险", "先这样"]
-        }
-        if (last.contains("沿用") && last.contains("文案"))
-            || last.contains("直接进成片") || last.contains("先出文案") {
-            return ["直接进成片", "先出文案", "先暂停"]
-        }
-        if last.contains("替换还是") || (last.contains("是指") && last.contains("替换")) {
-            return ["对，替换", "不是，各出一条", "先不出这条"]
-        }
-        if last.contains("审片") && (last.contains("确认") || last.contains("通过")) {
-            return ["审片通过", "重做", "先不发布"]
-        }
-        if last.contains("审片已通过")
-            || last.contains("发布已确认")
-            || last.contains("发布：内容成片") {
-            return ["确认发布", "稍后发布", "先不发布"]
-        }
-        if last.contains("可拍") && !last.contains("收到") {
-            return ["可拍", "再改一版", "先不拍"]
-        }
-        if last.contains("三组") || last.contains("3 组")
-            || last.contains("三个版本") || last.contains("3 个版本") {
-            return ["用第 1 组", "用第 2 组", "用第 3 组"]
-        }
-        if last.contains("逐字稿") || last.contains("分镜")
-            || last.contains("第二版") || last.contains("第一版") {
-            return ["确认这版", "再改一版", "先不拍"]
-        }
-        if last.contains("确认文案") || (last.contains("文案") && last.contains("确认")) {
-            return ["确认文案", "再改一版", "先看分镜"]
-        }
-        if last.contains("您是指") || last.contains("是指") || last.contains("是不是")
-            || last.contains("是否") || last.contains("对吗") || last.contains("吗？") {
-            return ["对，立刻做", "不是，我再说明", "先算了"]
-        }
-        if last.contains("选题") && (last.contains("1.") || last.contains("第 1")) {
-            return ["按第 1 条做视频", "换一批", "先不拍"]
-        }
-        if last.contains("成片") || last.contains("审片") {
-            return ["确认成片", "重做", "先不发布"]
-        }
-        if last.contains("补充") || last.contains("具体") || last.contains("没太清楚") {
-            return ["我再补充一下", "先看客户", "稍后再说"]
-        }
-
-        switch assistant.roleKey {
-        case "content": return ["直接出文案", "再给 3 个选题", "换一个角度"]
-        case "client": return ["看客户详情", "先预览", "发跟进消息"]
-        case "document": return ["直接出稿", "检查法条", "再改一版"]
-        case "schedule": return ["排到明天", "加个日程", "看本周"]
-        case "intel": return ["转成选题", "继续跟踪", "只看官方的"]
-        default: return ["先做第一步", "帮我拆解", "看今日待办"]
-        }
+        let taskId = ChatTaskResolver.resolvedTaskId(for: message, in: list)
+        let nearestTask = nearestUser.map { ChatTaskResolver.resolvedTaskId(for: $0, in: list) }
+        guard nearestTask != taskId,
+              let snapshot = ChatTaskResolver.task(taskId: taskId, in: list) else { return nil }
+        let flat = snapshot.request.text
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !flat.isEmpty else { return nil }
+        let excerpt = String(flat.prefix(26))
+        return flat.count > excerpt.count ? excerpt + "…" : excerpt
     }
 
     private var composer: some View {
         VStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
-                    ForEach(quickReplies, id: \.self) { prompt in
-                        Button(prompt) { state.send(prompt) }
+            if !quickReplies.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(quickReplies, id: \.self) { prompt in
+                            Button(prompt) {
+                                state.send(prompt, taskId: activeTask?.taskId)
+                            }
                             .font(.system(size: 11))
                             .foregroundStyle(MTheme.secondary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(Capsule().fill(MTheme.panel))
                             .overlay(Capsule().stroke(MTheme.border, lineWidth: 1))
-                            .disabled(state.isThinking)
+                        }
                     }
+                    .padding(.horizontal, 14)
                 }
-                .padding(.horizontal, 14)
             }
 
             if let imagePreview {
@@ -427,7 +402,7 @@ struct MobileChat: View {
                         .frame(width: 34, height: 34)
                         .background(Circle().fill(MTheme.accent))
                 }
-                .disabled((input.trimmingCharacters(in: .whitespaces).isEmpty && imageData == nil) || state.isThinking)
+                .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty && imageData == nil)
                 .opacity((input.trimmingCharacters(in: .whitespaces).isEmpty && imageData == nil) ? 0.45 : 1)
             }
             .padding(.horizontal, 14)

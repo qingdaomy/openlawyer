@@ -66,7 +66,18 @@ final class AppState: ObservableObject {
     @Published var selectedContactID: String?
     @Published var selectedAssistantID: String?
 
-    @Published var isThinking = false
+    /// taskId -> threadId；支持同一线程内并行处理多个需求。
+    @Published var pendingTasks: [String: String] = [:]
+    var isThinking: Bool { !pendingTasks.isEmpty }
+    func isThinking(in thread: String) -> Bool {
+        pendingTasks.values.contains(thread)
+    }
+    func beginTask(_ taskId: String, thread: String) {
+        pendingTasks[taskId] = thread
+    }
+    func endTask(_ taskId: String) {
+        pendingTasks.removeValue(forKey: taskId)
+    }
     @Published var toast: String?
     @Published var contentDraft = ""
     @Published var modelTestResult = ""
@@ -184,6 +195,7 @@ final class AppState: ObservableObject {
         var id: String
         var title: String
         var threadId: String
+        var taskId: String?
         var createdAt: Date
         var lastChecked: Date
         var status: String
@@ -195,25 +207,27 @@ final class AppState: ObservableObject {
         }
     }
 
-    func startWorkflow(id: String, title: String, threadId: String = "content") {
+    func startWorkflow(id: String, title: String, threadId: String = "content", taskId: String? = nil) {
         workflows.removeAll { $0.id == id && $0.status == "pending" }
         workflows.append(WorkflowTask(
-            id: id, title: title, threadId: threadId,
+            id: id, title: title, threadId: threadId, taskId: taskId,
             createdAt: Date(), lastChecked: Date(), status: "pending"
         ))
         persistWorkflows()
     }
 
-    func finishWorkflow(id: String, result: String) {
+    func finishWorkflow(id: String, result: String, announce: Bool = true) {
         guard let index = workflows.firstIndex(where: { $0.id == id && $0.status == "pending" }) else { return }
         workflows[index].status = "done"
         workflows[index].lastChecked = Date()
         persistWorkflows()
+        guard announce else { return }
         appendAssistantMessage(ChatMessage(
             role: "assistant",
             assistantId: "content",
             text: "✅ \(workflows[index].title)：\(result)",
-            threadId: workflows[index].threadId
+            threadId: workflows[index].threadId,
+            taskId: workflows[index].taskId
         ))
     }
 
@@ -227,7 +241,8 @@ final class AppState: ObservableObject {
             role: "assistant",
             assistantId: "content",
             text: "已取消：\(workflows[index].title)。需要时随时重新开始。",
-            threadId: workflows[index].threadId
+            threadId: workflows[index].threadId,
+            taskId: workflows[index].taskId
         ))
     }
 
@@ -330,24 +345,40 @@ final class AppState: ObservableObject {
                 // Only claim messages that map to a real skill; everything else
                 // still goes to the model.
                 let thread = request.threadId ?? "group"
+                let taskId = request.taskId ?? request.messageId ?? UUID().uuidString
+                // Hub 已经写入了这条用户消息；本地补上同一条消息，保持界面与任务上下文一致。
+                if !self.messages.contains(where: { $0.id == (request.messageId ?? "") }) {
+                    let userMessage = ChatMessage(
+                        id: request.messageId ?? UUID().uuidString,
+                        role: "user",
+                        text: text,
+                        threadId: thread,
+                        taskId: taskId
+                    )
+                    self.messages.append(userMessage)
+                }
+                self.beginTask(taskId, thread: thread)
                 let wantsImage = ["海报", "封面", "配图", "文生图", "图生图", "生成图片"].contains { text.contains($0) }
                 let wantsDoc = ["PPT", "ppt", "演示文稿", "H5", "h5", "展示页"].contains { text.contains($0) }
                 guarded: do {
-                    if self.handleBrandingResponse(text, thread: thread) {
+                    if self.handleBrandingResponse(text, thread: thread, taskId: taskId) {
                         handled = true; break guarded
                     }
-                    if self.handleContentDecision(text, thread: thread) {
+                    if self.handleContentDecision(text, thread: thread, taskId: taskId) {
                         handled = true; break guarded
                     }
-                    if wantsImage, self.handleMediaIntent(text, imageData: data, thread: thread) {
+                    if wantsImage, self.handleMediaIntent(text, imageData: data, thread: thread, taskId: taskId) {
                         handled = true; break guarded
                     }
-                    if wantsDoc, self.handleArtifactIntent(text, thread: thread) {
+                    if wantsDoc, self.handleArtifactIntent(text, thread: thread, taskId: taskId) {
                         handled = true; break guarded
                     }
-                    if self.handleProductionIntent(text, thread: thread) {
+                    if self.handleProductionIntent(text, thread: thread, taskId: taskId) {
                         handled = true; break guarded
                     }
+                }
+                if !handled {
+                    self.endTask(taskId)
                 }
             }
             return handled
@@ -437,7 +468,7 @@ final class AppState: ObservableObject {
 
         HubServer.shared.contentProduceHandler = { request in
             Task { @MainActor in
-                self.startProduction(script: request.script, thread: "group")
+                self.startProduction(script: request.script, thread: "group", taskId: UUID().uuidString)
             }
         }
 
@@ -608,7 +639,7 @@ final class AppState: ObservableObject {
         if selectedAssistantID == nil || !assistants.contains(where: { $0.id == selectedAssistantID }) {
             selectedAssistantID = assistants.first?.id
         }
-        if !isThinking {
+        if pendingTasks.isEmpty {
             brief = BriefBuilder.build(store: store, settings: settings)
         }
     }
@@ -657,16 +688,17 @@ final class AppState: ObservableObject {
 
     // MARK: - Chat
 
-    func send(_ text: String, imageData: Data? = nil) {
-        send(text, imageData: imageData, thread: chatThread, echoUserMessage: true)
+    func send(_ text: String, imageData: Data? = nil, taskId explicitTaskId: String? = nil) {
+        send(text, imageData: imageData, thread: chatThread, echoUserMessage: true, taskId: explicitTaskId)
     }
 
     func send(_ text: String,
               imageData: Data?,
               thread overrideThread: String,
-              echoUserMessage: Bool) {
+              echoUserMessage: Bool,
+              taskId explicitTaskId: String? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || imageData != nil, !isThinking else { return }
+        guard !trimmed.isEmpty || imageData != nil else { return }
 
         let prompt = trimmed.isEmpty ? "请看这张图片" : trimmed
         let recipe = imageData == nil ? ContractRecipeCodec.decode(from: prompt) : nil
@@ -680,35 +712,50 @@ final class AppState: ObservableObject {
         let base64 = imageData?.base64EncodedString()
 
         let thread = overrideThread
+        let threadMessages = messages.filter { $0.threadId == thread }
+        let scopedTaskId: String? = {
+            if let explicit = explicitTaskId?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+                return explicit
+            }
+            return ChatTaskResolver.resolveTaskId(for: trimmed, in: threadMessages, assistants: assistants)
+        }()
+        let taskId = scopedTaskId ?? UUID().uuidString
+        let userMessageId = scopedTaskId == nil ? taskId : UUID().uuidString
+        let userMessage = ChatMessage(
+            id: userMessageId,
+            role: "user",
+            text: display,
+            threadId: thread,
+            taskId: taskId
+        )
         if echoUserMessage {
-            let userMessage = ChatMessage(role: "user", text: display, threadId: thread)
             messages.append(userMessage)
             try? store.appendMessage(userMessage)
         }
-        isThinking = true
+        beginTask(taskId, thread: thread)
 
-        if handleBrandingResponse(trimmed, thread: thread) {
+        if handleBrandingResponse(trimmed, thread: thread, taskId: taskId) {
             return
         }
 
-        if handleContentDecision(trimmed, thread: thread) {
+        if handleContentDecision(trimmed, thread: thread, taskId: taskId) {
             return
         }
 
         if let recipe {
-            answerWithRecipe(recipe, thread: thread)
+            answerWithRecipe(recipe, thread: thread, taskId: taskId)
             return
         }
 
-        if handleArtifactIntent(trimmed, thread: thread) {
+        if handleArtifactIntent(trimmed, thread: thread, taskId: taskId) {
             return
         }
 
-        if handleMediaIntent(trimmed, imageData: imageData, thread: thread) {
+        if handleMediaIntent(trimmed, imageData: imageData, thread: thread, taskId: taskId) {
             return
         }
 
-        if handleProductionIntent(trimmed, thread: thread) {
+        if handleProductionIntent(trimmed, thread: thread, taskId: taskId) {
             return
         }
 
@@ -717,10 +764,11 @@ final class AppState: ObservableObject {
                 role: "assistant",
                 assistantId: outcome.assistantId,
                 text: outcome.reply,
-                threadId: thread
+                threadId: thread,
+                taskId: taskId
             )
             appendAssistantMessage(replyMessage)
-            isThinking = false
+            endTask(taskId)
             reload()
             selectedAssistantID = outcome.assistantId
             return
@@ -730,7 +778,11 @@ final class AppState: ObservableObject {
             let preferred = thread == "group"
                 ? (self.preferredAssistantId(in: prompt) ?? self.implicitContentAssistant(in: prompt))
                 : thread
-            let history = Array(self.messages.filter { $0.threadId == thread }.dropLast().suffix(12))
+            let history = ChatTaskResolver.history(
+                for: taskId,
+                in: self.messages.filter { $0.threadId == thread },
+                excludingMessageId: userMessageId
+            )
             let (assistant, reply) = await orchestrator.respond(
                 to: prompt,
                 history: history,
@@ -738,9 +790,15 @@ final class AppState: ObservableObject {
                 mimeType: "image/jpeg",
                 preferredAssistantId: preferred
             )
-            let replyMessage = ChatMessage(role: "assistant", assistantId: assistant.id, text: reply, threadId: thread)
+            let replyMessage = ChatMessage(
+                role: "assistant",
+                assistantId: assistant.id,
+                text: reply,
+                threadId: thread,
+                taskId: taskId
+            )
             self.appendAssistantMessage(replyMessage)
-            self.isThinking = false
+            self.endTask(taskId)
             self.selectedAssistantID = assistant.id
         }
     }
@@ -758,7 +816,7 @@ final class AppState: ObservableObject {
         }.value
     }
 
-    private func handleArtifactIntent(_ text: String, thread: String) -> Bool {
+    private func handleArtifactIntent(_ text: String, thread: String, taskId: String) -> Bool {
         let isPPT = text.contains("PPT") || text.contains("ppt") || text.contains("演示文稿")
         let isH5 = text.contains("H5") || text.contains("h5") || text.contains("展示页")
         guard isPPT || isH5 else { return false }
@@ -770,12 +828,14 @@ final class AppState: ObservableObject {
         let subtitle = "把复杂法律问题，变成可执行方案"
 
         if isPPT {
-            startWorkflow(id: "ppt", title: "介绍 PPT · \(title)")
+            startWorkflow(id: "ppt", title: "介绍 PPT · \(title)", threadId: thread, taskId: taskId)
             appendAssistantMessage(ChatMessage(
                 role: "assistant",
                 assistantId: "content",
                 text: "好，我用你的资料直接做一份介绍 PPT，完成后发到这里。",
-                threadId: thread
+                threadId: thread,
+                taskId: taskId,
+                quickReplies: []
             ))
             Task {
                 let url = await makePPTFile(
@@ -785,7 +845,7 @@ final class AppState: ObservableObject {
                 )
                 await MainActor.run {
                     if let url {
-                        self.finishWorkflow(id: "ppt", result: "已生成，可打开查看")
+                        self.finishWorkflow(id: "ppt", result: "已生成，可打开查看", announce: false)
                         self.recordDeliverable(type: "ppt", title: "介绍 PPT", path: url.path)
                         self.appendAssistantMessage(ChatMessage(
                             role: "assistant",
@@ -793,23 +853,35 @@ final class AppState: ObservableObject {
                             text: "介绍 PPT 已生成，点击打开即可编辑。",
                             mediaPath: url.path,
                             mediaKind: "file",
-                            threadId: thread
+                            threadId: thread,
+                            taskId: taskId,
+                            quickReplies: ["再改一版", "先这样"]
                         ))
                     } else {
-                        self.finishWorkflow(id: "ppt", result: "生成失败")
+                        self.finishWorkflow(id: "ppt", result: "生成失败", announce: false)
+                        self.appendAssistantMessage(ChatMessage(
+                            role: "assistant",
+                            assistantId: "content",
+                            text: "PPT 生成失败，请稍后重试。",
+                            threadId: thread,
+                            taskId: taskId,
+                            quickReplies: ["重试一次", "先不做"]
+                        ))
                     }
                 }
             }
-            isThinking = false
+            endTask(taskId)
             return true
         }
 
-        startWorkflow(id: "h5", title: "对外 H5 · \(title)")
+        startWorkflow(id: "h5", title: "对外 H5 · \(title)", threadId: thread, taskId: taskId)
         appendAssistantMessage(ChatMessage(
             role: "assistant",
             assistantId: "content",
             text: "好，我生成一页对外展示 H5，完成后把可演示地址发给你。",
-            threadId: thread
+            threadId: thread,
+            taskId: taskId,
+            quickReplies: []
         ))
         Task {
             let url = await makeH5Site(title: title, subtitle: subtitle, name: lawyer, firm: firm, areas: areas)
@@ -818,25 +890,29 @@ final class AppState: ObservableObject {
                     self.h5URL = url
                     self.h5Running = true
                     self.recordDeliverable(type: "h5", title: "对外 H5", url: url)
-                    self.finishWorkflow(id: "h5", result: "已启动：\(url)")
+                    self.finishWorkflow(id: "h5", result: "已启动：\(url)", announce: false)
                     self.appendAssistantMessage(ChatMessage(
                         role: "assistant",
                         assistantId: "content",
                         text: "H5 已生成并启动，对外演示地址：\n\(url)",
-                        threadId: thread
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: ["再改一版", "先这样"]
                     ))
                 } else {
-                    self.finishWorkflow(id: "h5", result: "生成失败")
+                    self.finishWorkflow(id: "h5", result: "生成失败", announce: false)
                     self.appendAssistantMessage(ChatMessage(
                         role: "assistant",
                         assistantId: "content",
                         text: "H5 生成失败，请检查本地服务或 Tailscale。",
-                        threadId: thread
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: ["重试一次", "先不做"]
                     ))
                 }
             }
         }
-        isThinking = false
+        endTask(taskId)
         return true
     }
 
@@ -866,7 +942,7 @@ final class AppState: ObservableObject {
         return webServer.start(directory: site)
     }
 
-    private func handleMediaIntent(_ text: String, imageData: Data?, thread: String) -> Bool {
+    private func handleMediaIntent(_ text: String, imageData: Data?, thread: String, taskId: String) -> Bool {
         let imageWords = ["生成封面", "做一张封面", "文生图", "图生图", "生成图片",
                           "做海报", "封面图", "海报", "生成配图", "配一张图", "做张图"]
         guard imageWords.contains(where: { text.contains($0) }) else { return false }
@@ -903,7 +979,9 @@ final class AppState: ObservableObject {
                         text: source == nil ? "\(name)已完成。" : "已基于上传图片生成新封面。",
                         mediaPath: url.path,
                         mediaKind: "image",
-                        threadId: thread
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: ["再生成一张", "先这样"]
                     ))
                 } else {
                     let reason = ComfyImageClient.lastError
@@ -913,20 +991,29 @@ final class AppState: ObservableObject {
                         text: reason.isEmpty
                             ? "封面生成失败，请检查图片素材或稍后重试。"
                             : "封面生成失败：\(reason)",
-                        threadId: thread
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: ["重试一次", "先不做"]
                     ))
                 }
-                self.isThinking = false
+                self.endTask(taskId)
             }
         }
         return true
     }
 
-    private func handleProductionIntent(_ text: String, thread: String) -> Bool {
+    private func taskSnapshot(thread: String, taskId: String) -> ChatTaskSnapshot? {
+        ChatTaskResolver.task(taskId: taskId, in: messages.filter { $0.threadId == thread })
+    }
+
+    private func handleProductionIntent(_ text: String, thread: String, taskId: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lastAssistant = messages.last(where: { $0.role == "assistant" })
-        let lastIsContentScript = lastAssistant?.assistantId == "content"
-            && ["文案", "口播", "逐字稿", "分镜"].contains { lastAssistant?.text.contains($0) == true }
+        let snapshot = taskSnapshot(thread: thread, taskId: taskId)
+        let lastReply = snapshot?.lastReply
+        let lastIsContentScript = lastReply?.assistantId == "content"
+            && ["文案", "口播", "逐字稿", "分镜"].contains { lastReply?.text.contains($0) == true }
+            && !(lastReply?.text.contains("请审片") ?? false)
+            && !(lastReply?.text.contains("开始按律师专属墨金风格制作成片") ?? false)
         let wantsProduction = trimmed.contains("直接进成片")
             || trimmed == "可拍"
             || (lastIsContentScript && [
@@ -935,47 +1022,72 @@ final class AppState: ObservableObject {
                 "制作吧", "开始制作"
             ].contains { trimmed.contains($0) })
         guard wantsProduction else { return false }
-        startProduction(script: latestProductionScript(), thread: thread)
-        if production != nil {
+        let script = latestProductionScript(thread: thread, taskId: taskId)
+        let started = startProduction(script: script, thread: thread, taskId: taskId)
+        if started {
             appendAssistantMessage(ChatMessage(
                 role: "assistant",
                 assistantId: "content",
                 text: "开始按律师专属墨金风格制作成片，完成后我第一时间发到这里，请你审片。",
-                threadId: thread
+                threadId: thread,
+                taskId: taskId,
+                quickReplies: []
+            ))
+        } else if production != nil {
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: "已有一条成片正在制作中，完成后会发到对应对话里，请稍候。",
+                threadId: thread,
+                taskId: taskId,
+                quickReplies: []
             ))
         } else {
             appendAssistantMessage(ChatMessage(
                 role: "assistant",
                 assistantId: "content",
                 text: "没有找到可用文案，暂时不能出片。",
-                threadId: thread
+                threadId: thread,
+                taskId: taskId,
+                quickReplies: ["重新出文案", "换个主题", "先不做"]
             ))
         }
-        isThinking = false
+        endTask(taskId)
         return true
     }
 
-    private func handleBrandingResponse(_ text: String, thread: String) -> Bool {
-        let last = messages.last(where: { $0.role == "assistant" })?.text ?? ""
-        let asked = last.contains("片头片尾") || text.contains("片头") || text.contains("片尾")
-        guard asked else { return false }
+    private func handleBrandingResponse(_ text: String, thread: String, taskId: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lastText = taskSnapshot(thread: thread, taskId: taskId)?.lastReply?.text ?? ""
+        let asked = lastText.contains("片头片尾")
+            || lastText.contains("请直接发：片头")
+            || lastText.contains("片头用本期标题")
+            || lastText.contains("回复「直接进成片」")
+        let explicitLines = trimmed.components(separatedBy: .newlines).contains {
+            let line = $0.trimmingCharacters(in: .whitespaces)
+            return line.hasPrefix("片头：") || line.hasPrefix("片头:")
+                || line.hasPrefix("片尾：") || line.hasPrefix("片尾:")
+        }
+        guard asked || explicitLines else { return false }
 
-        if text.contains("默认") {
+        if asked && trimmed.contains("默认") {
             VideoBrandingStore.save(intro: "", outro: "")
             appendAssistantMessage(ChatMessage(
                 role: "assistant",
                 assistantId: "content",
                 text: "好的，片头用本期标题，片尾用律师专属关注页。回复「直接进成片」开始制作。",
-                threadId: thread
+                threadId: thread,
+                taskId: taskId,
+                quickReplies: ChatQuickReplies.videoReady
             ))
-            isThinking = false
+            endTask(taskId)
             return true
         }
 
-        if text.contains("片头") || text.contains("片尾") {
+        if trimmed.contains("片头") || trimmed.contains("片尾") {
             var intro = VideoBrandingStore.intro
             var outro = VideoBrandingStore.outro
-            for line in text.components(separatedBy: .newlines) {
+            for line in trimmed.components(separatedBy: .newlines) {
                 let clean = line.trimmingCharacters(in: .whitespaces)
                 if clean.hasPrefix("片头：") || clean.hasPrefix("片头:") {
                     intro = String(clean.dropFirst(3)).trimmingCharacters(in: .whitespaces)
@@ -989,7 +1101,9 @@ final class AppState: ObservableObject {
                     role: "assistant",
                     assistantId: "content",
                     text: "请直接发：片头：…… / 片尾：……",
-                    threadId: thread
+                    threadId: thread,
+                    taskId: taskId,
+                    quickReplies: ["用默认片头片尾", "先不做"]
                 ))
             } else {
                 VideoBrandingStore.save(intro: intro, outro: outro)
@@ -997,37 +1111,57 @@ final class AppState: ObservableObject {
                     role: "assistant",
                     assistantId: "content",
                     text: "片头片尾已记录，画面继续使用律师专属墨金风格。回复「直接进成片」开始制作。",
-                    threadId: thread
+                    threadId: thread,
+                    taskId: taskId,
+                    quickReplies: ChatQuickReplies.videoReady
                 ))
             }
-            isThinking = false
+            endTask(taskId)
             return true
         }
         return false
     }
 
-    private func handleContentDecision(_ text: String, thread: String) -> Bool {
-        let approval = pendingApprovals.first {
-            $0.title.contains("审片") || $0.title.contains("发布")
-        }
-        let lastAssistantText = messages.last(where: { $0.role == "assistant" })?.text ?? ""
-        let contentTask = assistants.first(where: { $0.roleKey == "content" })?.currentTask ?? ""
-        let inReview = approval != nil
-            || lastAssistantText.contains("请审片")
-            || contentTask.contains("审片")
-        guard text.contains("审片通过") || inReview else { return false }
+    private func handleContentDecision(_ text: String, thread: String, taskId: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let snapshot = taskSnapshot(thread: thread, taskId: taskId)
+        let lastAssistantText = snapshot?.lastReply?.text ?? ""
+        let hasContentReply = snapshot?.messages.contains {
+            $0.role == "assistant" && $0.assistantId == "content"
+        } ?? false
+        let inReview = lastAssistantText.contains("请审片")
+            || (lastAssistantText.contains("成片已生成") && lastAssistantText.contains("审片"))
+            || lastAssistantText.contains("审片已通过")
+            || lastAssistantText.contains("选择要发布的平台")
+            || lastAssistantText.contains("全部发布 /")
+            || lastAssistantText.contains("已暂停发布")
+        let contentContext = inReview || hasContentReply
 
-        if text.contains("审片通过") || text == "确认成片" {
-            guard let video = latestReviewVideo() else {
+        if trimmed.contains("审片通过") || trimmed == "确认成片" {
+            guard contentContext else { return false }
+            guard let video = latestReviewVideo(thread: thread, taskId: taskId) else {
                 updateContentTask("等待成片")
                 appendAssistantMessage(ChatMessage(
                     role: "assistant",
                     assistantId: "content",
-                    text: "当前还没有可审的成片，我先按最新文案生成，出片后再请你确认。",
-                    threadId: thread
+                    text: "当前任务还没有可审的成片，我先按这条需求的文案生成，出片后再请你确认。",
+                    threadId: thread,
+                    taskId: taskId,
+                    quickReplies: []
                 ))
-                isThinking = false
-                startProduction(script: latestProductionScript(), thread: thread)
+                endTask(taskId)
+                let started = startProduction(script: latestProductionScript(thread: thread, taskId: taskId),
+                                              thread: thread, taskId: taskId)
+                if !started {
+                    appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "content",
+                        text: "没有找到可用文案，暂时不能出片。",
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: ["重新出文案", "先不做"]
+                    ))
+                }
                 return true
             }
             let review = pendingApprovals
@@ -1036,8 +1170,9 @@ final class AppState: ObservableObject {
             if let review, abs(review.createdAt.timeIntervalSince(video.createdAt)) < 300 {
                 try? store.decideApproval(id: review.id, status: "approved")
             }
-            finishWorkflow(id: "review", result: "审片通过")
-            startWorkflow(id: "publish", title: "发布 · \(latestContentTitle())")
+            finishWorkflow(id: "review", result: "审片通过", announce: false)
+            startWorkflow(id: "publish", title: "发布 · \(latestContentTitle(thread: thread, taskId: taskId))",
+                          threadId: thread, taskId: taskId)
             updateContentTask("审片通过，正在自动发布")
             let publish = Approval(
                 title: "发布：内容成片",
@@ -1051,110 +1186,183 @@ final class AppState: ObservableObject {
                 role: "assistant",
                 assistantId: "content",
                 text: "审片已通过。请选择要发布的平台，直接输入即可：\n全部发布 / 抖音 / 小红书 / 视频号 / 快手",
-                threadId: thread
+                threadId: thread,
+                taskId: taskId,
+                quickReplies: ChatQuickReplies.platformSelection
             ))
-            isThinking = false
+            endTask(taskId)
             return true
         }
 
-        let isMediaRequest = ["海报", "封面", "图片", "PPT", "ppt", "H5", "h5", "合同", "文档"].contains { text.contains($0) }
-        if (text == "重做" || text.contains("重新做") || text.contains("重新生成")) && !isMediaRequest {
+        let isMediaRequest = ["海报", "封面", "图片", "PPT", "ppt", "H5", "h5", "合同", "文档"].contains { trimmed.contains($0) }
+        if (trimmed == "重做" || trimmed.contains("重新做") || trimmed.contains("重新生成")) && !isMediaRequest {
+            guard contentContext else { return false }
             updateContentTask("重新生成成片")
+            let started = startProduction(thread: thread, taskId: taskId)
             appendAssistantMessage(ChatMessage(
                 role: "assistant",
                 assistantId: "content",
-                text: "收到，重新生成一版成片。",
-                threadId: thread
+                text: started ? "收到，重新生成一版成片。" : "已有一条成片正在制作中，完成后会发到对应对话里。",
+                threadId: thread,
+                taskId: taskId,
+                quickReplies: []
             ))
-            isThinking = false
-            startProduction(thread: thread)
+            endTask(taskId)
             return true
         }
 
-        let publishPending = pendingApprovals.contains {
-            $0.title.contains("发布") && $0.isPending
+        if trimmed.contains("先不发布") || trimmed.contains("稍后发布") {
+            guard contentContext else { return false }
+            updateContentTask("已暂停发布")
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: "已暂停发布，成片保留在对话里，随时可以继续。",
+                threadId: thread,
+                taskId: taskId,
+                quickReplies: ["继续发布", "先不做"]
+            ))
+            endTask(taskId)
+            return true
         }
+
+        if trimmed == "继续发布" || trimmed.contains("继续发布") {
+            guard contentContext else { return false }
+            if latestReviewVideo(thread: thread, taskId: taskId) == nil {
+                appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "这条任务还没有可发布的成片，先出片后再继续发布。",
+                    threadId: thread,
+                    taskId: taskId,
+                    quickReplies: ["直接进成片", "先不做"]
+                ))
+            } else {
+                appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "继续发布。请选择要发布的平台：\n全部发布 / 抖音 / 小红书 / 视频号 / 快手",
+                    threadId: thread,
+                    taskId: taskId,
+                    quickReplies: ChatQuickReplies.platformSelection
+                ))
+            }
+            endTask(taskId)
+            return true
+        }
+
+        if trimmed.contains("先不做") || trimmed.contains("先不拍")
+            || trimmed.contains("先暂停") || trimmed.contains("先不出这条")
+            || trimmed.contains("驳回") || trimmed.contains("取消内容") {
+            guard contentContext else { return false }
+            updateContentTask("已结束当前内容任务")
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: "已结束当前内容任务，文案和成片都保留在对话里，需要时随时继续。",
+                threadId: thread,
+                taskId: taskId,
+                quickReplies: ["重新开始", "先不做"]
+            ))
+            endTask(taskId)
+            return true
+        }
+
         let askedPlatforms = lastAssistantText.contains("选择要发布的平台")
             || lastAssistantText.contains("全部发布 /")
-        if publishPending || askedPlatforms {
-            if text.contains("全部发布") || text.contains("全平台") {
+        if askedPlatforms {
+            if trimmed.contains("全部发布") || trimmed.contains("全平台") {
                 updateContentTask("正在发布全部平台")
-                publishLatestContent()
-                isThinking = false
+                let started = publishLatestContent(platforms: nil, thread: thread, taskId: taskId)
+                appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: started ? "好，开始发布到全部已登录平台，完成后把结果发回这里。" : "已有发布任务正在执行，稍后把结果发回这里。",
+                    threadId: thread,
+                    taskId: taskId,
+                    quickReplies: []
+                ))
+                endTask(taskId)
                 return true
             }
             let mapping: [(String, PlatformTarget)] = [
                 ("抖音", .douyin), ("小红书", .xiaohongshu),
                 ("视频号", .wechat), ("快手", .kuaishou)
             ]
-            if let match = mapping.first(where: { text.contains($0.0) }) {
+            if let match = mapping.first(where: { trimmed.contains($0.0) }) {
                 updateContentTask("正在发布\(match.0)")
-                publishLatestContent(platforms: [match.1])
-                isThinking = false
+                let started = publishLatestContent(platforms: [match.1], thread: thread, taskId: taskId)
+                appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: started ? "好，开始发布到\(match.0)，完成后把结果发回这里。" : "已有发布任务正在执行，稍后把结果发回这里。",
+                    threadId: thread,
+                    taskId: taskId,
+                    quickReplies: []
+                ))
+                endTask(taskId)
                 return true
             }
         }
 
-        if text.contains("先不发布") || text.contains("稍后发布") {
-            updateContentTask("已暂停发布")
-            appendAssistantMessage(ChatMessage(
-                role: "assistant",
-                assistantId: "content",
-                text: "已暂停发布，成片保留在对话里，随时可以继续。",
-                threadId: thread
-            ))
-            isThinking = false
-            return true
-        }
-
-        if text.contains("确认发布") {
-            guard latestReviewVideo() != nil else {
+        if trimmed.contains("确认发布") {
+            guard contentContext else { return false }
+            guard latestReviewVideo(thread: thread, taskId: taskId) != nil else {
                 updateContentTask("等待成片")
                 appendAssistantMessage(ChatMessage(
                     role: "assistant",
                     assistantId: "content",
                     text: "还没有可发布的成片，不能进入发布环节。",
-                    threadId: thread
+                    threadId: thread,
+                    taskId: taskId,
+                    quickReplies: ["直接进成片", "先不做"]
                 ))
-                isThinking = false
+                endTask(taskId)
                 return true
             }
-            if let approval {
+            if let approval = pendingApprovals.first(where: { $0.title.contains("发布") && $0.isPending }) {
                 try? store.decideApproval(id: approval.id, status: "approved")
             }
             updateContentTask("正在发布")
             reload()
+            let started = publishLatestContent(platforms: nil, thread: thread, taskId: taskId)
             appendAssistantMessage(ChatMessage(
                 role: "assistant",
                 assistantId: "content",
-                text: "发布已确认，正在上传到已登录平台并完成发布。完成后我会把结果发回这里。",
-                threadId: thread
+                text: started ? "发布已确认，正在上传到已登录平台并完成发布。完成后我会把结果发回这里。" : "已有发布任务正在执行，完成后把结果发回这里。",
+                threadId: thread,
+                taskId: taskId,
+                quickReplies: []
             ))
-            isThinking = false
-            publishLatestContent()
+            endTask(taskId)
             return true
         }
 
         return false
     }
 
-    private func latestReviewVideo() -> ChatMessage? {
-        let scripts = messages.filter {
-            $0.role == "assistant"
-                && $0.assistantId == "content"
-                && ($0.text.contains("口播") || $0.text.contains("文案") || $0.text.contains("标题："))
+    private func latestReviewVideo(thread: String? = nil, taskId: String? = nil) -> ChatMessage? {
+        let pool: [ChatMessage]
+        if let thread, let taskId, let snapshot = taskSnapshot(thread: thread, taskId: taskId) {
+            pool = snapshot.messages
+        } else {
+            pool = messages
         }
-        guard let script = scripts.max(by: { $0.createdAt < $1.createdAt }) else { return nil }
-        return messages.last {
+        return pool.last {
             $0.mediaKind == "video"
-                && $0.text.contains("请审片")
-                && $0.createdAt >= script.createdAt
+                && ($0.text.contains("请审片") || $0.text.contains("成片已生成"))
                 && FileManager.default.fileExists(atPath: $0.mediaPath ?? "")
         }
     }
 
-    private func latestContentTitle() -> String {
-        let candidates = messages.filter { $0.role == "assistant" && $0.assistantId == "content" }
+    private func latestContentTitle(thread: String? = nil, taskId: String? = nil) -> String {
+        let pool: [ChatMessage]
+        if let thread, let taskId, let snapshot = taskSnapshot(thread: thread, taskId: taskId) {
+            pool = snapshot.messages
+        } else {
+            pool = messages
+        }
+        let candidates = pool.filter { $0.role == "assistant" && $0.assistantId == "content" }
         for message in candidates.reversed() {
             for rawLine in message.text.components(separatedBy: .newlines) {
                 let clean = rawLine.replacingOccurrences(of: "**", with: "")
@@ -1190,24 +1398,24 @@ final class AppState: ObservableObject {
         return "律师说法"
     }
 
-    private func latestContentDescription() -> String {
-        let script = productionScript()
+    private func latestContentDescription(thread: String? = nil, taskId: String? = nil) -> String {
+        let script = productionScript(thread: thread, taskId: taskId)
         return String(script.prefix(160))
     }
 
-    func publishLatestContent(platforms: [PlatformTarget]? = nil) {
-        guard !contentPublishing else { return }
-        guard let video = messages.last(where: {
-            $0.mediaKind == "video"
-                && $0.text.contains("请审片")
-                && FileManager.default.fileExists(atPath: $0.mediaPath ?? "")
-        }), let path = video.mediaPath else {
+    @discardableResult
+    func publishLatestContent(platforms: [PlatformTarget]? = nil,
+                              thread: String = "group",
+                              taskId: String? = nil) -> Bool {
+        guard !contentPublishing else { return false }
+        guard let video = latestReviewVideo(thread: thread, taskId: taskId),
+              let path = video.mediaPath else {
             showToast("还没有可发布的成片")
-            return
+            return false
         }
         contentPublishing = true
-        let title = latestContentTitle()
-        let desc = latestContentDescription()
+        let title = latestContentTitle(thread: thread, taskId: taskId)
+        let desc = latestContentDescription(thread: thread, taskId: taskId)
 
         Task {
             var lines: [String] = []
@@ -1228,20 +1436,23 @@ final class AppState: ObservableObject {
             }
             await MainActor.run {
                 self.contentPublishing = false
-                self.finishWorkflow(id: "publish", result: lines.joined(separator: "；"))
+                self.finishWorkflow(id: "publish", result: lines.joined(separator: "；"), announce: false)
                 self.updateContentTask("发布结果已返回")
                 self.appendAssistantMessage(ChatMessage(
                     role: "assistant",
                     assistantId: "content",
                     text: "多平台发布结果：\n" + lines.joined(separator: "\n"),
-                    threadId: "content"
+                    threadId: thread,
+                    taskId: taskId,
+                    quickReplies: ["查看新媒体数据", "再做一条", "先这样"]
                 ))
                 self.showToast("发布流程已执行")
             }
         }
+        return true
     }
 
-    private func answerWithRecipe(_ payload: ContractRecipeCodec.Payload, thread: String) {
+    private func answerWithRecipe(_ payload: ContractRecipeCodec.Payload, thread: String, taskId: String) {
         Task {
             do {
                 let text = try await ContractDrafter.draft(
@@ -1257,20 +1468,23 @@ final class AppState: ObservableObject {
                     role: "assistant",
                     assistantId: assistant?.id ?? "document",
                     text: "已按配方《\(payload.template.name)》生成合同。右键这条消息可导出 PDF。\n\n\(text)",
-                    threadId: thread
+                    threadId: thread,
+                    taskId: taskId
                 )
                 appendAssistantMessage(reply)
                 if let assistant { selectedAssistantID = assistant.id }
-                isThinking = false
+                endTask(taskId)
             } catch {
                 let reply = ChatMessage(
                     role: "assistant",
                     assistantId: assistants.first { $0.roleKey == "document" }?.id ?? "document",
                     text: "配方已识别，但生成失败：\(error.localizedDescription)",
-                    threadId: thread
+                    threadId: thread,
+                    taskId: taskId,
+                    quickReplies: ["重试一次", "先不做"]
                 )
                 appendAssistantMessage(reply)
-                isThinking = false
+                endTask(taskId)
                 showToast("合同生成失败")
             }
         }
@@ -1309,19 +1523,24 @@ final class AppState: ObservableObject {
         var eta: Date
     }
 
-    func startProduction(script providedScript: String? = nil, thread overrideThread: String? = nil) {
-        guard production == nil else { return }
-        let script = (providedScript ?? productionScript())
+    @discardableResult
+    func startProduction(script providedScript: String? = nil,
+                         thread overrideThread: String? = nil,
+                         taskId explicitTaskId: String? = nil) -> Bool {
+        guard production == nil else { return false }
+        let replyThread = overrideThread ?? (chatThread == "content" ? "content" : "group")
+        let taskId = explicitTaskId
+        let script = (providedScript ?? productionScript(thread: replyThread, taskId: taskId))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard script.count >= 8 else {
             updateContentTask("缺少可用文案，未生成成片")
             showToast("没有找到完整口播文案")
-            return
+            return false
         }
         let eta = Date().addingTimeInterval(3 * 60)
-        let title = latestContentTitle()
+        let title = latestContentTitle(thread: replyThread, taskId: taskId)
         production = ProductionState(title: title, stage: "律师风格画面与配音合成", progress: 0.35, eta: eta)
-        startWorkflow(id: "production", title: "成片制作 · \(title)")
+        startWorkflow(id: "production", title: "成片制作 · \(title)", threadId: replyThread, taskId: taskId)
         updateContentTask("生成墨金律师风格成片 · 预计 \(Self.timeString(eta))")
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
@@ -1331,7 +1550,6 @@ final class AppState: ObservableObject {
         let lawyerName = settings.lawyerName
         let firmName = settings.firmName
         let areas = PracticeAreaStore.load().sorted().prefix(3).joined(separator: " · ")
-        let replyThread = overrideThread ?? (chatThread == "content" ? "content" : "group")
 
         DispatchQueue.global(qos: .userInitiated).async {
             let process = Process()
@@ -1378,11 +1596,13 @@ final class AppState: ObservableObject {
                         text: "成片已生成（墨金律师风格），请审片。确认通过后我再安排发布。",
                         mediaPath: out.path,
                         mediaKind: "video",
-                        threadId: thread
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: ChatQuickReplies.videoReview
                     )
                     self.appendAssistantMessage(message)
-                    self.finishWorkflow(id: "production", result: "成片已生成，等待审片")
-                    self.startWorkflow(id: "review", title: "审片 · \(title)")
+                    self.finishWorkflow(id: "production", result: "成片已生成，等待审片", announce: false)
+                    self.startWorkflow(id: "review", title: "审片 · \(title)", threadId: thread, taskId: taskId)
                     let approval = Approval(
                         title: "审片：内容成片",
                         detail: "成片已生成，请确认画面、字幕和配音。文件：\(out.lastPathComponent)",
@@ -1393,11 +1613,20 @@ final class AppState: ObservableObject {
                     self.showToast("成片已生成，已加入待审批")
                 } else {
                     self.updateContentTask("成片生成失败")
-                    self.finishWorkflow(id: "production", result: "生成失败")
+                    self.finishWorkflow(id: "production", result: "生成失败", announce: false)
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "content",
+                        text: "成片生成失败，请重试或检查配音与渲染环境。",
+                        threadId: replyThread,
+                        taskId: taskId,
+                        quickReplies: ["重试制作", "先不做"]
+                    ))
                     self.showToast("成片生成失败")
                 }
             }
         }
+        return true
     }
 
     private func isContentStatusText(_ text: String) -> Bool {
@@ -1426,28 +1655,37 @@ final class AppState: ObservableObject {
         return score
     }
 
-    private func latestScriptMessage() -> ChatMessage? {
-        let candidates = messages.filter {
-            $0.role == "assistant"
-                && $0.assistantId == "content"
-                && !isContentStatusText($0.text)
-                && !$0.text.contains("分镜脚本")
-                && !$0.text.contains("| 时间 |")
+    private func latestScriptMessage(thread: String? = nil, taskId: String? = nil) -> ChatMessage? {
+        var pool = messages
+        if let thread, let taskId, let snapshot = taskSnapshot(thread: thread, taskId: taskId) {
+            pool = snapshot.messages
         }
-        if let latest = candidates.last(where: { scriptLikeScore($0.text) >= 4 }) {
-            return latest
+        func pick(from source: [ChatMessage]) -> ChatMessage? {
+            let candidates = source.filter {
+                $0.role == "assistant"
+                    && $0.assistantId == "content"
+                    && !isContentStatusText($0.text)
+                    && !$0.text.contains("分镜脚本")
+                    && !$0.text.contains("| 时间 |")
+            }
+            if let latest = candidates.last(where: { scriptLikeScore($0.text) >= 4 }) {
+                return latest
+            }
+            return candidates.last(where: { $0.text.count > 60 && $0.text.contains("。") })
         }
-        return candidates.last(where: { $0.text.count > 60 && $0.text.contains("。") })
+        if let scoped = pick(from: pool) { return scoped }
+        if pool.count != messages.count { return pick(from: messages) }
+        return nil
     }
 
-    private func latestProductionScript() -> String {
-        guard let message = latestScriptMessage() else { return "" }
+    private func latestProductionScript(thread: String? = nil, taskId: String? = nil) -> String {
+        guard let message = latestScriptMessage(thread: thread, taskId: taskId) else { return "" }
         let script = productionScript(from: message.text)
         return script.count >= 8 ? script : ""
     }
 
-    private func productionScript() -> String {
-        guard let message = latestScriptMessage() else { return "" }
+    private func productionScript(thread: String? = nil, taskId: String? = nil) -> String {
+        guard let message = latestScriptMessage(thread: thread, taskId: taskId) else { return "" }
         return productionScript(from: message.text)
     }
 
@@ -1850,8 +2088,8 @@ final class AppState: ObservableObject {
     // MARK: - Content
 
     func generateTopics(scheduled: Bool = false) {
-        guard !isThinking else { return }
-        isThinking = true
+        let taskId = UUID().uuidString
+        beginTask(taskId, thread: "group")
         Task {
             let areas = PracticeAreaStore.load()
             let areaText = areas.isEmpty ? "通用法律" : areas.sorted().joined(separator: "、")
@@ -1874,11 +2112,12 @@ final class AppState: ObservableObject {
                 role: "assistant",
                 assistantId: assistant.roleKey == "content" ? assistant.id : "content",
                 text: reply,
-                threadId: "group"
+                threadId: "group",
+                taskId: taskId
             )
             self.appendAssistantMessage(message)
             self.contentDraft = reply
-            self.isThinking = false
+            self.endTask(taskId)
 
             if !scheduled {
                 self.openChat(threadId: "group")
