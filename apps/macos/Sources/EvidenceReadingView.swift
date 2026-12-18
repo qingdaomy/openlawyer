@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import PDFKit
 import Vision
 import ImageIO
 import OpenLawyerCore
@@ -86,7 +87,16 @@ private struct EvidenceReadingFile: Identifiable {
     enum Status: Equatable {
         case reading
         case ready(characterCount: Int, truncated: Bool)
+        case needsPassword
+        case wrongPassword
         case failed(String)
+
+        var needsPasswordRetry: Bool {
+            switch self {
+            case .needsPassword, .wrongPassword: return true
+            default: return false
+            }
+        }
     }
 
     let id = UUID()
@@ -113,7 +123,7 @@ private enum EvidenceFileReader {
         "png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "bmp", "gif", "webp"
     ]
 
-    static func read(url: URL) -> Result<(String, Bool), EvidenceReadError> {
+    static func read(url: URL, password: String? = nil) -> Result<(String, Bool), EvidenceReadError> {
         let ext = url.pathExtension.lowercased()
         if imageExtensions.contains(ext) {
             guard let text = ocrImage(url), text.count >= 2 else {
@@ -123,11 +133,30 @@ private enum EvidenceFileReader {
             return .success((String(text.prefix(40_000)), truncated))
         }
         if ext == "pdf" {
-            if let text = ContractFileImporter.read(url) {
+            switch ContractFileImporter.readPDF(url, password: password) {
+            case .success(let text):
                 let truncated = text.count > 60_000
                 return .success((String(text.prefix(60_000)), truncated))
+            case .passwordRequired:
+                return .failure(.passwordRequired)
+            case .wrongPassword:
+                return .failure(.wrongPassword)
+            case .noText:
+                // 加密 PDF 或普通 PDF 没有文字层时，自动按页 OCR（最多处理前 20 页）。
+                guard let document = unlockedPDF(url, password: password) else {
+                    return .failure(.message("PDF 无法打开，请确认文件未损坏"))
+                }
+                let maxPages = 20
+                let ocrText = ocrPDF(document, maxPages: maxPages)
+                guard let ocrText, ocrText.count >= 2 else {
+                    return .failure(.message("PDF 已解锁，但未识别出文字；可能是空白扫描件或清晰度不足"))
+                }
+                let truncated = ocrText.count > 60_000 || document.pageCount > maxPages
+                let clipped = String(ocrText.prefix(60_000))
+                return .success((clipped, truncated || ocrText.count > 60_000))
+            case .unreadable:
+                return .failure(.message("PDF 无法打开，请确认文件未损坏"))
             }
-            return .failure(.message("PDF 未解析出文字，可能是加密或扫描件；可上传图片版证据进行 OCR"))
         }
         if let text = ContractFileImporter.read(url) {
             let truncated = text.count > 60_000
@@ -136,11 +165,48 @@ private enum EvidenceFileReader {
         return .failure(.message("无法解析该文件，请确认文件未损坏或转换为 PDF / Word 后重试"))
     }
 
+    private static func unlockedPDF(_ url: URL, password: String?) -> PDFDocument? {
+        guard let document = PDFDocument(url: url) else { return nil }
+        if document.isLocked {
+            guard let password = password?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !password.isEmpty,
+                  document.unlock(withPassword: password) else { return nil }
+        }
+        return document
+    }
+
+    private static func ocrPDF(_ document: PDFDocument, maxPages: Int) -> String? {
+        let pageCount = min(document.pageCount, maxPages)
+        guard pageCount > 0 else { return nil }
+        var pageTexts: [String] = []
+        var total = 0
+        for index in 0..<pageCount {
+            guard let page = document.page(at: index) else { continue }
+            let bounds = page.bounds(for: .mediaBox)
+            guard bounds.width > 1, bounds.height > 1 else { continue }
+            let scale = max(1.2, min(2.2, 1800.0 / max(bounds.width, bounds.height)))
+            let target = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+            let thumbnail = page.thumbnail(of: target, for: .mediaBox)
+            guard let cgImage = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                  let text = ocrCGImage(cgImage),
+                  !text.isEmpty else { continue }
+            pageTexts.append(text)
+            total += text.count
+            if total >= 60_000 { break }
+        }
+        let joined = pageTexts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return joined.isEmpty ? nil : joined
+    }
+
     private static func ocrImage(_ url: URL) -> String? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return nil
         }
+        return ocrCGImage(image)
+    }
+
+    private static func ocrCGImage(_ image: CGImage) -> String? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
@@ -161,6 +227,8 @@ private enum EvidenceFileReader {
 
 private enum EvidenceReadError: Error {
     case message(String)
+    case passwordRequired
+    case wrongPassword
 }
 
 struct EvidenceReadingView: View {
@@ -170,12 +238,19 @@ struct EvidenceReadingView: View {
     @State private var selectedMaterials: Set<EvidenceMaterial> = [.checklist]
     @State private var files: [EvidenceReadingFile] = []
     @State private var caseFacts = ""
+    @State private var pdfPassword = ""
+    @State private var passwordRetryTask: Task<Void, Never>?
     @State private var isDropTargeted = false
     @State private var generating = false
     @State private var result = ""
     @State private var errorMessage = ""
 
     private let maxFileSize: Int64 = 1_500_000_000
+    private let passwordPatterns: [String] = [
+        #"(?:PDF\s*)?(?:解密|打开|文件)?密码\s*(?:是|为|[:：=])?\s*[「“\"'‘]([^」”\"'’\n]{1,64})[」”\"'’]"#,
+        #"(?:PDF\s*)?(?:解密|打开|文件)?密码\s*(?:是|为|[:：=])\s*([A-Za-z0-9!@#$%^&*._\-]{1,64})"#,
+        #"(?:PDF\s*)?(?:解密|打开|文件)?密码\s*([A-Za-z0-9!@#$%^&*._\-]{4,64})"#
+    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -204,6 +279,7 @@ struct EvidenceReadingView: View {
                 stepLabel("STEP3", "添加文件并输入案情")
                 VStack(alignment: .leading, spacing: 12) {
                     uploadArea
+                    passwordField
                     if !files.isEmpty {
                         VStack(spacing: 6) {
                             ForEach(files) { file in
@@ -213,7 +289,7 @@ struct EvidenceReadingView: View {
                     }
                     ZStack(alignment: .topLeading) {
                         if caseFacts.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("请描述完整案情信息（包括：当事人、时间经过、主要事实），信息越完整，识别越精准～")
+                            Text("请描述完整案情信息（包括：当事人、时间经过、主要事实）；如有加密 PDF，可直接写“密码是XXXX”，系统会自动解锁并阅卷～")
                                 .scaledFont(size: 12)
                                 .foregroundStyle(Theme.muted)
                                 .padding(.horizontal, 10)
@@ -307,6 +383,25 @@ struct EvidenceReadingView: View {
                 if seed.contains("时间轴") || seed.contains("可视化") {
                     selectedMaterials.insert(.timeline)
                 }
+                if let found = detectedPassword(from: caseFacts) {
+                    pdfPassword = found
+                }
+            }
+        }
+        .onChange(of: caseFacts) { _, newValue in
+            if let found = detectedPassword(from: newValue), found != pdfPassword {
+                pdfPassword = found
+            }
+        }
+        .onChange(of: pdfPassword) { _, newValue in
+            let password = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            passwordRetryTask?.cancel()
+            guard !password.isEmpty,
+                  files.contains(where: { $0.status.needsPasswordRetry }) else { return }
+            passwordRetryTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled else { return }
+                await retryLockedFiles(with: password)
             }
         }
     }
@@ -324,7 +419,7 @@ struct EvidenceReadingView: View {
                 .scaledFont(size: 22, weight: .bold)
                 .foregroundStyle(Theme.text)
                 .multilineTextAlignment(.center)
-            Text("支持 PDF、Word、TXT、Markdown 与图片 OCR，覆盖民商事、刑事与行政案件证据阅卷")
+            Text("支持 PDF（含加密 PDF）、Word、TXT、Markdown 与图片 OCR，覆盖民商事、刑事与行政案件证据阅卷")
                 .scaledFont(size: 11)
                 .foregroundStyle(Theme.muted)
         }
@@ -450,6 +545,37 @@ struct EvidenceReadingView: View {
         .frame(maxWidth: 360)
     }
 
+    private var passwordField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lock.fill")
+                .scaledFont(size: 11, weight: .semibold)
+                .foregroundStyle(Theme.amber)
+            Text("PDF 密码")
+                .scaledFont(size: 11, weight: .medium)
+                .foregroundStyle(Theme.secondary)
+                .fixedSize(horizontal: true, vertical: false)
+            TextField("有加密 PDF 可填这里，也可直接在案情里写“密码是XXXX”", text: $pdfPassword)
+                .textFieldStyle(.plain)
+                .scaledFont(size: 11.5)
+                .foregroundStyle(Theme.text)
+            if !pdfPassword.isEmpty {
+                Button {
+                    pdfPassword = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .scaledFont(size: 12)
+                        .foregroundStyle(Theme.muted)
+                }
+                .buttonStyle(.plain)
+                .help("清除密码")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panelAlt))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border, lineWidth: 1))
+    }
+
     private var uploadArea: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
@@ -466,7 +592,7 @@ struct EvidenceReadingView: View {
             Text("点击、拖拽到此处，上传证据文件")
                 .scaledFont(size: 13, weight: .medium)
                 .foregroundStyle(Theme.text)
-            Text("文件格式：PDF、Word、图片、TXT；文件大小：单文件最大 1.5GB")
+            Text("文件格式：PDF（支持加密 PDF 密码解锁与扫描件 OCR）、Word、图片、TXT；单文件最大 1.5GB")
                 .scaledFont(size: 10.5)
                 .foregroundStyle(Theme.muted)
         }
@@ -513,6 +639,16 @@ struct EvidenceReadingView: View {
                     Text(truncated ? "已读取约 \(count) 字（内容较长，仅使用前部分）· \(file.sizeText)" : "已读取约 \(count) 字 · \(file.sizeText)")
                         .scaledMono(8.5)
                         .foregroundStyle(truncated ? Theme.amber : Theme.green)
+                case .needsPassword:
+                    Text("PDF 已加密，等待解锁：请在上方填写 PDF 密码，或直接在案情中写“密码是XXXX”")
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.amber)
+                        .lineLimit(2)
+                case .wrongPassword:
+                    Text("PDF 解密密码不正确，请修改密码后自动重试")
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.red)
+                        .lineLimit(2)
                 case .failed(let message):
                     Text(message)
                         .scaledFont(size: 9.5)
@@ -561,6 +697,8 @@ struct EvidenceReadingView: View {
 
     private func addFiles(_ urls: [URL]) {
         errorMessage = ""
+        let initialPassword = detectedPassword(from: caseFacts)
+            ?? (pdfPassword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : pdfPassword.trimmingCharacters(in: .whitespacesAndNewlines))
         for url in urls {
             let values = try? url.resourceValues(forKeys: [.fileSizeKey])
             let size = Int64(values?.fileSize ?? 0)
@@ -572,31 +710,79 @@ struct EvidenceReadingView: View {
             file.status = .reading
             files.append(file)
             let id = file.id
-            Task.detached(priority: .userInitiated) {
-                let outcome = EvidenceFileReader.read(url: url)
-                await MainActor.run {
-                    guard let index = files.firstIndex(where: { $0.id == id }) else { return }
-                    switch outcome {
-                    case .success(let (text, truncated)):
-                        files[index].text = text
-                        files[index].status = .ready(characterCount: text.count, truncated: truncated)
-                    case .failure(let error):
-                        if case .message(let message) = error {
-                            files[index].status = .failed(message)
-                        }
-                    }
-                }
+            Task { @MainActor in
+                await loadFile(id: id, url: url, password: initialPassword)
             }
+        }
+    }
+
+    private func detectedPassword(from text: String) -> String? {
+        let ns = text as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        for pattern in passwordPatterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
+            guard let match = regex.firstMatch(in: text, range: range), match.numberOfRanges > 1 else { continue }
+            let value = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty,
+                  !["错误", "是多少", "是什么", "忘了", "不知道", "不正确"].contains(value),
+                  !value.hasPrefix("是") else { continue }
+            return value
+        }
+        return nil
+    }
+
+    private func factsWithoutPassword(_ text: String) -> String {
+        var result = text
+        for pattern in passwordPatterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
+            let range = NSRange(location: 0, length: (result as NSString).length)
+            result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: "")
+        }
+        return result
+            .replacingOccurrences(of: " {2,}", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @MainActor
+    private func loadFile(id: UUID, url: URL, password: String?) async {
+        let outcome = await Task.detached(priority: .userInitiated) {
+            EvidenceFileReader.read(url: url, password: password)
+        }.value
+        applyOutcome(outcome, to: id)
+    }
+
+    @MainActor
+    private func applyOutcome(_ outcome: Result<(String, Bool), EvidenceReadError>, to id: UUID) {
+        guard let index = files.firstIndex(where: { $0.id == id }) else { return }
+        switch outcome {
+        case .success(let (text, truncated)):
+            files[index].text = text
+            files[index].status = .ready(characterCount: text.count, truncated: truncated)
+        case .failure(let error):
+            switch error {
+            case .message(let message):
+                files[index].status = .failed(message)
+            case .passwordRequired:
+                files[index].status = .needsPassword
+            case .wrongPassword:
+                files[index].status = .wrongPassword
+            }
+        }
+    }
+
+    @MainActor
+    private func retryLockedFiles(with password: String) async {
+        let ids = files.filter { $0.status.needsPasswordRetry }.map(\.id)
+        for id in ids {
+            guard let index = files.firstIndex(where: { $0.id == id }) else { continue }
+            let file = files[index]
+            files[index].status = .reading
+            await loadFile(id: id, url: file.url, password: password)
         }
     }
 
     private func generate() {
         errorMessage = ""
-        let readableFiles = files.filter { $0.status != .reading && !$0.text.isEmpty }
-        guard !readableFiles.isEmpty else {
-            errorMessage = "请先等待文件解析完成，或添加可读取的证据文件。"
-            return
-        }
         guard !selectedMaterials.isEmpty else {
             errorMessage = "请至少选择一项所需材料。"
             return
@@ -606,11 +792,44 @@ struct EvidenceReadingView: View {
             errorMessage = "模型尚未配置，请先到 设置 → 模型 填写接口地址、模型名称和 API Key。"
             return
         }
-        let materials = selectedMaterials
-        let facts = caseFacts.trimmingCharacters(in: .whitespacesAndNewlines)
-        let caseLabel = caseType.title
+        let detected = detectedPassword(from: caseFacts)
+        if let detected, detected != pdfPassword {
+            pdfPassword = detected
+        }
+        let effectivePassword = (detected ?? pdfPassword).trimmingCharacters(in: .whitespacesAndNewlines)
+        passwordRetryTask?.cancel()
         generating = true
         result = ""
+        Task { @MainActor in
+            if !effectivePassword.isEmpty {
+                let lockedIDs = files.filter { $0.status.needsPasswordRetry }.map(\.id)
+                for id in lockedIDs {
+                    guard let index = files.firstIndex(where: { $0.id == id }) else { continue }
+                    let file = files[index]
+                    files[index].status = .reading
+                    await loadFile(id: id, url: file.url, password: effectivePassword)
+                }
+            }
+            let lockedCount = files.filter { $0.status.needsPasswordRetry }.count
+            if lockedCount > 0 {
+                generating = false
+                errorMessage = effectivePassword.isEmpty
+                    ? "检测到 \(lockedCount) 个加密 PDF，请在上方填写 PDF 密码，或直接在案情里写“密码是XXXX”，系统会自动解锁。"
+                    : "还有 \(lockedCount) 个加密 PDF 未能解锁，请核对密码后重试。"
+                return
+            }
+            let readableFiles = files.filter { file in
+                if case .ready = file.status { return !file.text.isEmpty }
+                return false
+            }
+            guard !readableFiles.isEmpty else {
+                generating = false
+                errorMessage = "请先等待文件解析完成，或添加可读取的证据文件。"
+                return
+            }
+            let materials = selectedMaterials
+            let facts = factsWithoutPassword(caseFacts)
+            let caseLabel = caseType.title
 
         var evidenceBlocks: [String] = []
         var remaining = 90_000
@@ -689,7 +908,6 @@ struct EvidenceReadingView: View {
         输出使用规范 Markdown，内容精炼、可直接用于办案。
         """
 
-        Task {
             do {
                 let reply = try await LLMClient().complete(
                     settings: settings,
@@ -697,21 +915,17 @@ struct EvidenceReadingView: View {
                     user: userPrompt,
                     temperature: 0.2
                 )
-                await MainActor.run {
-                    result = DocumentTextCleaner.clean(reply)
-                    if result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        result = reply
-                    }
-                    generating = false
-                    if result.isEmpty {
-                        errorMessage = "模型没有返回阅卷结果，请重试。"
-                    }
+                result = DocumentTextCleaner.clean(reply)
+                if result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    result = reply
+                }
+                generating = false
+                if result.isEmpty {
+                    errorMessage = "模型没有返回阅卷结果，请重试。"
                 }
             } catch {
-                await MainActor.run {
-                    generating = false
-                    errorMessage = "阅卷分析失败：\(error.localizedDescription)"
-                }
+                generating = false
+                errorMessage = "阅卷分析失败：\(error.localizedDescription)"
             }
         }
     }

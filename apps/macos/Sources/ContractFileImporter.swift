@@ -11,15 +11,36 @@ enum ContractFileImporter {
         return types
     }
 
+    enum PDFReadResult {
+        case success(String)
+        case passwordRequired
+        case wrongPassword
+        case noText
+        case unreadable
+    }
+
+    /// 解析 PDF；加密 PDF 需提供密码。可区分未提供密码、密码错误与无文字层（扫描件）。
+    static func readPDF(_ url: URL, password: String? = nil) -> PDFReadResult {
+        guard let document = PDFDocument(url: url) else { return .unreadable }
+        if document.isLocked {
+            guard let password = password?.trimmingCharacters(in: .whitespacesAndNewlines), !password.isEmpty else {
+                return .passwordRequired
+            }
+            guard document.unlock(withPassword: password) else { return .wrongPassword }
+        }
+        let text = (0..<document.pageCount)
+            .compactMap { document.page(at: $0)?.string }
+            .joined(separator: "\n")
+        guard let cleaned = cleanup(text) else { return .noText }
+        return .success(cleaned)
+    }
+
     static func read(_ url: URL) -> String? {
         let ext = url.pathExtension.lowercased()
         switch ext {
         case "pdf":
-            guard let document = PDFDocument(url: url) else { return nil }
-            let text = (0..<document.pageCount)
-                .compactMap { document.page(at: $0)?.string }
-                .joined(separator: "\n")
-            return cleanup(text)
+            if case .success(let text) = readPDF(url) { return text }
+            return nil
         case "docx":
             if let text = readDocx(url) { return cleanup(text) }
             return readAttributed(url)
