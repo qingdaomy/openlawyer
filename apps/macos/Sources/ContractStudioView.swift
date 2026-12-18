@@ -21,7 +21,7 @@ struct ContractStudioSection: View {
                     Text("标准模板 + 律师范本学习 + AI 诊断")
                         .scaledFont(size: 12.5, weight: .medium)
                         .foregroundStyle(Theme.text)
-                    Text("先用标准结构起草，再由模型按清单审查风险，最后导出规范排版 PDF。")
+                    Text("先用标准结构起草，再由模型按清单审查风险，最后导出规范排版 PDF / Word。")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                 }
@@ -344,6 +344,9 @@ private struct ContractComposeSheet: View {
                 Button("导出 PDF") { exportPDF() }
                     .buttonStyle(GhostButtonStyle())
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("导出 Word") { exportWord() }
+                    .buttonStyle(GhostButtonStyle())
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("发送给客户") { showSend = true }
                     .buttonStyle(GhostButtonStyle())
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -524,6 +527,14 @@ private struct ContractComposeSheet: View {
         if !issues.isEmpty {
             let lines = issues.map { "【\($0.level)】\($0.text)" }
             app.showToast("PDF 已导出；另有 \(lines.count) 项诊断意见待处理")
+        }
+    }
+
+    private func exportWord() {
+        app.exportWord(title: template.name, body: draft)
+        if !issues.isEmpty {
+            let lines = issues.map { "【\($0.level)】\($0.text)" }
+            app.showToast("Word 已按规范排版导出；另有 \(lines.count) 项诊断意见待处理")
         }
     }
 

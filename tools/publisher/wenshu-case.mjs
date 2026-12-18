@@ -119,8 +119,18 @@ function sanitizeQuery(raw, cause) {
   return tokens.join(' ');
 }
 
+const PAGES_TO_CLOSE = [];
 function print(value) {
-  process.stdout.write(JSON.stringify(value) + '\n', () => process.exit(0));
+  process.stdout.write(JSON.stringify(value) + '\n', () => {
+    const finish = () => process.exit(0);
+    if (PAGES_TO_CLOSE.length) {
+      Promise.allSettled(PAGES_TO_CLOSE.map((p) => p.close().catch(() => {}))).finally(finish);
+      const guard = setTimeout(finish, 1500);
+      if (guard.unref) guard.unref();
+    } else {
+      finish();
+    }
+  });
 }
 
 let ACTIVE_KEY = null;
@@ -368,6 +378,7 @@ async function main() {
       return;
     }
     const detailPage = await context.newPage();
+    PAGES_TO_CLOSE.push(detailPage);
     try {
       detailPage.setDefaultTimeout(5000);
       detailPage.setDefaultNavigationTimeout(30000);
@@ -505,7 +516,7 @@ async function main() {
   })();
   const rawQuery = String(rawParams.query || args.query || '').trim();
   const causeForSanitize = String(rawParams.cause || '').trim();
-  const query = sanitizeQuery(rawQuery, causeForSanitize);
+  let query = sanitizeQuery(rawQuery, causeForSanitize);
   const limit = Math.max(1, Math.min(Number(rawParams.limit || args.limit || 10), 100));
   const scopeMap = {
     '全文': 's21', 'full': 's21',
@@ -538,9 +549,9 @@ async function main() {
       if (text) parts.push(encodeURIComponent(key) + '=' + encodeURIComponent(text));
     };
     if (query) add(scopeKey, query);
-    if (String(rawParams.cause || '').trim()) {
+    if (String(rawParams.cause || '').trim() && causeResolved) {
       add('s16', rawParams.cause);
-      if (causeResolved) add(causeResolved.key, causeResolved.id);
+      add(causeResolved.key, causeResolved.id);
     }
     add('s1', rawParams.caseName);
     add('s7', rawParams.caseNo);
@@ -614,11 +625,16 @@ async function main() {
         return { key: 's' + (11 + depth), id: String(item.id), text: item.text || name };
       }, causeName).catch(() => null);
       if (!causeResolved) {
-        print({
-          ok: false, count: 0, items: [], needLogin: false,
-          message: `未在中国裁判文书网案由字典中找到「${causeName}」，请使用规范案由名称，例如：劳动争议、民间借贷、买卖合同纠纷`,
-        });
-        return;
+        // 案由字典里没有完全匹配的写法时，不直接报错：把律师给的关键词清洗后走全文关键词检索。
+        const fallbackKeyword = String(causeName)
+          .replace(/(?:类)?犯罪$/g, '')
+          .replace(/类案件$/g, '')
+          .replace(/类案$/g, '')
+          .replace(/罪$/g, '')
+          .trim();
+        if (fallbackKeyword) {
+          query = sanitizeQuery([query, fallbackKeyword].filter(Boolean).join(' '), '');
+        }
       }
     }
     if (provinceName || cityName) {

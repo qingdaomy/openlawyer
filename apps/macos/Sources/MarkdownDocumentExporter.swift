@@ -79,33 +79,28 @@ enum MarkdownDocumentExporter {
     }
 
     static func exportWord(title: String, body: String, lawyerName: String = "", firmName: String = "") -> URL? {
-        let html = buildHTML(title: title, body: body, lawyerName: lawyerName, firmName: firmName)
+        WorkDocumentsFolder.prepare()
         let safeName = safeFileName(title)
         let stamp = Int(Date().timeIntervalSince1970)
-        if let data = html.data(using: .utf8),
-           let attributed = try? NSAttributedString(
-                html: data,
-                options: [
-                    .documentType: NSAttributedString.DocumentType.html,
-                    .characterEncoding: String.Encoding.utf8.rawValue
-                ],
-                documentAttributes: nil
-           ),
-           let docx = try? attributed.data(
-                from: NSRange(location: 0, length: attributed.length),
-                documentAttributes: [
-                    .documentType: NSAttributedString.DocumentType.officeOpenXML,
-                    .paperSize: NSSize(width: 595, height: 842)
-                ]
-           ) {
-            let url = desktopDirectory.appendingPathComponent("\(safeName)-\(stamp).docx")
+        let dir = WorkDocumentsFolder.exports
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let docx = WordDocumentComposer.buildDOCX(
+            title: title,
+            body: body,
+            lawyerName: lawyerName,
+            firmName: firmName
+        ) {
+            let url = dir.appendingPathComponent("\(safeName)-\(stamp).docx")
             if (try? docx.write(to: url)) != nil {
+                WorkDocumentHistoryStore.shared.scanNow()
                 return url
             }
         }
-        // 兜底：保存 Word 可直接打开的 HTML 文档
-        let fallback = desktopDirectory.appendingPathComponent("\(safeName)-\(stamp).doc")
+        // 兜底：保存 Word 可直接打开的 HTML 文档，样式保持同一套字体字号规范。
+        let html = buildHTML(title: title, body: body, lawyerName: lawyerName, firmName: firmName)
+        let fallback = dir.appendingPathComponent("\(safeName)-\(stamp).doc")
         if (try? html.data(using: .utf8)?.write(to: fallback)) != nil {
+            WorkDocumentHistoryStore.shared.scanNow()
             return fallback
         }
         return nil
@@ -199,10 +194,13 @@ enum MarkdownDocumentExporter {
                 line.isEmpty ? "" : "<p>\(inlineHTML(line))</p>"
             }.joined(separator: "\n")
         }
+        let dateFormatter = DateFormatter()
+        dateFormatter.locale = Locale(identifier: "zh_CN")
+        dateFormatter.dateFormat = "yyyy年M月d日"
         let metaParts = [
             lawyerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "律师：\(lawyerName)",
             firmName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "律所：\(firmName)",
-            "导出日期：\(Date().formatted(date: .abbreviated, time: .omitted))"
+            "导出日期：\(dateFormatter.string(from: Date()))"
         ].compactMap { $0 }
         let metaHTML = metaParts.isEmpty ? "" : "<div class='meta'>\(escapeHTML(metaParts.joined(separator: " · ")))</div>"
         return """
@@ -211,23 +209,21 @@ enum MarkdownDocumentExporter {
         <head>
         <meta charset="utf-8"/>
         <style>
-        body { font-family: "Songti SC", "PingFang SC", serif; font-size: 11.5pt; line-height: 1.72; color: #161A22; margin: 0; }
-        h1 { font-family: "PingFang SC", sans-serif; font-size: 21pt; font-weight: 700; text-align: center; color: #141923; margin: 0 0 10pt 0; }
-        h2 { font-family: "PingFang SC", sans-serif; font-size: 14.5pt; font-weight: 600; color: #1D2A44; margin: 16pt 0 8pt 0; padding-left: 8pt; border-left: 4pt solid #4A5FD6; }
-        h3 { font-family: "PingFang SC", sans-serif; font-size: 12.5pt; font-weight: 600; color: #2A3B5E; margin: 12pt 0 6pt 0; }
-        h4 { font-family: "PingFang SC", sans-serif; font-size: 11.5pt; font-weight: 600; color: #263248; margin: 9pt 0 4pt 0; }
-        p { margin: 0 0 7pt 0; text-align: justify; }
-        ul, ol { margin: 4pt 0 8pt 0; padding-left: 20pt; }
-        li { margin-bottom: 4pt; }
-        strong { font-weight: 700; color: #111827; }
-        blockquote { margin: 8pt 0; padding: 8pt 11pt; border-left: 3pt solid #8B9DFF; background: #F4F6FC; color: #344055; }
-        table { border-collapse: collapse; width: 100%; margin: 8pt 0 12pt 0; font-size: 10.5pt; }
-        th, td { border: 0.7pt solid #B7C0CD; padding: 6pt 7pt; vertical-align: top; text-align: left; line-height: 1.55; }
-        th { background: #EEF1F8; font-family: "PingFang SC", sans-serif; font-weight: 600; color: #1D2A44; }
-        code { font-family: Menlo, monospace; font-size: 10pt; background: #F1F3F7; padding: 0 3pt; }
-        pre { font-family: Menlo, monospace; font-size: 9.5pt; background: #F1F3F7; padding: 8pt; white-space: pre-wrap; }
-        hr { border: none; border-top: 1pt solid #DDE2EA; margin: 12pt 0; }
-        .meta { font-family: "PingFang SC", sans-serif; font-size: 9pt; color: #6F7A8C; text-align: center; margin: 0 0 14pt 0; }
+        body { font-family: SimSun, "Songti SC", "宋体", serif; font-size: 16pt; line-height: 1.65; color: #000000; margin: 0; }
+        h1 { font-family: SimSun, "Songti SC", "宋体", serif; font-size: 22pt; font-weight: 700; text-align: center; color: #000000; margin: 0 0 12pt 0; }
+        h2, h3, h4 { font-family: SimSun, "Songti SC", "宋体", serif; font-size: 16pt; font-weight: 700; color: #000000; margin: 10pt 0 4pt 0; text-indent: 2em; }
+        p { font-family: SimSun, "Songti SC", "宋体", serif; font-size: 16pt; margin: 0 0 3pt 0; text-align: justify; text-indent: 2em; }
+        ul, ol { margin: 2pt 0 6pt 0; padding-left: 34pt; font-family: SimSun, "Songti SC", "宋体", serif; font-size: 16pt; }
+        li { font-family: SimSun, "Songti SC", "宋体", serif; font-size: 16pt; margin-bottom: 2pt; text-align: justify; text-indent: 2em; }
+        strong { font-weight: 700; color: #000000; }
+        blockquote { font-family: SimSun, "Songti SC", "宋体", serif; font-size: 16pt; margin: 6pt 0; padding: 4pt 8pt; border-left: 2pt solid #888888; color: #000000; text-indent: 2em; }
+        table { border-collapse: collapse; width: 100%; margin: 6pt 0 10pt 0; font-family: SimSun, "Songti SC", "宋体", serif; font-size: 16pt; }
+        th, td { font-family: SimSun, "Songti SC", "宋体", serif; border: 0.7pt solid #808080; padding: 5pt 6pt; vertical-align: top; text-align: left; line-height: 1.45; font-size: 16pt; }
+        th { background: #F2F2F2; font-weight: 700; color: #000000; }
+        code, pre { font-family: SimSun, "Songti SC", "宋体", serif; font-size: 16pt; background: #F5F5F5; }
+        pre { padding: 6pt; white-space: pre-wrap; }
+        hr { border: none; border-top: 1pt solid #CCCCCC; margin: 10pt 0; }
+        .meta { font-family: SimSun, "Songti SC", "宋体", serif; font-size: 16pt; color: #000000; text-align: center; margin: 0 0 12pt 0; }
         </style>
         </head>
         <body>
@@ -238,4 +234,295 @@ enum MarkdownDocumentExporter {
         </html>
         """
     }
+}
+
+/// 生成符合统一公文格式的 Word 文档：
+/// 标题居中 2 号（22pt）宋体；正文 3 号（16pt）宋体；正文段落首行缩进 2 字符。
+private enum WordDocumentComposer {
+    private static let bodySize = 32       // 半磅，16pt = 3 号
+    private static let titleSize = 44      // 半磅，22pt = 2 号
+    private static let firstLineTwips = 640 // 16pt × 2 字符 × 20 twips/pt
+    private static let fontAttributes = "w:ascii=\"SimSun\" w:hAnsi=\"SimSun\" w:eastAsia=\"宋体\" w:cs=\"SimSun\""
+
+    static func buildDOCX(title: String, body: String, lawyerName: String, firmName: String) -> Data? {
+        let documentXML = buildDocumentXML(title: title, body: body, lawyerName: lawyerName, firmName: firmName)
+        let files: [(String, String)] = [
+            ("[Content_Types].xml", contentTypesXML),
+            ("_rels/.rels", rootRelsXML),
+            ("word/document.xml", documentXML),
+            ("word/styles.xml", stylesXML),
+            ("word/_rels/document.xml.rels", emptyRelsXML),
+            ("docProps/core.xml", coreXML(title: title)),
+            ("docProps/app.xml", appXML)
+        ]
+        let manager = FileManager.default
+        let temp = manager.temporaryDirectory.appendingPathComponent("openlawyer-word-\(UUID().uuidString)", isDirectory: true)
+        let output = temp.appendingPathComponent("document.docx")
+        do {
+            try manager.createDirectory(at: temp, withIntermediateDirectories: true)
+            for (path, content) in files {
+                let fileURL = temp.appendingPathComponent(path)
+                try manager.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try content.data(using: .utf8)?.write(to: fileURL)
+            }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+            process.currentDirectoryURL = temp
+            process.arguments = ["-q", "-r", "-X", output.path,
+                                 "[Content_Types].xml", "_rels", "word", "docProps"]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else {
+                try? manager.removeItem(at: temp)
+                return nil
+            }
+            let data = try Data(contentsOf: output)
+            try? manager.removeItem(at: temp)
+            return data
+        } catch {
+            try? manager.removeItem(at: temp)
+            return nil
+        }
+    }
+
+    private static func buildDocumentXML(title: String, body: String, lawyerName: String, firmName: String) -> String {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "分析文档" : title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var bodyXML = titleParagraph(cleanTitle)
+
+        let dateFormatter = DateFormatter()
+        dateFormatter.locale = Locale(identifier: "zh_CN")
+        dateFormatter.dateFormat = "yyyy年M月d日"
+        let metaParts = [
+            lawyerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "律师：\(lawyerName)",
+            firmName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "律所：\(firmName)",
+            "导出日期：\(dateFormatter.string(from: Date()))"
+        ].compactMap { $0 }
+        if !metaParts.isEmpty {
+            bodyXML += paragraphXML(
+                runs: inlineRuns(metaParts.joined(separator: " · ")),
+                centered: true,
+                firstLineIndent: false,
+                size: bodySize
+            )
+        }
+
+        var skippedDuplicateTitle = false
+        if MarkdownDocumentExporter.looksLikeMarkdown(body) {
+            let blocks = LegalMarkdownParser.parse(body)
+            for block in blocks {
+                switch block {
+                case .heading(_, let text):
+                    if !skippedDuplicateTitle, text.trimmingCharacters(in: .whitespacesAndNewlines) == cleanTitle {
+                        skippedDuplicateTitle = true
+                        continue
+                    }
+                    skippedDuplicateTitle = true
+                    bodyXML += paragraphXML(runs: inlineRuns(text, boldAll: true), size: bodySize)
+                case .paragraph(let text):
+                    skippedDuplicateTitle = true
+                    bodyXML += paragraphXML(runs: inlineRuns(text), size: bodySize)
+                case .list(let items):
+                    skippedDuplicateTitle = true
+                    for item in items {
+                        let prefix = item.marker.trimmingCharacters(in: .whitespaces).isEmpty || item.marker == "•" ? "• " : "\(item.marker) "
+                        bodyXML += paragraphXML(runs: inlineRuns(prefix + item.text), size: bodySize)
+                    }
+                case .quote(let text):
+                    skippedDuplicateTitle = true
+                    bodyXML += paragraphXML(runs: inlineRuns(text), size: bodySize)
+                case .code(let code):
+                    skippedDuplicateTitle = true
+                    for line in code.components(separatedBy: .newlines) where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                        bodyXML += paragraphXML(runs: inlineRuns(line), size: bodySize)
+                    }
+                case .table(let rows):
+                    skippedDuplicateTitle = true
+                    if let table = tableXML(rows: rows) { bodyXML += table }
+                case .divider:
+                    continue
+                }
+            }
+        } else {
+            let lines = body
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .components(separatedBy: "\n")
+            for raw in lines {
+                let line = raw.trimmingCharacters(in: .whitespaces)
+                guard !line.isEmpty else { continue }
+                if !skippedDuplicateTitle, line == cleanTitle {
+                    skippedDuplicateTitle = true
+                    continue
+                }
+                skippedDuplicateTitle = true
+                bodyXML += paragraphXML(runs: inlineRuns(line), size: bodySize)
+            }
+        }
+
+        let section = """
+        <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1800" w:bottom="1440" w:left="1800" w:header="851" w:footer="992" w:gutter="0"/></w:sectPr>
+        """
+        return """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+        <w:body>\(bodyXML)\(section)</w:body>
+        </w:document>
+        """
+    }
+
+    private static func titleParagraph(_ text: String) -> String {
+        let pPr = """
+        <w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="200" w:line="320" w:lineRule="auto"/><w:rPr><w:rFonts \(fontAttributes)/><w:b/><w:sz w:val="\(titleSize)"/><w:szCs w:val="\(titleSize)"/></w:rPr></w:pPr>
+        """
+        return "<w:p>\(pPr)\(runXML(text, bold: true, size: titleSize))</w:p>"
+    }
+
+    private static func paragraphXML(
+        runs: String,
+        centered: Bool = false,
+        firstLineIndent: Bool = true,
+        size: Int = bodySize
+    ) -> String {
+        let jc = centered ? "<w:jc w:val=\"center\"/>" : ""
+        let indent = (firstLineIndent && !centered)
+            ? "<w:ind w:firstLineChars=\"200\" w:firstLine=\"\(firstLineTwips)\"/>"
+            : ""
+        let pPr = """
+        <w:pPr>\(jc)\(indent)<w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="auto"/><w:rPr><w:rFonts \(fontAttributes)/><w:sz w:val="\(size)"/><w:szCs w:val="\(size)"/></w:rPr></w:pPr>
+        """
+        return "<w:p>\(pPr)\(runs)</w:p>"
+    }
+
+    private static func runXML(_ text: String, bold: Bool = false, size: Int = bodySize) -> String {
+        let escaped = xmlEscape(text)
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+        let boldXML = bold ? "<w:b/>" : ""
+        let rPr = "<w:rPr><w:rFonts \(fontAttributes)/>\(boldXML)<w:sz w:val=\"\(size)\"/><w:szCs w:val=\"\(size)\"/></w:rPr>"
+        return "<w:r>\(rPr)<w:t xml:space=\"preserve\">\(escaped)</w:t></w:r>"
+    }
+
+    private static func inlineRuns(_ text: String, boldAll: Bool = false) -> String {
+        var cleaned = text
+        cleaned = cleaned.replacingOccurrences(of: "\\[([^\\]]+)\\]\\(([^\\)]+)\\)", with: "$1", options: .regularExpression)
+        cleaned = cleaned.replacingOccurrences(of: "`([^`]+)`", with: "$1", options: .regularExpression)
+        let parts = cleaned.components(separatedBy: "**")
+        var runs: [String] = []
+        for (index, part) in parts.enumerated() where !part.isEmpty {
+            runs.append(runXML(part, bold: boldAll || index % 2 == 1))
+        }
+        if runs.isEmpty {
+            runs.append(runXML(cleaned.isEmpty ? " " : cleaned, bold: boldAll))
+        }
+        return runs.joined()
+    }
+
+    private static func tableXML(rows: [[String]]) -> String? {
+        guard !rows.isEmpty else { return nil }
+        let columns = max(1, rows.map(\.count).max() ?? 1)
+        let gridWidth = max(1200, 8300 / columns)
+        let grid = String(repeating: "<w:gridCol w:w=\"\(gridWidth)\"/>", count: columns)
+        let borders = """
+        <w:tblBorders>
+        <w:top w:val="single" w:sz="4" w:space="0" w:color="808080"/>
+        <w:left w:val="single" w:sz="4" w:space="0" w:color="808080"/>
+        <w:bottom w:val="single" w:sz="4" w:space="0" w:color="808080"/>
+        <w:right w:val="single" w:sz="4" w:space="0" w:color="808080"/>
+        <w:insideH w:val="single" w:sz="4" w:space="0" w:color="808080"/>
+        <w:insideV w:val="single" w:sz="4" w:space="0" w:color="808080"/>
+        </w:tblBorders>
+        """
+        var xml = "<w:tbl><w:tblPr><w:tblW w:w=\"5000\" w:type=\"pct\"/>\(borders)<w:tblCellMar><w:top w:w=\"60\" w:type=\"dxa\"/><w:left w:w=\"90\" w:type=\"dxa\"/><w:bottom w:w=\"60\" w:type=\"dxa\"/><w:right w:w=\"90\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid>\(grid)</w:tblGrid>"
+        for (rowIndex, row) in rows.enumerated() {
+            xml += "<w:tr>"
+            for column in 0..<columns {
+                let cell = column < row.count ? row[column] : ""
+                let runs = inlineRuns(cell, boldAll: rowIndex == 0)
+                let pPr = """
+                <w:pPr><w:spacing w:before="0" w:after="0" w:line="280" w:lineRule="auto"/><w:rPr><w:rFonts \(fontAttributes)/><w:sz w:val="\(bodySize)"/><w:szCs w:val="\(bodySize)"/></w:rPr></w:pPr>
+                """
+                xml += "<w:tc><w:tcPr><w:tcW w:w=\"\(gridWidth)\" w:type=\"dxa\"/></w:tcPr><w:p>\(pPr)\(runs)</w:p></w:tc>"
+            }
+            xml += "</w:tr>"
+        }
+        xml += "</w:tbl>"
+        return xml
+    }
+
+    private static func xmlEscape(_ text: String) -> String {
+        let filtered = text.unicodeScalars.filter { scalar in
+            scalar.value == 9 || scalar.value == 10 || scalar.value == 13 || scalar.value >= 32
+        }
+        let clean = String(String.UnicodeScalarView(filtered))
+        return clean
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&apos;")
+    }
+
+    private static let contentTypesXML = """
+    <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+    <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+    <Default Extension="xml" ContentType="application/xml"/>
+    <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+    <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+    <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+    <Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>
+    </Types>
+    """
+
+    private static let rootRelsXML = """
+    <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+    <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+    <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+    <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>
+    </Relationships>
+    """
+
+    private static let emptyRelsXML = """
+    <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>
+    """
+
+    private static let stylesXML = """
+    <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+    <w:docDefaults>
+    <w:rPrDefault><w:rPr><w:rFonts \(fontAttributes)/><w:sz w:val="\(bodySize)"/><w:szCs w:val="\(bodySize)"/></w:rPr></w:rPrDefault>
+    <w:pPrDefault><w:pPr><w:spacing w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault>
+    </w:docDefaults>
+    <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/><w:qFormat/>
+    <w:rPr><w:rFonts \(fontAttributes)/><w:sz w:val="\(bodySize)"/><w:szCs w:val="\(bodySize)"/></w:rPr>
+    </w:style>
+    </w:styles>
+    """
+
+    private static func coreXML(title: String) -> String {
+        let now = ISO8601DateFormatter().string(from: Date())
+        return """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+        <dc:title>\(xmlEscape(title))</dc:title>
+        <dc:creator>OpenLawyer</dc:creator>
+        <cp:lastModifiedBy>OpenLawyer</cp:lastModifiedBy>
+        <dcterms:created xsi:type="dcterms:W3CDTF">\(now)</dcterms:created>
+        <dcterms:modified xsi:type="dcterms:W3CDTF">\(now)</dcterms:modified>
+        </cp:coreProperties>
+        """
+    }
+
+    private static let appXML = """
+    <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">
+    <Application>OpenLawyer</Application>
+    </Properties>
+    """
 }

@@ -30,6 +30,20 @@ final class CaseSearchTests: XCTestCase {
         XCTAssertNotNil(parsed?.dateTo)
     }
 
+    func testExtractsRequestFromStructuredLegalResearchSentence() {
+        let text = "给我从2019年1月1日到2026年1月1日山东省内的的诈骗类犯罪给我整理出10篇司法判例，各地的法院都是怎么判的，给我分析总结他们的要点。"
+        let request = CaseSearchIntent.extractRequest(from: text)
+        XCTAssertNotNil(request)
+        XCTAssertEqual(request?.province, "山东省")
+        XCTAssertNil(request?.cause)
+        XCTAssertEqual(request?.dateFrom, "2019-01-01")
+        XCTAssertEqual(request?.dateTo, "2026-01-01")
+        XCTAssertEqual(request?.caseType, "02")
+        XCTAssertEqual(request?.documentType, "01")
+        XCTAssertEqual(request?.query, "诈骗")
+        XCTAssertNil(WorkbenchActions.handle(text: text, store: try! Store.inMemory()))
+    }
+
     func testFormattedReplyHasTitleListWithoutLongURLs() {
         let item = CaseSearchItem(
             id: "1",

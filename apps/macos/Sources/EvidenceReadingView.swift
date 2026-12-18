@@ -338,6 +338,10 @@ struct EvidenceReadingView: View {
                         app.exportPDF(title: "证据阅卷报告", body: result)
                     }
                     .buttonStyle(GhostButtonStyle())
+                    Button("导出 Word") {
+                        app.exportWord(title: "证据阅卷报告", body: result)
+                    }
+                    .buttonStyle(GhostButtonStyle())
                 }
                 Spacer()
                 Text("本地解析证据文件，不上传原文件；仅将解析文本用于当前阅卷分析")

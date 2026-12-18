@@ -41,6 +41,10 @@ struct RootView: View {
         .sheet(item: $app.runRecipe) { recipe in
             RunRecipeSheet(recipe: recipe)
         }
+        .sheet(isPresented: $app.showWorkDocuments) {
+            WorkDocumentsHistoryView()
+                .environmentObject(app)
+        }
         .alert("无法查看原文", isPresented: Binding(
             get: { app.articleNotice != nil },
             set: { if !$0 { app.articleNotice = nil } }

@@ -176,6 +176,7 @@ final class AppState: ObservableObject {
     @Published var contentRequest: String?
     @Published var evidenceSeedRequest: String?
     @Published var knowledgeSearchSeed: String?
+    @Published var showWorkDocuments = false
     @Published var openCalendarRequested = false
     private let webServer = LocalWebServer()
     private var mcpClient: MCPClient?
@@ -207,6 +208,7 @@ final class AppState: ObservableObject {
         // tries to run them, so macOS never prompts for folder access.
         Toolbox.installIfNeeded()
         WorkDocumentsFolder.prepare()
+        WorkDocumentHistoryStore.shared.start()
 
         store = loadedStore
         orchestrator = Orchestrator(store: loadedStore)
@@ -3084,6 +3086,7 @@ final class AppState: ObservableObject {
                 lawyerName: settings.lawyerName,
                 firmName: settings.firmName
            ) {
+            WorkDocumentHistoryStore.shared.scanNow()
             NSWorkspace.shared.open(url)
             showToast("PDF 已导出到工作文档")
             return
@@ -3099,6 +3102,7 @@ final class AppState: ObservableObject {
             showToast("PDF 导出失败")
             return
         }
+        WorkDocumentHistoryStore.shared.scanNow()
         NSWorkspace.shared.open(url)
         showToast("PDF 已导出到工作文档")
     }
@@ -3110,6 +3114,7 @@ final class AppState: ObservableObject {
             lawyerName: settings.lawyerName,
             firmName: settings.firmName
         ) {
+            WorkDocumentHistoryStore.shared.scanNow()
             NSWorkspace.shared.open(url)
             showToast("Word 已导出到工作文档")
             return

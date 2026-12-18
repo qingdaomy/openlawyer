@@ -479,7 +479,7 @@ struct InspectorView: View {
                             .scaledFont(size: 10, weight: .medium)
                             .foregroundStyle(Theme.accent)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("工作文档 · 点击打开")
+                            Text("工作文档 · 历史记录与文件")
                                 .scaledFont(size: 9.5, weight: .medium)
                                 .foregroundStyle(Theme.secondary)
                             Text(workingDirectoryURL.path)
@@ -500,7 +500,7 @@ struct InspectorView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("在 Finder 中打开工作文档目录：\(workingDirectoryURL.path)")
+                .help("打开工作文档与历史记录页面：\(workingDirectoryURL.path)")
 
             }
         }
@@ -533,8 +533,8 @@ struct InspectorView: View {
     }
 
     private func openWorkingDirectory() {
-        let url = WorkDocumentsFolder.prepare()
-        NSWorkspace.shared.open(url)
+        _ = WorkDocumentsFolder.prepare()
+        app.showWorkDocuments = true
     }
 
     private func activitySymbol(_ kind: String) -> String {

@@ -315,6 +315,9 @@ public enum WorkbenchActions {
         store: Store,
         defaultContactId: String?
     ) -> WorkbenchOutcome? {
+        // 判例/案例检索类请求即使提到“法院”“年份”，也不能误记为日程。
+        let researchMarkers = ["判例", "裁判文书", "类案", "案例检索", "检索案例", "司法判例"]
+        if researchMarkers.contains(where: { text.contains($0) }) { return nil }
         let date = parseDate(from: text)
         let time = parseTime(from: text)
         let scheduleKeywords = ["日程", "安排", "预约", "面谈", "开会", "会议", "开庭", "约见", "见面", "会见", "谈一下", "沟通一下", "提醒我", "提醒", "记一下", "别忘", "法院", "检察院", "仲裁", "提交", "立案", "取证", "签字", "签合同", "调解", "谈判", "拜访", "出差", "材料"]

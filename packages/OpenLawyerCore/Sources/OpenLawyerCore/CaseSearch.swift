@@ -586,17 +586,9 @@ public extension CaseSearchIntent {
             "相似案例", "案例", "类案", "裁判文书", "判例", "判决书"
         ]
         let verbs = ["检索", "搜索", "查", "找", "看看"]
+        let actions = ["整理", "列出", "列举", "分析", "总结", "提供", "给我", "发我", "找几篇"]
         let hasIntent = intents.contains { raw.contains($0) }
-        let hasVerb = verbs.contains { raw.contains($0) }
-        guard hasIntent, hasVerb || raw.contains("类案检索") || raw.contains("案例检索") || raw.contains("裁判文书检索") else {
-            return nil
-        }
-        // 长法律咨询/分析题交给模型判断是否需要调用检索工具，避免把整段问题当作检索词。
-        if raw.count > 90,
-           raw.contains("？") || raw.contains("?") || raw.contains("怎么判") || raw.contains("量刑") || raw.contains("有没有可能") || raw.contains("构成") {
-            return nil
-        }
-        var q = raw
+        let hasVerb = verbs.contains { raw.contains($0) } || actions.contains { raw.contains($0) }
         let provinceNames = [
             "北京市", "天津市", "上海市", "重庆市", "河北省", "山西省", "内蒙古自治区",
             "辽宁省", "吉林省", "黑龙江省", "江苏省", "浙江省", "安徽省", "福建省",
@@ -605,6 +597,13 @@ public extension CaseSearchIntent {
             "青海省", "宁夏回族自治区", "新疆维吾尔自治区", "香港特别行政区", "澳门特别行政区",
             "台湾省"
         ]
+        let hasStructuredHint = provinceNames.contains { raw.contains($0) }
+            || raw.range(of: "20[0-9]{2}\\s*年", options: .regularExpression) != nil
+            || raw.contains("近两年") || raw.contains("近三年")
+        guard hasIntent, hasVerb || raw.contains("类案检索") || raw.contains("案例检索") || raw.contains("裁判文书检索") || hasStructuredHint else {
+            return nil
+        }
+        var q = raw
         let province = provinceNames.first { raw.contains($0) }
         var city: String?
         if let regex = try? NSRegularExpression(pattern: "([\\u4e00-\\u9fa5]{2,4}市)") {
@@ -619,20 +618,30 @@ public extension CaseSearchIntent {
             }
         }
         let cause = extractCause(from: raw)
-        let dateRange = extractDateRange(from: raw)
+        let exactDateRange = extractDateRangeWithMatch(from: raw)
+        let dateRange: (from: String, to: String)? = exactDateRange.map { ($0.from, $0.to) } ?? extractDateRange(from: raw)
+        if let exactDateRange {
+            q = q.replacingOccurrences(of: exactDateRange.matched, with: " ")
+        }
         var removeTokens: [String] = [
-            "@小律", "@小文", "@小讯", "帮我", "请", "麻烦", "给我",
+            "@小律", "@小文", "@小讯", "帮我", "请", "麻烦", "给我", "发我",
             "检索一下", "检索", "搜索一下", "搜索", "查一下", "查一查", "查",
             "找一下", "找", "看看", "看一下", "看", "一下", "关于", "有关",
             "相关的", "相关", "类似的", "类似", "相似的", "相似",
             "类案检索", "案例检索", "裁判文书检索", "裁判文书网", "裁判文书",
-            "类案", "案例", "判例", "的", "几篇", "几个", "一些", "有没有",
-            "判决", "裁判", "口径", "情况", "在", "里", "中", "里面"
+            "类案", "案例", "司法判例", "司法案例", "判例", "判决书", "判决案例",
+            "的", "几篇", "几个", "一些", "有没有",
+            "判决", "裁判", "口径", "情况", "在", "里", "中", "里面",
+            "整理出", "整理", "列出", "列举", "提供", "分析总结", "分析", "总结", "要点",
+            "各地法院", "各地", "各法院", "法院", "都是", "怎么判的", "怎么判", "如何判",
+            "司法", "从", "至", "到", "内的的", "内的", "省内", "内",
+            "类犯罪", "类案件", "类案", "诈骗类", "诈骗犯罪",
+            "他们", "我们", "大家"
         ]
         if let province { removeTokens.append(province) }
         if let city { removeTokens.append(city) }
         if let cause { removeTokens.append(cause) }
-        for token in ["近两年", "近二年", "最近两年", "近2年", "近一年", "最近一年", "今年", "去年"] {
+        for token in ["近两年", "近二年", "最近两年", "近2年", "近三年", "近3年", "近一年", "最近一年", "今年", "去年"] {
             removeTokens.append(token)
         }
         q = q.replacingOccurrences(of: "？", with: " ")
@@ -642,7 +651,9 @@ public extension CaseSearchIntent {
             .replacingOccurrences(of: "、", with: " ")
             .replacingOccurrences(of: "：", with: " ")
             .replacingOccurrences(of: ":", with: " ")
-        for token in removeTokens where !token.isEmpty {
+        q = q.replacingOccurrences(of: "\\d+\\s*篇", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\\d+\\s*(?:个|件)", with: " ", options: .regularExpression)
+        for token in removeTokens.sorted(by: { $0.count > $1.count }) where !token.isEmpty {
             q = q.replacingOccurrences(of: token, with: " ")
         }
         q = q.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
@@ -651,12 +662,19 @@ public extension CaseSearchIntent {
         if q.isEmpty && cause == nil && province == nil && city == nil {
             return nil
         }
+        var caseType: String?
+        if cause?.hasSuffix("罪") == true || raw.contains("刑事") || raw.contains("犯罪") || raw.contains("类案") { caseType = "02" }
+        var documentType: String?
+        if raw.contains("判决书") || raw.contains("判决") || raw.contains("判例") { documentType = "01" }
+        else if raw.contains("裁定书") || raw.contains("裁定") { documentType = "02" }
         return CaseSearchRequest(
             query: q,
             limit: limit,
             cause: cause,
             province: province,
             city: city,
+            caseType: caseType,
+            documentType: documentType,
             dateFrom: dateRange?.from,
             dateTo: dateRange?.to
         )
@@ -757,6 +775,8 @@ public extension CaseSearchIntent {
         var caseType: String?
         if let cause, cause.hasSuffix("罪") {
             caseType = "02"
+        } else if cause == nil, text.contains("犯罪") || text.contains("刑事") {
+            caseType = "02"
         } else if let cause, cause.contains("纠纷") || cause == "劳动争议" || cause.contains("争议") {
             caseType = "03"
         }
@@ -810,14 +830,16 @@ public extension CaseSearchIntent {
             "帮我查", "帮我", "请", "检索", "搜索", "查询", "查一下", "找一下", "查", "找",
             "有没有", "类似", "相关", "关于", "有关", "案件", "案例", "判例", "判决书", "裁定书", "调解书",
             "刑事", "民事", "行政", "一审", "二审", "再审", "上诉", "高级法院", "中级法院", "基层法院", "高院", "中院",
-            "裁判理由", "理由部分", "案件事实", "事实部分", "判决结果"
+            "裁判理由", "理由部分", "案件事实", "事实部分", "判决结果",
+            "类犯罪", "类案件", "类案", "诈骗类", "诈骗犯罪",
+            "法院", "各地", "整理出", "整理", "分析", "总结", "要点", "给我"
         ]
         if let province { removeTokens.append(province) }
         if let city { removeTokens.append(city) }
         if let courtName { removeTokens.append(courtName) }
         if let caseNo { removeTokens.append(caseNo) }
         if let cause { removeTokens.append(cause) }
-        for token in removeTokens where !token.isEmpty {
+        for token in removeTokens.sorted(by: { $0.count > $1.count }) where !token.isEmpty {
             remaining = remaining.replacingOccurrences(of: token, with: " ")
         }
         let cleanedQuery = CaseSearchQuerySanitizer.sanitize(remaining, cause: cause)
@@ -844,6 +866,32 @@ public extension CaseSearchIntent {
             dateFrom: dateFrom,
             dateTo: dateTo
         )
+    }
+
+    private static func extractDateRangeWithMatch(from text: String) -> (from: String, to: String, matched: String)? {
+        func makeDate(_ y: String, _ m: String, _ d: String) -> String? {
+            guard let year = Int(y), let month = Int(m), let day = Int(d),
+                  (1900...2200).contains(year), (1...12).contains(month), (1...31).contains(day) else { return nil }
+            return String(format: "%04d-%02d-%02d", year, month, day)
+        }
+        let patterns: [String] = [
+            "([0-9]{4})\\s*年\\s*([0-9]{1,2})\\s*月\\s*([0-9]{1,2})\\s*日?\\s*(?:至|到|—|–|~|～|-)\\s*([0-9]{4})\\s*年\\s*([0-9]{1,2})\\s*月\\s*([0-9]{1,2})\\s*日?",
+            "([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})\\s*(?:至|到|—|–|~|～|-)\\s*([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})"
+        ]
+        let ns = text as NSString
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+                  match.numberOfRanges >= 7 else { continue }
+            guard let from = makeDate(ns.substring(with: match.range(at: 1)),
+                                      ns.substring(with: match.range(at: 2)),
+                                      ns.substring(with: match.range(at: 3))),
+                  let to = makeDate(ns.substring(with: match.range(at: 4)),
+                                    ns.substring(with: match.range(at: 5)),
+                                    ns.substring(with: match.range(at: 6))) else { continue }
+            return (from, to, ns.substring(with: match.range))
+        }
+        return nil
     }
 
     private static func extractCause(from text: String) -> String? {
@@ -873,10 +921,11 @@ public extension CaseSearchIntent {
             "股东资格确认纠纷", "破产债权确认纠纷"
         ]
         for item in known where text.contains(item) { return item }
-        if let regex = try? NSRegularExpression(pattern: "\\u9fa5{2,8}罪") {
-            _ = regex
+        // “诈骗类犯罪 / 诈骗类案件”等概括说法不强行归为单一案由，交给关键词「诈骗」按实际文书匹配。
+        if text.contains("诈骗类") || text.contains("诈骗犯罪") || text.contains("诈骗类犯罪") || text.contains("诈骗类案件") {
+            return nil
         }
-        if let regex = try? NSRegularExpression(pattern: "([\\u4e00-\\u9fa5]{2,8}罪)") {
+        if let regex = try? NSRegularExpression(pattern: "([\\u4e00-\\u9fa5]{2,10}罪)") {
             let ns = text as NSString
             for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
                 var value = ns.substring(with: match.range(at: 1))
@@ -886,7 +935,17 @@ public extension CaseSearchIntent {
                         value = String(value[range.upperBound...])
                     }
                 }
-                if value.count >= 3 && value.count <= 8 && value.hasSuffix("罪") {
+                for suffix in ["类犯罪", "类案件", "类案", "犯罪", "案件", "类"] where value.hasSuffix(suffix) {
+                    value = String(value.dropLast(suffix.count))
+                    break
+                }
+                if !value.hasSuffix("罪") {
+                    if value == "诈骗" || value.hasSuffix("诈骗") {
+                        return "诈骗罪"
+                    }
+                    if known.contains(value + "罪") { value += "罪" }
+                }
+                if value.count >= 3 && value.count <= 10 && value.hasSuffix("罪") {
                     return value
                 }
             }

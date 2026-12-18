@@ -97,8 +97,9 @@ struct DeliverablesView: View {
                     title: "交付物",
                     subtitle: "对话里直接生成，已生成内容按类型归档"
                 ) {
-                    Button("打开文件夹") {
-                        NSWorkspace.shared.open(WorkDocumentsFolder.prepare())
+                    Button("打开工作文档") {
+                        _ = WorkDocumentsFolder.prepare()
+                        app.showWorkDocuments = true
                     }
                     .buttonStyle(GhostButtonStyle())
                     Button("去对话生成") {

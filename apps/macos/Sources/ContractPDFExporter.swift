@@ -57,6 +57,7 @@ enum ContractPDFExporter {
         let spacingBefore: CGFloat
         let spacingAfter: CGFloat
         let indent: CGFloat
+        let firstLineIndent: CGFloat
         let keepWithNext: Bool
 
         var height: CGFloat {
@@ -129,8 +130,8 @@ enum ContractPDFExporter {
         let body = DocumentTextCleaner.clean(options.body)
         result.append(makeParagraph(
             text: title,
-            font: font(name: "Songti SC Bold", size: 23, fallback: .boldSystemFont(ofSize: 23)),
-            color: NSColor(calibratedWhite: 0.08, alpha: 1),
+            font: font(name: "Songti SC Bold", size: 22, fallback: .boldSystemFont(ofSize: 22)),
+            color: NSColor(calibratedWhite: 0.0, alpha: 1),
             kind: .title,
             alignment: .center,
             spacingBefore: 6,
@@ -168,8 +169,8 @@ enum ContractPDFExporter {
             if isSignature(line) {
                 result.append(makeParagraph(
                     text: line,
-                    font: font(name: "Songti SC", size: 11.5, fallback: .systemFont(ofSize: 11.5)),
-                    color: NSColor(calibratedWhite: 0.12, alpha: 1),
+                    font: font(name: "Songti SC", size: 16, fallback: .systemFont(ofSize: 16)),
+                    color: NSColor(calibratedWhite: 0.0, alpha: 1),
                     kind: .signature,
                     alignment: .right,
                     spacingBefore: 8,
@@ -183,8 +184,8 @@ enum ContractPDFExporter {
             if isSectionHeading(line) {
                 result.append(makeParagraph(
                     text: line,
-                    font: font(name: "PingFang SC Semibold", size: 13, fallback: .boldSystemFont(ofSize: 13)),
-                    color: NSColor(calibratedWhite: 0.10, alpha: 1),
+                    font: font(name: "Songti SC Bold", size: 16, fallback: .boldSystemFont(ofSize: 16)),
+                    color: NSColor(calibratedWhite: 0.0, alpha: 1),
                     kind: .heading,
                     alignment: .left,
                     spacingBefore: 15,
@@ -198,8 +199,8 @@ enum ContractPDFExporter {
             if isSubheading(line) {
                 result.append(makeParagraph(
                     text: line,
-                    font: font(name: "PingFang SC Medium", size: 11.8, fallback: .systemFont(ofSize: 11.8, weight: .medium)),
-                    color: NSColor(calibratedWhite: 0.16, alpha: 1),
+                    font: font(name: "Songti SC Bold", size: 16, fallback: .boldSystemFont(ofSize: 16)),
+                    color: NSColor(calibratedWhite: 0.0, alpha: 1),
                     kind: .subheading,
                     alignment: .left,
                     spacingBefore: 9,
@@ -213,8 +214,8 @@ enum ContractPDFExporter {
             if line.hasPrefix("注：") || line.hasPrefix("说明：") || line.hasPrefix("提示：") {
                 result.append(makeParagraph(
                     text: line,
-                    font: font(name: "PingFang SC", size: 10, fallback: .systemFont(ofSize: 10)),
-                    color: NSColor(calibratedWhite: 0.42, alpha: 1),
+                    font: font(name: "Songti SC", size: 16, fallback: .systemFont(ofSize: 16)),
+                    color: NSColor(calibratedWhite: 0.0, alpha: 1),
                     kind: .note,
                     alignment: .left,
                     spacingBefore: 8,
@@ -242,7 +243,7 @@ enum ContractPDFExporter {
     }
 
     private static var bodyFont: NSFont {
-        font(name: "Songti SC", size: 11.5, fallback: .systemFont(ofSize: 11.5))
+        font(name: "Songti SC", size: 16, fallback: .systemFont(ofSize: 16))
     }
 
     private static func makeParagraph(
@@ -256,12 +257,13 @@ enum ContractPDFExporter {
         indent: CGFloat,
         keepWithNext: Bool
     ) -> Paragraph {
+        let firstLineIndent: CGFloat = (kind == .body || kind == .heading || kind == .subheading) ? 32 : 0
         let style = NSMutableParagraphStyle()
         style.alignment = alignment
         style.lineSpacing = kind == .body || kind == .signature ? 7.5 : 2
         style.paragraphSpacing = 0
         style.headIndent = indent
-        style.firstLineHeadIndent = indent
+        style.firstLineHeadIndent = indent + firstLineIndent
 
         let attributed = NSAttributedString(
             string: text,
@@ -276,9 +278,10 @@ enum ContractPDFExporter {
         var lines: [StyledLine] = []
         var offset = 0
         let length = attributed.length
-        let available = max(80, contentWidth - indent)
 
         while offset < length {
+            let extra = offset == 0 ? firstLineIndent : 0
+            let available = max(80, contentWidth - indent - extra)
             let count = CTTypesetterSuggestLineBreak(typesetter, offset, Double(available))
             guard count > 0 else { break }
             let line = CTTypesetterCreateLine(typesetter, CFRange(location: offset, length: count))
@@ -297,7 +300,6 @@ enum ContractPDFExporter {
             ))
             if range.length <= 0 { break }
             offset += range.length
-            _ = available
         }
 
         if lines.isEmpty {
@@ -315,6 +317,7 @@ enum ContractPDFExporter {
             spacingBefore: spacingBefore,
             spacingAfter: spacingAfter,
             indent: indent,
+            firstLineIndent: firstLineIndent,
             keepWithNext: keepWithNext
         )
     }
@@ -375,6 +378,7 @@ enum ContractPDFExporter {
                         spacingBefore: paragraph.spacingBefore,
                         spacingAfter: 0,
                         indent: paragraph.indent,
+                        firstLineIndent: paragraph.firstLineIndent,
                         keepWithNext: false
                     ))
                     newPage()
@@ -386,6 +390,7 @@ enum ContractPDFExporter {
                         spacingBefore: 0,
                         spacingAfter: paragraph.spacingAfter,
                         indent: paragraph.indent,
+                        firstLineIndent: 0,
                         keepWithNext: false
                     )
                     height = paragraph.height
@@ -419,15 +424,16 @@ enum ContractPDFExporter {
         ctx.textMatrix = .identity
         for paragraph in page {
             top -= paragraph.spacingBefore
-            for line in paragraph.lines {
+            for (lineIndex, line) in paragraph.lines.enumerated() {
+                let lineIndent = paragraph.indent + (lineIndex == 0 ? paragraph.firstLineIndent : 0)
                 let x: CGFloat
                 switch line.alignment {
                 case .center:
-                    x = marginLeft + paragraph.indent + max(0, (contentWidth - paragraph.indent - line.width) / 2)
+                    x = marginLeft + lineIndent + max(0, (contentWidth - lineIndent - line.width) / 2)
                 case .right:
                     x = pageWidth - marginRight - line.width
                 default:
-                    x = marginLeft + paragraph.indent
+                    x = marginLeft + lineIndent
                 }
                 top -= line.height
                 ctx.textPosition = CGPoint(x: x, y: top + line.descent)
@@ -448,7 +454,7 @@ enum ContractPDFExporter {
             drawSingleLine(
                 ctx,
                 text: options.footerNote,
-                font: font(name: "PingFang SC", size: 7.5, fallback: .systemFont(ofSize: 7.5)),
+                font: font(name: "Songti SC", size: 8, fallback: .systemFont(ofSize: 8)),
                 color: NSColor(calibratedWhite: 0.62, alpha: 1),
                 x: marginLeft,
                 top: 46,
@@ -459,7 +465,7 @@ enum ContractPDFExporter {
         drawSingleLine(
             ctx,
             text: "第 \(page) 页 / 共 \(total) 页",
-            font: font(name: "PingFang SC", size: 8, fallback: .systemFont(ofSize: 8)),
+            font: font(name: "Songti SC", size: 8.5, fallback: .systemFont(ofSize: 8.5)),
             color: NSColor(calibratedWhite: 0.45, alpha: 1),
             x: marginLeft,
             top: 46,
