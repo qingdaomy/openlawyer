@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 import OpenLawyerCore
 
 struct InspectorView: View {
@@ -10,6 +11,9 @@ struct InspectorView: View {
     @State private var showEdit = false
     @State private var showRecord = false
     @State private var showAddMatter = false
+    @State private var showAddQuickAction = false
+    @State private var quickActionToDelete: QuickActionItem?
+    @State private var draggingQuickActionID: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -401,14 +405,43 @@ struct InspectorView: View {
 
             Divider().overlay(Theme.border)
 
-            VStack(alignment: .leading, spacing: 7) {
-                Text("快捷动作")
-                    .scaledMono(9)
-                    .foregroundStyle(Theme.muted)
-                quickButton("去对话", "bubble.left") { app.section = .chat }
-                quickButton("看客户", "person.2") { app.section = .clients }
-                quickButton("运行配方", "doc.text") { app.section = .knowledge }
-                quickButton("看资讯", "antenna.radiowaves.left.and.right") { app.section = .content }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("快捷动作")
+                        .scaledMono(9)
+                        .foregroundStyle(Theme.muted)
+                    Spacer()
+                    Text("\(app.quickActions.count)/\(QuickActionsStore.maxCount)")
+                        .scaledMono(8.5)
+                        .foregroundStyle(Theme.muted)
+                }
+                ForEach(app.quickActions) { action in
+                    quickActionRow(action)
+                }
+                Button {
+                    showAddQuickAction = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                            .scaledFont(size: 11, weight: .medium)
+                        Text("添加快捷动作")
+                            .scaledFont(size: 10.5)
+                    }
+                    .foregroundStyle(app.quickActions.count >= QuickActionsStore.maxCount ? Theme.muted : Theme.accent)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Theme.panel.opacity(0.55))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Theme.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(app.quickActions.count >= QuickActionsStore.maxCount ? "最多添加 10 个快捷动作" : "添加快捷动作")
             }
 
             Spacer(minLength: 0)
@@ -418,6 +451,24 @@ struct InspectorView: View {
                 .foregroundStyle(Theme.muted)
                 .lineLimit(2)
                 .textSelection(.enabled)
+        }
+        .sheet(isPresented: $showAddQuickAction) {
+            QuickActionPickerSheet()
+                .environmentObject(app)
+        }
+        .alert("删除快捷动作", isPresented: Binding(
+            get: { quickActionToDelete != nil },
+            set: { if !$0 { quickActionToDelete = nil } }
+        )) {
+            Button("取消", role: .cancel) { quickActionToDelete = nil }
+            Button("删除", role: .destructive) {
+                if let item = quickActionToDelete {
+                    app.removeQuickAction(item)
+                }
+                quickActionToDelete = nil
+            }
+        } message: {
+            Text("确认从右侧快捷动作中删除「\(quickActionToDelete?.title ?? "")」？")
         }
     }
 
@@ -434,14 +485,20 @@ struct InspectorView: View {
         }
     }
 
-    private func quickButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func quickActionRow(_ action: QuickActionItem) -> some View {
+        Button {
+            app.performQuickAction(action)
+        } label: {
             HStack(spacing: 7) {
-                Image(systemName: symbol)
+                Image(systemName: "line.3.horizontal")
+                    .scaledFont(size: 8, weight: .medium)
+                    .foregroundStyle(Theme.muted.opacity(0.55))
+                Image(systemName: action.symbol)
                     .scaledFont(size: 10)
-                Text(title)
+                Text(action.title)
                     .scaledFont(size: 11)
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
@@ -450,6 +507,27 @@ struct InspectorView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button(role: .destructive) {
+                quickActionToDelete = action
+            } label: {
+                Label("删除", systemImage: "trash")
+            }
+        }
+        .onDrag {
+            draggingQuickActionID = action.id
+            return NSItemProvider(object: action.id as NSString)
+        }
+        .onDrop(
+            of: [UTType.text],
+            delegate: QuickActionDropDelegate(
+                item: action,
+                items: $app.quickActions,
+                draggingID: $draggingQuickActionID,
+                onMove: { app.saveQuickActions() }
+            )
+        )
+        .help("点击打开 · 拖动调整顺序 · 右键删除")
     }
 }
 

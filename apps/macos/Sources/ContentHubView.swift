@@ -98,8 +98,28 @@ struct ContentHubViewContent: View {
             .padding(24)
         }
         .onAppear {
+            handleContentRequest()
             app.reloadSocialMetrics()
             app.refreshPlatformSessions()
+        }
+        .onChange(of: app.contentRequest) { _, _ in
+            handleContentRequest()
+        }
+    }
+
+    private func handleContentRequest() {
+        guard let request = app.contentRequest else { return }
+        app.contentRequest = nil
+        switch request {
+        case "multiPublish":
+            activeSheet = .multiPublish
+        case "bind:douyin":
+            activeSheet = .douyin
+        default:
+            if request.hasPrefix("bind:"),
+               let platform = PlatformTarget(rawValue: String(request.dropFirst("bind:".count))) {
+                activeSheet = .bind(platform)
+            }
         }
     }
 

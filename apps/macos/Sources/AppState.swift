@@ -136,6 +136,8 @@ final class AppState: ObservableObject {
     @Published var h5URL = ""
     @Published var h5Running = false
     @Published var wenshuBrowser: String = UserDefaults.standard.string(forKey: "openlawyer.wenshu_browser") ?? "system"
+    @Published var quickActions: [QuickActionItem] = QuickActionsStore.load()
+    @Published var contentRequest: String?
     private let webServer = LocalWebServer()
     private var mcpClient: MCPClient?
     @Published var unreadThreads: Set<String> = []
@@ -728,10 +730,81 @@ final class AppState: ObservableObject {
         section = .knowledge
     }
 
+    func openContent(_ request: String? = nil) {
+        contentRequest = request
+        section = .content
+    }
+
     func openChat(threadId: String) {
         chatThread = threadId
         section = .chat
         unreadThreads.remove(threadId)
+    }
+
+    // MARK: - Right sidebar quick actions
+
+    @discardableResult
+    func addQuickAction(_ item: QuickActionItem) -> Bool {
+        guard quickActions.count < QuickActionsStore.maxCount,
+              !quickActions.contains(where: { $0.id == item.id }) else { return false }
+        quickActions.append(item)
+        QuickActionsStore.save(quickActions)
+        return true
+    }
+
+    func removeQuickAction(_ item: QuickActionItem) {
+        quickActions.removeAll { $0.id == item.id }
+        QuickActionsStore.save(quickActions)
+    }
+
+    func saveQuickActions() {
+        quickActions = Array(quickActions.prefix(QuickActionsStore.maxCount))
+        QuickActionsStore.save(quickActions)
+    }
+
+    func performQuickAction(_ item: QuickActionItem) {
+        switch item.kind {
+        case "builtin":
+            switch item.target {
+            case "chat": openChat(threadId: "group")
+            case "clients": section = .clients
+            case "dashboard": section = .dashboard
+            case "team": section = .team
+            case "deliverables": section = .deliverables
+            default: break
+            }
+        case "knowledge":
+            openKnowledge(item.target)
+        case "content":
+            switch item.target {
+            case "topics":
+                generateTopics()
+            case "production":
+                startProduction()
+            case "video":
+                previewMedia(kind: "video")
+            case "image":
+                previewMedia(kind: "image")
+            case "multiPublish":
+                openContent("multiPublish")
+            case "refreshMetrics":
+                openContent(nil)
+                collectSocialMetrics()
+            case "refreshSessions":
+                openContent(nil)
+                refreshPlatformSessions()
+            case "overview":
+                openContent(nil)
+            default:
+                if item.target.hasPrefix("bind:") {
+                    openContent(item.target)
+                }
+            }
+        case "skill", "expert":
+            useLegalSkill(kind: item.kind, id: item.target, name: item.title)
+        default:
+            break
+        }
     }
 
     func markUnread(_ threadId: String) {
