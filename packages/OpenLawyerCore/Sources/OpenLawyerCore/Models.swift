@@ -472,10 +472,12 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var autoPublish: Bool
     public var dailyIntelLimit: Int
     public var practiceAreas: [String]?
-    /// 今日热点抓取设置：默认抖音、小红书、视频号、快手；本周/当天；默认最多 5 条，范围 1-20。
+    /// 今日热点抓取设置：按方向筛选（默认社会新闻，可多选/自定义）；本周/当天；默认最多 5 条，范围 1-20。
     public var hotTopicPlatforms: [String]?
     public var hotTopicRange: String?
     public var hotTopicLimit: Int?
+    public var hotTopicDirections: [String]?
+    public var hotTopicCustomDirections: String?
 
     public init(
         lawyerName: String = "律师",
@@ -488,7 +490,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
         practiceAreas: [String]? = nil,
         hotTopicPlatforms: [String]? = nil,
         hotTopicRange: String? = nil,
-        hotTopicLimit: Int? = nil
+        hotTopicLimit: Int? = nil,
+        hotTopicDirections: [String]? = nil,
+        hotTopicCustomDirections: String? = nil
     ) {
         self.lawyerName = lawyerName
         self.firmName = firmName
@@ -501,13 +505,31 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.hotTopicPlatforms = hotTopicPlatforms
         self.hotTopicRange = hotTopicRange
         self.hotTopicLimit = hotTopicLimit
+        self.hotTopicDirections = hotTopicDirections
+        self.hotTopicCustomDirections = hotTopicCustomDirections
     }
 
     public static let defaultHotTopicPlatforms: [String] = ["douyin", "xiaohongshu", "wechat", "kuaishou"]
+    public static let defaultHotTopicDirections: [String] = ["社会新闻"]
 
     public var effectiveHotTopicPlatforms: [String] {
         let values = hotTopicPlatforms ?? Self.defaultHotTopicPlatforms
         return values.filter { !$0.isEmpty }
+    }
+
+    public var effectiveHotTopicDirections: [String] {
+        var result: [String] = []
+        func append(_ raw: String) {
+            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, !result.contains(value) else { return }
+            result.append(value)
+        }
+        let presets = hotTopicDirections ?? Self.defaultHotTopicDirections
+        presets.forEach(append)
+        let custom = (hotTopicCustomDirections ?? "")
+            .components(separatedBy: CharacterSet(charactersIn: "，,、;；\n"))
+        custom.forEach(append)
+        return result.isEmpty ? Self.defaultHotTopicDirections : result
     }
 
     public var effectiveHotTopicRange: String {

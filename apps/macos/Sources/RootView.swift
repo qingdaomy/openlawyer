@@ -76,6 +76,7 @@ struct ContentHubView: View {
                 SettingsView()
             }
         }
+        .id(app.section)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg)
     }

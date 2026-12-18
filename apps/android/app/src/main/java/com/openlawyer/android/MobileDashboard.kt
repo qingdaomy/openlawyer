@@ -599,7 +599,7 @@ private fun TopicsCard(state: AndroidState) {
             ) { SymbolIcon("sparkles", MTheme.accent, 16.dp) }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("今日选题", color = MTheme.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text("抓取全网热点，判断哪些适合做新闻", color = MTheme.muted, fontSize = 10.5.sp)
+                Text("按 Mac 设置方向抓取热点，直接给 3 个选题", color = MTheme.muted, fontSize = 10.5.sp)
             }
             val generating = state.topicsGenerating
             Text(
@@ -655,7 +655,7 @@ private fun TopicsCard(state: AndroidState) {
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text("还没有今日选题", color = MTheme.secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Text("点右上角「生成选题」，小媒会抓取所选平台热点，判断哪些适合律师做新闻/短视频。", color = MTheme.muted, fontSize = 10.5.sp, lineHeight = 16.sp)
+                Text("点右上角「生成选题」，小媒会按 Mac 设置里的热点方向抓取当前热点，直接给 3 个选题。", color = MTheme.muted, fontSize = 10.5.sp, lineHeight = 16.sp)
             }
         } else {
             Text(

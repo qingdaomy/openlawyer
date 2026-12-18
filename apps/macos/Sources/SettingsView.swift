@@ -411,48 +411,71 @@ struct SettingsView: View {
     }
 
     private var hotTopicsCard: some View {
-        settingsCard(title: "今日热点", symbol: "flame.fill") {
+        let selectedDirections = app.settings.hotTopicDirections ?? AppSettings.defaultHotTopicDirections
+        return settingsCard(title: "今日热点", symbol: "flame.fill") {
             VStack(alignment: .leading, spacing: 12) {
-                Text("今日选题会抓取所选平台的全网热点，不限于律师行业；小媒再结合你的专业判断哪些适合做新闻或短视频。")
+                Text("按你想看的方向抓取公开热榜最热内容（不限于律师行业），小媒再结合你的执业方向直接给出 3 个选题结果，不复述筛选过程。")
                     .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)
 
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("抓取平台")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("热点方向（可多选）")
                         .scaledFont(size: 10.5, weight: .medium)
                         .foregroundStyle(Theme.secondary)
-                    HStack(spacing: 8) {
-                        ForEach(HotTopicPlatform.allCases) { platform in
-                            let selected = (app.settings.hotTopicPlatforms ?? AppSettings.defaultHotTopicPlatforms).contains(platform.rawValue)
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 104), spacing: 8, alignment: .leading)],
+                        alignment: .leading,
+                        spacing: 8
+                    ) {
+                        ForEach(HotTopicDirection.presets, id: \.self) { direction in
+                            let selected = selectedDirections.contains(direction)
                             Button {
-                                var current = Set(app.settings.hotTopicPlatforms ?? AppSettings.defaultHotTopicPlatforms)
+                                var current = Set(selectedDirections)
                                 if selected {
-                                    if current.count > 1 {
-                                        current.remove(platform.rawValue)
-                                    }
+                                    current.remove(direction)
                                 } else {
-                                    current.insert(platform.rawValue)
+                                    current.insert(direction)
                                 }
-                                app.settings.hotTopicPlatforms = HotTopicPlatform.allCases.map(\.rawValue).filter { current.contains($0) }
+                                app.settings.hotTopicDirections = HotTopicDirection.presets.filter { current.contains($0) }
                             } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                                         .scaledFont(size: 10, weight: .semibold)
-                                    Text(platform.name)
+                                    Text(direction)
                                         .scaledFont(size: 11, weight: .medium)
                                         .lineLimit(1)
                                 }
                                 .foregroundStyle(selected ? Theme.accent : Theme.secondary)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
-                                .background(Capsule().fill(selected ? Theme.accent.opacity(0.13) : Theme.panelAlt))
-                                .overlay(Capsule().stroke(selected ? Theme.accent.opacity(0.4) : Theme.border, lineWidth: 1))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(selected ? Theme.accent.opacity(0.13) : Theme.panelAlt)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .stroke(selected ? Theme.accent.opacity(0.4) : Theme.border, lineWidth: 1)
+                                )
                             }
                             .buttonStyle(.plain)
                         }
-                        Spacer()
                     }
+                    TextField(
+                        "自定义方向，用顿号或逗号分隔，例如：社会新闻、未成年人保护",
+                        text: Binding(
+                            get: { app.settings.hotTopicCustomDirections ?? "" },
+                            set: { app.settings.hotTopicCustomDirections = $0 }
+                        )
+                    )
+                    .textFieldStyle(.plain)
+                    .scaledFont(size: 11)
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.panelAlt))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
                 }
 
                 HStack(spacing: 12) {
@@ -482,7 +505,7 @@ struct SettingsView: View {
                     }
                 }
 
-                Text("默认抖音、小红书、视频号、快手，默认最多 5 条，最多可设 20 条。修改后点击页面底部「保存设置」生效。")
+                Text("默认方向「社会新闻」，默认最多 5 条，最多可设 20 条；抓取来源由系统统一聚合，不需要选择平台。修改后点击页面底部「保存设置」生效。")
                     .scaledFont(size: 9.5)
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)

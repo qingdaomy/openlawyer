@@ -367,7 +367,7 @@ struct MobileWorkbenchTopicsCard: View {
                     Text("今日选题")
                         .scaledFont(size: 15, weight: .semibold)
                         .foregroundStyle(MTheme.text)
-                    Text("抓取全网热点，判断哪些适合做新闻")
+                    Text("按设置方向抓取热点，直接给 3 个选题")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(MTheme.muted)
                 }
@@ -449,7 +449,7 @@ struct MobileWorkbenchTopicsCard: View {
                     Text("还没有今日选题")
                         .scaledFont(size: 12, weight: .medium)
                         .foregroundStyle(MTheme.secondary)
-                    Text("点右上角「生成选题」，小媒会抓取所选平台热点，判断哪些适合律师做新闻/短视频。")
+                    Text("点右上角「生成选题」，小媒会按 Mac 设置里的热点方向抓取当前热点，直接给 3 个选题。")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(MTheme.muted)
                         .lineSpacing(3)

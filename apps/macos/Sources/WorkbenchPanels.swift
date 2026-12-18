@@ -329,7 +329,7 @@ struct WorkbenchTopicsPanel: View {
                     Text("今日选题")
                         .scaledFont(size: 15, weight: .semibold)
                         .foregroundStyle(Theme.text)
-                    Text("结合当前热点与执业方向，判断哪些适合做新闻")
+                    Text("按所选方向抓取当前热点，直接给 3 个选题")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.muted)
                 }
@@ -376,7 +376,7 @@ struct WorkbenchTopicsPanel: View {
                     Text("还没有今日选题")
                         .scaledFont(size: 12.5, weight: .medium)
                         .foregroundStyle(Theme.secondary)
-                    Text("点右上角「生成选题」，小媒会抓取所选平台的热点，判断哪些适合律师做新闻/短视频，并给出 3 个候选。")
+                    Text("点右上角「生成选题」，小媒会按设置里的热点方向抓取当前最热内容，直接给 3 个选题结果。")
                         .scaledFont(size: 11)
                         .foregroundStyle(Theme.muted)
                         .lineSpacing(4)
