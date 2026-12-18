@@ -180,9 +180,29 @@ public struct HubClient: Sendable {
         return payload.results
     }
 
+    public func searchCases(query: String, limit: Int = 5) async throws -> CaseSearchResponse {
+        try await searchCases(request: CaseSearchRequest(query: query, limit: limit))
+    }
+
+    public func searchCases(request: CaseSearchRequest) async throws -> CaseSearchResponse {
+        try await post("/api/cases/search", body: request, as: CaseSearchResponse.self)
+    }
+
+    public func openCaseSearchLogin() async throws {
+        _ = try await post("/api/cases/open", body: EmptyRequest(), as: EmptyResponse.self)
+    }
+
+    public func caseArticle(url: String) async throws -> CaseArticleResponse {
+        try await post("/api/cases/article", body: CaseArticleRequest(url: url), as: CaseArticleResponse.self)
+    }
+
     public func deliverables() async throws -> [DeliverableItem] {
         let payload = try await get("/api/deliverables", as: DeliverablesPayload.self)
         return payload.items
+    }
+
+    public func deleteDeliverable(id: String) async throws {
+        _ = try await post("/api/deliverables/delete", body: IDRequest(id: id), as: EmptyResponse.self)
     }
 
     public func makePoster(title: String, subtitle: String) async throws -> DeliverableResponse {

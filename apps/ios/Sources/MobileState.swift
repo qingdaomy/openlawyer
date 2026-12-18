@@ -52,11 +52,17 @@ final class MobileState: ObservableObject {
     @Published var socialMetrics: SocialMetricsPayload?
     @Published var unreadThreads: Set<String> = []
     @Published var deliverables: [DeliverableItem] = []
+    private var deliverablesCacheLoaded = false
     @Published var chatSeed: ChatComposerSeed?
     @Published var contentDraft = ""
     @Published var topicsGenerating = false
     @Published var avatarImage: UIImage?
     @Published var openDocumentChat = false
+    @Published var caseSearchResults: [CaseSearchItem] = []
+    @Published var caseSearchLoading = false
+    @Published var caseSearchMessage = ""
+    @Published var caseSearchNeedLogin = false
+    @Published var caseSearchTotal = 0
 
     struct ChatComposerSeed: Identifiable, Equatable {
         let id = UUID()
@@ -87,6 +93,7 @@ final class MobileState: ObservableObject {
         if let data = localAvatarData(), let image = UIImage(data: data) {
             avatarImage = image
         }
+        loadDeliverablesCache()
         if !hubURL.isEmpty && !hubToken.isEmpty {
             connectHub()
         }
@@ -110,10 +117,60 @@ final class MobileState: ObservableObject {
         }
     }
 
-    func loadDeliverables() async {
+    private var deliverablesCacheURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("OpenLawyer/deliverables.json")
+    }
+
+    private func loadDeliverablesCache() {
+        guard let data = try? Data(contentsOf: deliverablesCacheURL),
+              let items = try? JSONDecoder().decode([DeliverableItem].self, from: data) else { return }
+        deliverables = items
+        deliverablesCacheLoaded = true
+    }
+
+    private func saveDeliverablesCache() {
+        guard let data = try? JSONEncoder().encode(deliverables) else { return }
+        let url = deliverablesCacheURL
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// 默认优先使用本地缓存；只有首次或强制刷新时才向 Mac 拉取。
+    func loadDeliverables(force: Bool = false) async {
+        if !force, deliverablesCacheLoaded { return }
         guard let client = hubClient else { return }
         if let items = try? await client.deliverables() {
-            await MainActor.run { deliverables = items }
+            await MainActor.run {
+                self.deliverables = items
+                self.deliverablesCacheLoaded = true
+                self.saveDeliverablesCache()
+            }
+        }
+    }
+
+    func deleteDeliverable(_ item: DeliverableItem) {
+        guard hubConnected, let client = hubClient else {
+            show(ToastText: "请先连接 Mac 后再删除")
+            return
+        }
+        Task {
+            do {
+                try await client.deleteDeliverable(id: item.id)
+                await MainActor.run {
+                    self.deliverables.removeAll { $0.id == item.id }
+                    self.saveDeliverablesCache()
+                    self.show(ToastText: "交付物已删除")
+                }
+            } catch {
+                await MainActor.run {
+                    self.show(ToastText: "删除失败：\(error.localizedDescription)")
+                }
+            }
         }
     }
 
@@ -164,7 +221,7 @@ final class MobileState: ObservableObject {
         tab = .chat
     }
 
-    /// 工作台直接生成今日选题：优先走 Mac Hub，其次使用本机已配置模型。
+    /// 工作台直接生成今日选题：统一使用 Mac 工作助理上的模型配置。
     func generateTopics() {
         guard !topicsGenerating else { return }
         topicsGenerating = true
@@ -197,16 +254,10 @@ final class MobileState: ObservableObject {
                         taskId: taskId
                     )
                     reply = response.text
-                } else if settings.isModelConfigured {
-                    let (_, text) = await orchestrator.respond(
-                        to: prompt,
-                        preferredAssistantId: contentId
-                    )
-                    reply = text
                 } else {
                     await MainActor.run {
                         self.topicsGenerating = false
-                        self.show(ToastText: "请先在设置中配置模型，或连接 Mac")
+                        self.show(ToastText: "请先连接 Mac 工作助理，移动端使用 Mac 上的模型配置")
                     }
                     return
                 }
@@ -346,6 +397,90 @@ final class MobileState: ObservableObject {
         }
     }
 
+    func searchCases(query: String, limit: Int = 8) async -> Bool {
+        await searchCases(request: CaseSearchRequest(query: query, limit: limit))
+    }
+
+    func searchCases(request: CaseSearchRequest) async -> Bool {
+        await MainActor.run {
+            caseSearchLoading = true
+            caseSearchNeedLogin = false
+            caseSearchMessage = ""
+            caseSearchResults = []
+            caseSearchTotal = 0
+        }
+        guard let client = hubClient else {
+            await MainActor.run {
+                caseSearchLoading = false
+                caseSearchMessage = "请先在「我的 → 设置 → 连接 Mac」连接 Mac 工作助理"
+            }
+            return false
+        }
+        do {
+            let response = try await client.searchCases(request: request)
+            await MainActor.run {
+                caseSearchLoading = false
+                caseSearchResults = response.items
+                caseSearchTotal = response.count
+                caseSearchNeedLogin = response.needLogin
+                if !response.ok || response.items.isEmpty {
+                    caseSearchMessage = response.message.isEmpty ? (response.ok ? "未检索到相关文书" : "案例检索失败") : response.message
+                } else {
+                    caseSearchMessage = ""
+                }
+            }
+            return response.ok || response.needLogin
+        } catch {
+            await MainActor.run {
+                caseSearchLoading = false
+                caseSearchMessage = "案例检索失败：\(error.localizedDescription)"
+            }
+            return false
+        }
+    }
+
+    func fetchCaseArticle(url: String) async -> CaseArticleResponse {
+        guard let client = hubClient else {
+            return CaseArticleResponse(ok: false, message: "请先在「我的 → 设置 → 连接 Mac」连接 Mac 工作助理")
+        }
+        do {
+            return try await client.caseArticle(url: url)
+        } catch {
+            return CaseArticleResponse(ok: false, message: "原文加载失败：\(error.localizedDescription)")
+        }
+    }
+
+    func openCaseSearchLogin() {
+        guard let client = hubClient else {
+            show(ToastText: "请先连接 Mac 工作助理")
+            return
+        }
+        Task {
+            do {
+                try await client.openCaseSearchLogin()
+                await MainActor.run {
+                    self.show(ToastText: "已让 Mac 打开中国裁判文书网登录窗口，请完成登录后重试")
+                }
+            } catch {
+                await MainActor.run {
+                    self.show(ToastText: "打开登录失败：\(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    func analyzeCasesWithDocument(query: String, items: [CaseSearchItem]) {
+        guard !items.isEmpty else { return }
+        let document = assistants.first { $0.roleKey == "document" }
+        let thread = document?.id ?? "document"
+        chatThread = thread
+        unreadThreads.remove(thread)
+        selectedAssistantID = document?.id
+        openDocumentChat = true
+        tab = .chat
+        send(CaseSearchPrompt.analysisPrompt(query: query, items: items))
+    }
+
     func send(_ text: String, imageData: Data? = nil, contactId: String? = nil, taskId explicitTaskId: String? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || imageData != nil else { return }
@@ -409,6 +544,9 @@ final class MobileState: ObservableObject {
                         }
                         self.endTask(taskId)
                     }
+                    if response.text.contains("已完成") || response.text.contains("已上线") || response.text.contains("已生成") {
+                        await loadDeliverables(force: true)
+                    }
                 } catch {
                     await MainActor.run {
                         self.endTask(taskId)
@@ -427,38 +565,18 @@ final class MobileState: ObservableObject {
             return
         }
 
+        // 移动端不单独配置模型，所有模型调用统一走 Mac 工作助理 Hub。
         try? store.appendMessage(userMessage)
-
-        Task {
-            let history = ChatTaskResolver.history(
-                for: taskId,
-                in: self.messages.filter { $0.threadId == thread },
-                excludingMessageId: messageId
-            )
-            let skillContext = skillUse.flatMap {
-                LegalSkillLibrary.promptContext(kind: $0.kind, id: $0.id)
-            }
-            let (assistant, reply) = await orchestrator.respond(
-                to: skillUse?.promptText ?? prompt,
-                history: history,
-                imageBase64: base64,
-                mimeType: mime,
-                preferredAssistantId: skillUse != nil ? "document" : (thread == "group" ? nil : thread),
-                skillContext: skillContext
-            )
-            let message = ChatMessage(
-                role: "assistant",
-                assistantId: assistant.id,
-                text: reply,
-                threadId: thread,
-                taskId: taskId
-            )
-            await MainActor.run {
-                self.appendUnique(message)
-                try? self.store.appendMessage(message)
-                self.endTask(taskId)
-            }
-        }
+        let notice = ChatMessage(
+            role: "assistant",
+            assistantId: "chief",
+            text: "未连接 Mac 工作助理。移动端不单独配置模型，请先在「我的 → 设置 → 连接 Mac」完成连接。",
+            threadId: thread,
+            taskId: taskId
+        )
+        appendUnique(notice)
+        try? store.appendMessage(notice)
+        endTask(taskId)
     }
 
     func decide(_ approval: Approval, status: String) {
@@ -759,7 +877,7 @@ final class MobileState: ObservableObject {
                 self.startPolling()
                 await self.loadContracts()
                 await self.loadMetrics()
-                await self.loadDeliverables()
+                await self.loadDeliverables(force: true)
                 await self.loadAvatarFromHub()
                 self.show(ToastText: "已连接 Mac")
             } catch {

@@ -392,10 +392,15 @@ private fun QuickEntriesRow(state: AndroidState) {
     data class QuickEntry(val title: String, val symbol: String, val tint: Color, val action: () -> Unit)
     val entries = listOf(
         QuickEntry("问助理", "bubble.left.and.bubble.right.fill", MTheme.accent) { state.openChat("group") },
-        QuickEntry("客户", "person.2.fill", MTheme.green) { state.selectTab(MobileTab.CLIENTS) },
+        QuickEntry("客户与事项", "person.crop.rectangle.stack.fill", MTheme.green) { state.selectTab(MobileTab.CLIENTS) },
         QuickEntry("日历", "calendar", MTheme.teal) { state.push(Route.Calendar) },
-        QuickEntry("交付物", "square.stack.3d.up.fill", MTheme.purple) { state.push(Route.Deliverables) },
-        QuickEntry("合同", "signature", MTheme.amber) { state.push(Route.Contracts) },
+        QuickEntry("知识中心", "books.vertical.fill", MTheme.purple) { state.push(Route.Knowledge()) },
+        QuickEntry("内容发布", "play.rectangle.fill", MTheme.amber) {
+            val contentId = state.assistants.firstOrNull { it.roleKey == "content" }?.id ?: "content"
+            state.selectedAssistantID = contentId
+            state.openChat(contentId)
+        },
+        QuickEntry("交付物", "square.stack.3d.up.fill", MTheme.red) { state.push(Route.Deliverables) },
     )
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -822,6 +827,24 @@ private fun KnowledgeSearchCard(state: AndroidState) {
                 KnowledgeStatTile("合同", "${state.contractTemplates.size}", "signature", MTheme.amber, Modifier.weight(1f)) {
                     state.push(Route.Contracts)
                 }
+            }
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(MTheme.panelAlt.copy(alpha = 0.72f))
+                    .border(1.dp, MTheme.border.copy(alpha = 0.75f), RoundedCornerShape(9.dp))
+                    .clickable { state.push(Route.Knowledge(mode = "cases")) }
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Box(
+                    Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(MTheme.amber.copy(alpha = 0.13f)),
+                    contentAlignment = Alignment.Center
+                ) { SymbolIcon("building.columns.fill", MTheme.amber, 14.dp) }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text("裁判文书网案例检索", color = MTheme.text, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                    Text("多选案例交给小文分析", color = MTheme.muted, fontSize = 9.5.sp)
+                }
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MTheme.muted, modifier = Modifier.size(12.dp))
             }
         } else {
             if (!hasLocalMatches) {

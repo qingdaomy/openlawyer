@@ -1,11 +1,149 @@
 import Foundation
 
+public struct OrchestratorReply: Sendable {
+    public let assistant: Assistant
+    public let text: String
+    public let caseSearchUsed: Bool
+    public let caseSearchItems: [CaseSearchItem]
+    public let caseSearchQueries: [String]
+
+    public init(
+        assistant: Assistant,
+        text: String,
+        caseSearchUsed: Bool = false,
+        caseSearchItems: [CaseSearchItem] = [],
+        caseSearchQueries: [String] = []
+    ) {
+        self.assistant = assistant
+        self.text = text
+        self.caseSearchUsed = caseSearchUsed
+        self.caseSearchItems = caseSearchItems
+        self.caseSearchQueries = caseSearchQueries
+    }
+}
+
 public final class Orchestrator {
     private let store: Store
     private let llm = LLMClient()
+    /// 对话中按需调用中国裁判文书网检索（由宿主 App 注入，使用律师本人登录会话）。
+    public var caseSearchHandler: ((CaseSearchRequest) async -> CaseSearchResponse)?
+
+    private struct CaseSearchRun {
+        let text: String
+        let used: Bool
+        let items: [CaseSearchItem]
+        let queries: [String]
+    }
 
     public init(store: Store) {
         self.store = store
+    }
+
+    private func describeSearch(_ request: CaseSearchRequest) -> String {
+        var parts: [String] = []
+        if !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append(request.query) }
+        if let cause = request.cause, !cause.isEmpty { parts.append("案由：\(cause)") }
+        if let court = request.courtName, !court.isEmpty { parts.append("法院：\(court)") }
+        if let province = request.province, !province.isEmpty { parts.append(province) }
+        if let city = request.city, !city.isEmpty { parts.append(city) }
+        if let from = request.dateFrom, !from.isEmpty { parts.append("\(from) 起") }
+        if let to = request.dateTo, !to.isEmpty { parts.append("至 \(to)") }
+        if let no = request.caseNo, !no.isEmpty { parts.append("案号：\(no)") }
+        return parts.isEmpty ? "高级检索" : parts.joined(separator: " · ")
+    }
+
+    /// 对话 -> 模型识别检索目的 -> 调用裁判文书网 -> 结果回传模型 -> 模型总结 -> 返回律师。
+    /// 支持模型在一轮回复中提出多组检索（如正面/反面、多个地区），最多执行 3 组检索。
+    private func completeWithCaseSearch(
+        settings: AppSettings,
+        system: String,
+        user: String,
+        imageBase64: String?,
+        mimeType: String,
+        temperature: Double
+    ) async throws -> CaseSearchRun {
+        let maxSearches = 3
+        var totalSearches = 0
+        var used = false
+        var items: [CaseSearchItem] = []
+        var seen = Set<String>()
+        var queries: [String] = []
+        var contextNotes: [String] = []
+
+        while true {
+            let allowTool = totalSearches < maxSearches
+            let systemText = allowTool
+                ? system + "\n\n" + CaseSearchTool.instruction
+                : system + "\n\n已获得本轮裁判文书网检索结果。请直接基于检索结果回答律师最初的问题，不要再输出 CASE_SEARCH。"
+            let userText = ([user] + contextNotes).joined(separator: "\n\n")
+            let raw = try await llm.complete(
+                settings: settings,
+                system: systemText,
+                user: userText,
+                imageBase64: imageBase64,
+                mimeType: mimeType,
+                temperature: temperature
+            )
+            guard allowTool, let directives = CaseSearchTool.parseAll(from: raw), !directives.requests.isEmpty else {
+                if allowTool, raw.uppercased().contains("CASE_SEARCH") {
+                    return CaseSearchRun(
+                        text: "需要检索中国裁判文书网，但检索条件未能解析。请补充案由、地区、时间或关键词后重试。",
+                        used: used,
+                        items: items,
+                        queries: queries
+                    )
+                }
+                let finalText = allowTool ? raw : CaseSearchTool.stripDirectives(from: raw)
+                return CaseSearchRun(
+                    text: finalText.isEmpty ? raw : finalText,
+                    used: used,
+                    items: items,
+                    queries: queries
+                )
+            }
+            guard let handler = caseSearchHandler else {
+                let note = directives.remainder.isEmpty ? "" : directives.remainder + "\n\n"
+                return CaseSearchRun(
+                    text: note + "需要检索中国裁判文书网，但当前未配置裁判文书网检索。",
+                    used: true,
+                    items: [],
+                    queries: []
+                )
+            }
+            used = true
+            if !directives.remainder.isEmpty {
+                contextNotes.append("初步说明（仅供参考，需结合真实检索结果修正）：\n\(directives.remainder)")
+            }
+            let remaining = maxSearches - totalSearches
+            let requests = Array(directives.requests.prefix(remaining))
+            var roundBlocks: [String] = []
+            for (index, request) in requests.enumerated() {
+                totalSearches += 1
+                let label = describeSearch(request)
+                queries.append(label)
+                let result = await handler(request)
+                for item in result.items where seen.insert(item.id).inserted {
+                    items.append(item)
+                }
+                roundBlocks.append("""
+                第 \(index + 1) 组检索
+                检索条件：\(label)
+                检索结果：
+                \(result.promptContext(limit: request.limit ?? 10))
+                """)
+            }
+            contextNotes.append("""
+            【已执行中国裁判文书网检索】
+            \(roundBlocks.joined(separator: "\n\n"))
+
+            请结合上述真实检索结果，直接回答律师最初的问题，并遵守：
+            1. 只能依据实际返回的文书信息分析，标明案号、法院、裁判日期；
+            2. 不得编造未返回的案号、当事人、案例或裁判观点；
+            3. 裁判理由摘要不足时明确标注“需打开原文核对”，提示可在 OpenLawyer 中打开原文；
+            4. 检索结果为 0 条或需要登录时如实说明，不要用记忆补充案例；
+            5. 若确有必要补充检索（例如未命中、需要扩大范围或排查相反判例），可继续输出 CASE_SEARCH；否则直接回答，答案面向律师，不要提“大模型/提示词”。
+            """)
+        }
     }
 
     // MARK: - Routing
@@ -17,17 +155,19 @@ public final class Orchestrator {
             find("chief") ?? Assistant(id: "chief", roleKey: "chief", name: "小律",
                                        symbol: "sparkles", tagline: "接指令 · 分派 · 汇总")
         }
-
+        if contains(text, ["案例", "判例", "裁判文书", "类案", "量刑", "裁判口径", "判决"]) {
+            return find("document") ?? fallback()
+        }
         if contains(text, ["选题", "文案", "视频", "抖音", "小红书", "视频号", "快手", "多平台", "发布", "评论", "内容", "成片", "热点", "讲", "降薪", "调岗", "短视频"]) {
             return find("content") ?? fallback()
         }
-        if contains(text, ["资讯", "新闻", "案例", "新规", "法规", "行业", "判决"]) {
+        if contains(text, ["资讯", "新闻", "新规", "法规", "行业"]) {
             return find("intel") ?? fallback()
         }
         if contains(text, ["客户", "联系人", "名片", "跟进", "线索", "交付", "扫码", "方案", "演示", "报价"]) {
             return find("client") ?? fallback()
         }
-        if contains(text, ["文书", "合同", "律师函", "意见书", "答辩", "起草", "审查", "范本", "配方", "法条", "条款", "法律依据", "司法解释"]) {
+        if contains(text, ["文书", "合同", "律师函", "意见书", "答辩", "起草", "审查", "范本", "配方", "法条", "条款", "法律依据", "司法解释", "起诉状", "辩护词", "证据"]) {
             return find("document") ?? fallback()
         }
         if contains(text, ["日程", "预约", "日历", "期限", "开庭", "面谈", "开会", "安排时间"]) {
@@ -50,19 +190,39 @@ public final class Orchestrator {
         preferredAssistantId: String? = nil,
         skillContext: String? = nil
     ) async -> (Assistant, String) {
+        let reply = await respondDetailed(
+            to: text,
+            history: history,
+            imageBase64: imageBase64,
+            mimeType: mimeType,
+            preferredAssistantId: preferredAssistantId,
+            skillContext: skillContext
+        )
+        return (reply.assistant, reply.text)
+    }
+
+    public func respondDetailed(
+        to text: String,
+        history: [ChatMessage] = [],
+        imageBase64: String? = nil,
+        mimeType: String = "image/jpeg",
+        preferredAssistantId: String? = nil,
+        skillContext: String? = nil
+    ) async -> OrchestratorReply {
         let fallback = assistant(for: text)
+        let allAssistants = (try? store.assistants()) ?? []
+        let documentAssistant = allAssistants.first { $0.roleKey == "document" }
         let settings = (try? store.loadSettings()) ?? .default
         let skillBlock: String = {
             guard let skillContext, !skillContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
             return "\n\n" + skillContext
         }()
         guard settings.isModelConfigured else {
-            return (fallback, modelError(nil))
+            return OrchestratorReply(assistant: fallback, text: modelError(nil))
         }
 
         if let recipe = parseContractRecipe(text) {
-            let document = (try? store.assistants())?.first { $0.roleKey == "document" }
-                ?? Assistant(id: "document", roleKey: "document", name: "小文",
+            let document = documentAssistant ?? Assistant(id: "document", roleKey: "document", name: "小文",
                              symbol: "doc.text.fill", tagline: "风格 · 配方 · 出稿 · 校验")
             do {
                 let reply = try await llm.complete(
@@ -84,9 +244,12 @@ public final class Orchestrator {
                     """,
                     temperature: 0.25
                 )
-                return (document, finalizeReply(reply, for: document, lawyerName: settings.lawyerName))
+                return OrchestratorReply(
+                    assistant: document,
+                    text: finalizeReply(reply, for: document, lawyerName: settings.lawyerName)
+                )
             } catch {
-                return (document, modelError(error.localizedDescription))
+                return OrchestratorReply(assistant: document, text: modelError(error.localizedDescription))
             }
         }
 
@@ -106,9 +269,9 @@ public final class Orchestrator {
         """
 
         if let preferredAssistantId,
-           let preferred = (try? store.assistants())?.first(where: { $0.id == preferredAssistantId || $0.roleKey == preferredAssistantId }) {
+           let preferred = allAssistants.first(where: { $0.id == preferredAssistantId || $0.roleKey == preferredAssistantId }) {
             do {
-                let reply = try await llm.complete(
+                let run = try await completeWithCaseSearch(
                     settings: settings,
                     system: systemPrompt(for: preferred, snapshot: snapshot) + skillBlock,
                     user: user,
@@ -116,14 +279,21 @@ public final class Orchestrator {
                     mimeType: mimeType,
                     temperature: 0.4
                 )
-                return (preferred, finalizeReply(reply, for: preferred, lawyerName: settings.lawyerName))
+                let assistant = (run.used ? (documentAssistant ?? preferred) : preferred)
+                return OrchestratorReply(
+                    assistant: assistant,
+                    text: finalizeReply(run.text, for: assistant, lawyerName: settings.lawyerName),
+                    caseSearchUsed: run.used,
+                    caseSearchItems: run.items,
+                    caseSearchQueries: run.queries
+                )
             } catch {
-                return (preferred, modelError(error.localizedDescription))
+                return OrchestratorReply(assistant: preferred, text: modelError(error.localizedDescription))
             }
         }
 
         do {
-            let raw = try await llm.complete(
+            let run = try await completeWithCaseSearch(
                 settings: settings,
                 system: routerPrompt(settings, snapshot: snapshot) + skillBlock,
                 user: user,
@@ -131,27 +301,35 @@ public final class Orchestrator {
                 mimeType: mimeType,
                 temperature: 0.4
             )
-            let parsed = parseRoute(raw, fallback: fallback)
-            let all = (try? store.assistants()) ?? []
-            let assistant = all.first { $0.roleKey == parsed.roleKey } ?? fallback
-            if let action = parsed.action,
+            let parsed = parseRoute(run.text, fallback: fallback)
+            let assistant = run.used
+                ? (documentAssistant ?? allAssistants.first { $0.roleKey == parsed.roleKey } ?? fallback)
+                : (allAssistants.first { $0.roleKey == parsed.roleKey } ?? fallback)
+            if !run.used,
+               let action = parsed.action,
                let command = parsed.command,
                !command.isEmpty,
                action != "none" {
                 if let outcome = WorkbenchActions.handle(text: command, store: store) {
-                    let actionAssistant = all.first { $0.roleKey == outcome.assistantId } ?? assistant
-                    return (actionAssistant, outcome.reply)
+                    let actionAssistant = allAssistants.first { $0.roleKey == outcome.assistantId } ?? assistant
+                    return OrchestratorReply(assistant: actionAssistant, text: outcome.reply)
                 }
                 if parsed.reply.isEmpty {
-                    return (assistant, "这项操作还缺少关键信息，能再补充一下客户、时间或具体内容吗？")
+                    return OrchestratorReply(assistant: assistant, text: "这项操作还缺少关键信息，能再补充一下客户、时间或具体内容吗？")
                 }
             }
             let replyText = parsed.reply.isEmpty
                 ? "我没太确定，能再具体说一下需求吗？"
                 : parsed.reply
-            return (assistant, finalizeReply(replyText, for: assistant, lawyerName: settings.lawyerName))
+            return OrchestratorReply(
+                assistant: assistant,
+                text: finalizeReply(replyText, for: assistant, lawyerName: settings.lawyerName),
+                caseSearchUsed: run.used,
+                caseSearchItems: run.items,
+                caseSearchQueries: run.queries
+            )
         } catch {
-            return (fallback, modelError(error.localizedDescription))
+            return OrchestratorReply(assistant: fallback, text: modelError(error.localizedDescription))
         }
     }
 
@@ -354,12 +532,16 @@ public final class Orchestrator {
         - 信息不全（没说是哪位客户、没有日期/时间、事项不明）时不要猜，不要输出 ACTION，
           用一句话简短追问缺失信息；也不要编造日期、客户或案件。
         - 普通咨询、闲聊、写文案、法律分析、方案讨论一律 ACTION:none。
+        - 当律师要求“在裁判文书网查案例/找判例/类似判决/某地近两年裁判口径/量刑参考”或需要案例印证观点时，
+          ROLE 必须选 document，回复阶段系统会提供 CASE_SEARCH 检索工具；不要凭空编造案例。
+        - 各类案件咨询、证据分析、起诉状/答辩状/辩护词起草、类案印证，优先归 document。
         - 一句话包含多个意图时，用 chief 先拆解成 2-4 步并只执行第一步或追问确认，不要擅自批量落库。
         - 选题、文案、视频、成片、发布、评论、抖音、视频号、小红书、快手、多平台 → content
         - 客户、名片、线索、跟进、交付、回访、客户方案、报价、演示 → client
         - 文书、合同、律师函、意见书、起草、审查、范本、配方、法条、法律依据 → document
         - 日程、预约、开庭、面谈、期限、开会 → schedule
-        - 新闻、新规、案例、热点、行业 → intel
+        - 新闻、新规、热点、行业资讯 → intel
+        - 案例检索、类案、判例、裁判文书网、类似判决、裁判口径、量刑参考、找案例印证观点 → document
         - 其他 → chief
 
         输出风格：
@@ -483,7 +665,7 @@ public final class Orchestrator {
         case "client":
             role = "你负责客户名片、线索跟进、客户方案、交付与回访。客户方案要围绕客户业务写清服务目标、服务内容、交付物、响应机制和报价，不得承诺结果。所有对外发送的动作都必须先生成草稿并等待律师确认。"
         case "document":
-            role = "你负责法律文书起草、合同审查、法条检索与引文核验。合同任务必须先明确客户；禁止虚构法条，禁止承诺结果，结论必须区分确定、存在争议、需进一步核实。"
+            role = "你负责法律文书起草、合同审查、法条检索、案例分析与引文核验。合同任务必须先明确客户；禁止虚构法条、案号、案例或裁判观点；分析裁判文书时只能依据对话中实际检索到的文书信息，标明案号、法院、日期与原文链接，摘要不足时明确提示需打开原文核对；结论必须区分确定、存在争议、需进一步核实。"
         case "schedule":
             role = "你负责日历、预约、期限与每日安排。输出要简洁，直接给时间与动作。"
         case "intel":

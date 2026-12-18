@@ -85,6 +85,27 @@ enum Toolbox {
             try? manager.removeItem(at: to)
             try? manager.copyItem(at: from, to: to)
         }
+        // 同步裁判文书网浏览器检索脚本
+        if let publisherSource = repoTools?.appendingPathComponent("publisher", isDirectory: true) {
+            let scriptName = "wenshu-case.mjs"
+            let from = publisherSource.appendingPathComponent(scriptName)
+            let targetDir = supportRoot.appendingPathComponent("publisher", isDirectory: true)
+            let to = targetDir.appendingPathComponent(scriptName)
+            if manager.fileExists(atPath: from.path) {
+                let differs: Bool
+                if let fromData = try? Data(contentsOf: from),
+                   let toData = try? Data(contentsOf: to) {
+                    differs = fromData != toData
+                } else {
+                    differs = true
+                }
+                if differs {
+                    try? manager.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                    try? manager.removeItem(at: to)
+                    try? manager.copyItem(at: from, to: to)
+                }
+            }
+        }
     }
 
     /// Resolves a helper path, preferring the installed copy.

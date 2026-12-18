@@ -170,9 +170,33 @@ object HubApi {
         array(root, "results").map { parseLegalSearchResult(it) }
     }
 
+    suspend fun searchCases(baseUrl: String, token: String, query: String, limit: Int = 8): CaseSearchResponse =
+        searchCases(baseUrl, token, CaseSearchRequest(query = query, limit = limit))
+
+    suspend fun searchCases(baseUrl: String, token: String, body: CaseSearchRequest): CaseSearchResponse = withContext(Dispatchers.IO) {
+        val payload = body.toJson().toString()
+        parseCaseSearchResponse(JSONObject(request(baseUrl, token, "/api/cases/search", "POST", payload)))
+    }
+
+    suspend fun openCaseSearchLogin(baseUrl: String, token: String) = withContext(Dispatchers.IO) {
+        request(baseUrl, token, "/api/cases/open", "POST", "{}")
+        Unit
+    }
+
+    suspend fun caseArticle(baseUrl: String, token: String, url: String): CaseArticleResponse = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("url", url).toString()
+        parseCaseArticleResponse(JSONObject(request(baseUrl, token, "/api/cases/article", "POST", payload)))
+    }
+
     suspend fun deliverables(baseUrl: String, token: String): List<DeliverableItem> = withContext(Dispatchers.IO) {
         val root = JSONObject(request(baseUrl, token, "/api/deliverables", "GET", null))
         array(root, "items").map { parseDeliverable(it) }
+    }
+
+    suspend fun deleteDeliverable(baseUrl: String, token: String, id: String) = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("id", id).toString()
+        request(baseUrl, token, "/api/deliverables/delete", "POST", payload)
+        Unit
     }
 
     suspend fun socialMetrics(baseUrl: String, token: String): SocialMetricsPayload = withContext(Dispatchers.IO) {

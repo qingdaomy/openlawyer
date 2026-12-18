@@ -64,6 +64,62 @@ struct WorkbenchQuickEntry: View {
     }
 }
 
+struct WorkbenchAgentEntry: View {
+    let assistant: Assistant
+    let unread: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    private var roleTitle: String {
+        switch assistant.roleKey {
+        case "chief": return "总控"
+        case "content": return "内容"
+        case "client": return "客户"
+        case "document": return "文书"
+        case "schedule": return "日程"
+        case "intel": return "资讯"
+        default: return assistant.tagline
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                AssistantAvatar(assistant: assistant, size: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(assistant.name)
+                            .scaledFont(size: 12, weight: .medium)
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                        if unread {
+                            Circle().fill(Theme.red).frame(width: 5, height: 5)
+                        }
+                    }
+                    Text(roleTitle)
+                        .scaledMono(8.5)
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(hovering ? Theme.panelAlt : Theme.panel)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .stroke(hovering ? Theme.accent.opacity(0.35) : Theme.border, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
 private func shortCount(_ value: Int) -> String {
     if value >= 10_000 {
         return String(format: "%.1f万", Double(value) / 10_000)
@@ -620,6 +676,40 @@ struct WorkbenchKnowledgeSearchPanel: View {
                 }
             }
             knowledgeStats
+
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Theme.teal.opacity(0.12))
+                    Image(systemName: "building.columns.fill")
+                        .scaledFont(size: 13, weight: .semibold)
+                        .foregroundStyle(Theme.teal)
+                }
+                .frame(width: 34, height: 34)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("在线案例检索")
+                        .scaledFont(size: 12.5, weight: .semibold)
+                        .foregroundStyle(Theme.text)
+                    Text("在群聊输入「检索类案：关键词」；登录入口在设置 → 案例检索")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.muted)
+                        .lineSpacing(2)
+                }
+                Spacer(minLength: 8)
+                Button("进入案例检索") { app.openKnowledge("cases") }
+                    .buttonStyle(GhostButtonStyle())
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Theme.panelAlt.opacity(0.68))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Theme.border.opacity(0.8), lineWidth: 1)
+            )
         }
     }
 

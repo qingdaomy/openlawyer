@@ -163,6 +163,9 @@ final class AppState: ObservableObject {
 
         store = loadedStore
         orchestrator = Orchestrator(store: loadedStore)
+        orchestrator.caseSearchHandler = { request in
+            await Self.searchWenshu(request: request)
+        }
         dbPath = path
         contractTemplates = ContractTemplateLibrary.all()
         reload()
@@ -538,6 +541,20 @@ final class AppState: ObservableObject {
             }
         }
 
+        HubServer.shared.caseSearchHandler = { request in
+            await Self.searchWenshu(request: request)
+        }
+
+        HubServer.shared.caseArticleHandler = { url in
+            await Self.fetchWenshuArticle(url: url)
+        }
+
+        HubServer.shared.caseLoginHandler = {
+            DispatchQueue.main.async {
+                self.openWenshuLogin()
+            }
+        }
+
         HubServer.shared.contractPDFHandler = { request in
             ContractPDFExporter.data(ContractPDFExporter.Options(
                 title: request.title,
@@ -824,6 +841,10 @@ final class AppState: ObservableObject {
             return
         }
 
+        if handleCaseSearchIntent(trimmed, thread: thread, taskId: taskId) {
+            return
+        }
+
         if let outcome = WorkbenchActions.handle(
             text: trimmed,
             store: store,
@@ -855,7 +876,7 @@ final class AppState: ObservableObject {
                 in: self.messages.filter { $0.threadId == thread },
                 excludingMessageId: userMessageId
             )
-            let (assistant, reply) = await orchestrator.respond(
+            let result = await orchestrator.respondDetailed(
                 to: prompt,
                 history: history,
                 imageBase64: base64,
@@ -863,16 +884,20 @@ final class AppState: ObservableObject {
                 preferredAssistantId: preferred,
                 skillContext: self.skillDirective(for: taskId)
             )
+            let quickReplies: [String]? = result.caseSearchUsed
+                ? (result.caseSearchItems.isEmpty ? ["再检索一次"] : ["分析这些案例", "提炼裁判规则", "排查不利判例", "再检索一次"])
+                : nil
             let replyMessage = ChatMessage(
                 role: "assistant",
-                assistantId: assistant.id,
-                text: reply,
+                assistantId: result.assistant.id,
+                text: result.text,
                 threadId: thread,
-                taskId: taskId
+                taskId: taskId,
+                quickReplies: quickReplies
             )
             self.appendAssistantMessage(replyMessage)
             self.endTask(taskId)
-            self.selectedAssistantID = assistant.id
+            self.selectedAssistantID = result.assistant.id
         }
     }
 
@@ -889,22 +914,26 @@ final class AppState: ObservableObject {
                 in: self.messages.filter { $0.threadId == thread },
                 excludingMessageId: excludingMessageId
             )
-            let (assistant, reply) = await orchestrator.respond(
+            let result = await orchestrator.respondDetailed(
                 to: invocation.promptText,
                 history: history,
                 preferredAssistantId: preferred,
                 skillContext: LegalSkillLibrary.promptContext(kind: invocation.kind, id: invocation.id)
             )
+            let quickReplies: [String]? = result.caseSearchUsed
+                ? (result.caseSearchItems.isEmpty ? ["再检索一次"] : ["分析这些案例", "提炼裁判规则", "排查不利判例", "再检索一次"])
+                : nil
             let replyMessage = ChatMessage(
                 role: "assistant",
-                assistantId: assistant.id,
-                text: reply,
+                assistantId: result.assistant.id,
+                text: result.text,
                 threadId: thread,
-                taskId: taskId
+                taskId: taskId,
+                quickReplies: quickReplies
             )
             self.appendAssistantMessage(replyMessage)
             self.endTask(taskId)
-            self.selectedAssistantID = assistant.id
+            self.selectedAssistantID = result.assistant.id
         }
     }
 
@@ -947,6 +976,147 @@ final class AppState: ObservableObject {
             }
             return URL(fileURLWithPath: path)
         }.value
+    }
+
+    private func describeCaseSearch(_ request: CaseSearchRequest) -> String {
+        var parts: [String] = []
+        if !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append(request.query) }
+        if let cause = request.cause, !cause.isEmpty { parts.append("案由：\(cause)") }
+        if let province = request.province, !province.isEmpty { parts.append(province) }
+        if let city = request.city, !city.isEmpty { parts.append(city) }
+        if let court = request.courtName, !court.isEmpty { parts.append("法院：\(court)") }
+        if let from = request.dateFrom, !from.isEmpty { parts.append("\(from) 起") }
+        if let to = request.dateTo, !to.isEmpty { parts.append("至 \(to)") }
+        return parts.isEmpty ? "高级检索" : parts.joined(separator: " · ")
+    }
+
+    private func handleCaseSearchIntent(_ text: String, thread: String, taskId: String) -> Bool {
+        guard let request = CaseSearchIntent.extractRequest(from: text, limit: 50) else { return false }
+        let label = describeCaseSearch(request)
+        guard !label.isEmpty else {
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "document",
+                text: "你想检索什么案例？请给出关键词、案由或案号。",
+                threadId: thread,
+                taskId: taskId,
+                quickReplies: []
+            ))
+            endTask(taskId)
+            return true
+        }
+        appendAssistantMessage(ChatMessage(
+            role: "assistant",
+            assistantId: "document",
+            text: "正在通过你的中国裁判文书网登录会话检索「\(label)」…",
+            threadId: thread,
+            taskId: taskId,
+            quickReplies: []
+        ))
+        Task {
+            let result = await Self.searchWenshu(request: request)
+            await MainActor.run {
+                self.appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "document",
+                    text: result.formattedReply(),
+                    threadId: thread,
+                    taskId: taskId,
+                    quickReplies: result.items.isEmpty ? ["再检索一次"] : ["分析这些案例", "提炼裁判规则", "排查不利判例", "再检索一次"]
+                ))
+                self.endTask(taskId)
+                self.selectedAssistantID = "document"
+                if result.needLogin {
+                    self.showToast("请先在 设置 → 案例检索 完成裁判文书网登录")
+                }
+            }
+        }
+        return true
+    }
+
+    func searchCasesOnline(query: String, limit: Int = 8) async -> CaseSearchResponse {
+        await Self.searchWenshu(request: CaseSearchRequest(query: query, limit: limit))
+    }
+
+    func searchCasesOnline(_ request: CaseSearchRequest) async -> CaseSearchResponse {
+        await Self.searchWenshu(request: request)
+    }
+
+    func fetchCaseArticle(url: String) async -> CaseArticleResponse {
+        await Self.fetchWenshuArticle(url: url)
+    }
+
+    func analyzeCasesWithDocument(query: String, items: [CaseSearchItem]) {
+        guard !items.isEmpty else { return }
+        let document = assistants.first { $0.roleKey == "document" }
+        let thread = document?.id ?? "document"
+        selectedAssistantID = document?.id
+        section = .chat
+        chatThread = thread
+        unreadThreads.remove(thread)
+        let prompt = CaseSearchPrompt.analysisPrompt(query: query, items: items)
+        send(prompt, imageData: nil, thread: thread, echoUserMessage: true)
+    }
+
+    nonisolated private static func searchWenshu(request: CaseSearchRequest) async -> CaseSearchResponse {
+        let script = Toolbox.path("publisher/wenshu-case.mjs")
+            ?? FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Desktop/OpenLawyer/tools/publisher/wenshu-case.mjs").path
+        guard FileManager.default.fileExists(atPath: script) else {
+            return CaseSearchResponse(ok: false, message: "裁判文书网检索脚本未安装")
+        }
+        guard let data = try? JSONEncoder().encode(request),
+              let json = String(data: data, encoding: .utf8) else {
+            return CaseSearchResponse(ok: false, message: "检索条件格式错误")
+        }
+        let result = await Task.detached(priority: .userInitiated) {
+            runNodeCapture(script: script, arguments: ["--params", json])
+        }.value
+        return parseCaseSearchOutput(result)
+    }
+
+    nonisolated private static func fetchWenshuArticle(url: String) async -> CaseArticleResponse {
+        let script = Toolbox.path("publisher/wenshu-case.mjs")
+            ?? FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Desktop/OpenLawyer/tools/publisher/wenshu-case.mjs").path
+        guard FileManager.default.fileExists(atPath: script) else {
+            return CaseArticleResponse(ok: false, message: "裁判文书网检索脚本未安装")
+        }
+        let result = await Task.detached(priority: .userInitiated) {
+            runNodeCapture(script: script, arguments: ["--article", url])
+        }.value
+        let lines = result.stdout.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        for line in lines.reversed() where line.hasPrefix("{") {
+            if let data = line.data(using: .utf8),
+               let decoded = try? JSONDecoder().decode(CaseArticleResponse.self, from: data) {
+                return decoded
+            }
+        }
+        let detail = result.stderr.isEmpty ? result.stdout : result.stderr
+        return CaseArticleResponse(ok: false, message: detail.isEmpty ? "原文加载失败" : String(detail.prefix(200)))
+    }
+
+    nonisolated private static func parseCaseSearchOutput(
+        _ result: (status: Int32, stdout: String, stderr: String)
+    ) -> CaseSearchResponse {
+        let lines = result.stdout
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        for line in lines.reversed() where line.hasPrefix("{") {
+            if let data = line.data(using: .utf8),
+               let decoded = try? JSONDecoder().decode(CaseSearchResponse.self, from: data) {
+                return decoded
+            }
+        }
+        let detail = result.stderr.isEmpty ? result.stdout : result.stderr
+        return CaseSearchResponse(
+            ok: false,
+            needLogin: detail.contains("登录") || detail.contains("验证"),
+            message: detail.isEmpty ? "裁判文书网检索脚本执行失败" : String(detail.prefix(240))
+        )
     }
 
     private func handleArtifactIntent(_ text: String, thread: String, taskId: String) -> Bool {
@@ -2319,9 +2489,24 @@ final class AppState: ObservableObject {
     ) {
         let item = DeliverableItem(type: type, title: title, path: path, url: url,
                                    contactId: contactID, createdAt: Date())
+        if type == "h5", let newURL = url, !newURL.hasPrefix("http://100.") {
+            let legacy = ((try? store.deliverables()) ?? []).filter { old in
+                old.type == "h5" && (old.url ?? "").hasPrefix("http://100.")
+            }
+            for old in legacy {
+                try? store.deleteDeliverable(id: old.id)
+            }
+        }
         try? store.addDeliverable(item)
         deliverables = (try? store.deliverables()) ?? [item]
         HubServer.shared.updateDeliverables(deliverables)
+    }
+
+    func deleteDeliverable(_ item: DeliverableItem) {
+        try? store.deleteDeliverable(id: item.id)
+        reload()
+        HubServer.shared.updateDeliverables(deliverables)
+        showToast("交付物已删除")
     }
 
     private var deliverablesDirectory: URL {
@@ -2426,6 +2611,28 @@ final class AppState: ObservableObject {
         showToast("H5 服务已停止")
     }
 
+    func openWenshuLogin() {
+        let script = Toolbox.path("publisher/wenshu-case.mjs")
+            ?? FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Desktop/OpenLawyer/tools/publisher/wenshu-case.mjs").path
+        guard FileManager.default.fileExists(atPath: script) else {
+            showToast("裁判文书网检索脚本未安装")
+            return
+        }
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Self.runNodeCapture(script: script, arguments: ["--open"])
+            }.value
+            await MainActor.run {
+                if result.status == 0, result.stdout.contains("\"ok\":true") {
+                    self.showToast("已打开中国裁判文书网，请完成登录后回到对话检索")
+                } else {
+                    self.showToast("打开裁判文书网失败：\(result.stderr.prefix(80))")
+                }
+            }
+        }
+    }
+
     private func deliverableScript(_ name: String) -> String? {
         if let installed = Toolbox.path("deliverables/\(name)") { return installed }
         let path = deliverablesDirectory.appendingPathComponent(name).path
@@ -2448,6 +2655,33 @@ final class AppState: ObservableObject {
             return process.terminationStatus == 0
         } catch {
             return false
+        }
+    }
+
+    nonisolated private static func runNodeCapture(script: String, arguments: [String]) -> (status: Int32, stdout: String, stderr: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["node", script] + arguments
+        process.currentDirectoryURL = URL(fileURLWithPath: script).deletingLastPathComponent()
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (environment["PATH"] ?? "/usr/bin:/bin")
+        process.environment = environment
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        do {
+            try process.run()
+            process.waitUntilExit()
+            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            return (
+                process.terminationStatus,
+                String(data: outData, encoding: .utf8) ?? "",
+                String(data: errData, encoding: .utf8) ?? ""
+            )
+        } catch {
+            return (1, "", error.localizedDescription)
         }
     }
 

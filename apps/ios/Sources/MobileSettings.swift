@@ -96,25 +96,18 @@ struct MobileSettings: View {
                 }
                 .listRowBackground(MTheme.panel)
 
-                Section("模型") {
-                    TextField("填写你自己的模型接口地址", text: $state.settings.baseURL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    TextField("填写你的模型名称", text: $state.settings.model)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField("填写你的 API Key", text: $state.settings.apiKey)
-
-                    Button("测试连接") { state.testModel() }
-
-                    if !state.modelTestResult.isEmpty {
-                        Text(state.modelTestResult)
-                            .scaledMono(10)
-                            .foregroundStyle(state.modelTestResult.contains("成功") ? MTheme.green : MTheme.red)
+                Section("案例检索") {
+                    Button {
+                        state.openCaseSearchLogin()
+                    } label: {
+                        Label("打开中国裁判文书网登录", systemImage: "building.columns.fill")
                     }
-
-                    Text("接口地址与模型名称由律师填写自有配置，应用不预置任何模型地址。API Key 仅保存在本机。")
+                    Button {
+                        state.openChat(threadId: "group")
+                    } label: {
+                        Label("去对话里查", systemImage: "bubble.left.and.bubble.right.fill")
+                    }
+                    Text("案例检索通过 Mac 上你本人登录的 Edge 会话进行，不保存本地案例库。")
                         .scaledFont(size: 10)
                         .foregroundStyle(MTheme.muted)
                 }
@@ -240,7 +233,7 @@ struct MobileSettings: View {
 
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("保存") { state.saveSettings(syncModel: true) }
+                Button("保存") { state.saveSettings() }
             }
         }
     }

@@ -550,6 +550,128 @@ fun encodeSettings(s: AppSettings): JSONObject = JSONObject().apply {
     s.practiceAreas?.let { put("practiceAreas", JSONArray(it)) }
 }
 
+fun encodeDeliverable(d: DeliverableItem): JSONObject = JSONObject().apply {
+    put("id", d.id)
+    put("type", d.type)
+    put("title", d.title)
+    d.path?.let { put("path", it) }
+    d.url?.let { put("url", it) }
+    d.contactId?.let { put("contactId", it) }
+    put("createdAt", encodeDate(d.createdAt))
+}
+
+
+data class CaseSearchItem(
+    val id: String,
+    val title: String,
+    val court: String = "",
+    val caseNo: String = "",
+    val judgmentDate: String = "",
+    val procedure: String = "",
+    val reason: String = "",
+    val tags: List<String> = emptyList(),
+    val url: String = "",
+    val source: String = "中国裁判文书网",
+)
+
+data class CaseSearchRequest(
+    val query: String = "",
+    val limit: Int = 50,
+    val keywordScope: String = "全文",
+    val cause: String = "",
+    val caseName: String = "",
+    val caseNo: String = "",
+    val courtName: String = "",
+    val courtLevel: String = "",
+    val caseType: String = "",
+    val procedureType: String = "",
+    val documentType: String = "",
+    val dateFrom: String = "",
+    val dateTo: String = "",
+    val caseLevel: String = "",
+    val publicType: String = "",
+    val judge: String = "",
+    val party: String = "",
+    val lawFirm: String = "",
+    val lawyer: String = "",
+    val legalBasis: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("query", query)
+        put("limit", limit)
+        put("keywordScope", keywordScope)
+        put("cause", cause)
+        put("caseName", caseName)
+        put("caseNo", caseNo)
+        put("courtName", courtName)
+        put("courtLevel", courtLevel)
+        put("caseType", caseType)
+        put("procedureType", procedureType)
+        put("documentType", documentType)
+        put("dateFrom", dateFrom)
+        put("dateTo", dateTo)
+        put("caseLevel", caseLevel)
+        put("publicType", publicType)
+        put("judge", judge)
+        put("party", party)
+        put("lawFirm", lawFirm)
+        put("lawyer", lawyer)
+        put("legalBasis", legalBasis)
+    }
+}
+
+data class CaseArticleResponse(
+    val ok: Boolean,
+    val text: String = "",
+    val message: String = "",
+)
+
+fun parseCaseArticleResponse(root: JSONObject): CaseArticleResponse = CaseArticleResponse(
+    ok = root.optBoolOr("ok", false),
+    text = root.str("text"),
+    message = root.str("message"),
+)
+
+data class CaseSearchResponse(
+    val ok: Boolean,
+    val count: Int = 0,
+    val items: List<CaseSearchItem> = emptyList(),
+    val needLogin: Boolean = false,
+    val message: String = "",
+    val query: String? = null,
+)
+
+fun parseCaseSearchResponse(root: JSONObject): CaseSearchResponse {
+    val arr = root.optJSONArray("items") ?: JSONArray()
+    val items = (0 until arr.length()).mapNotNull { i ->
+        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+        val tagsArr = o.optJSONArray("tags") ?: JSONArray()
+        CaseSearchItem(
+            id = o.str("id", newId()),
+            title = o.str("title"),
+            court = o.str("court"),
+            caseNo = o.str("caseNo"),
+            judgmentDate = o.str("judgmentDate"),
+            procedure = o.str("procedure"),
+            reason = o.str("reason"),
+            tags = (0 until tagsArr.length()).mapNotNull { j -> tagsArr.optString(j).takeIf { it.isNotEmpty() } },
+            url = o.str("url"),
+            source = o.str("source", "中国裁判文书网"),
+        )
+    }
+    return CaseSearchResponse(
+        ok = root.optBoolOr("ok", false),
+        count = root.optIntOr("count", items.size),
+        items = items,
+        needLogin = root.optBoolOr("needLogin", false),
+        message = root.str("message"),
+        query = oQuery(root),
+    )
+}
+
+private fun oQuery(root: JSONObject): String? =
+    if (root.has("query") && !root.isNull("query")) root.optString("query").takeIf { it.isNotEmpty() } else null
+
 fun parseDeliverable(o: JSONObject): DeliverableItem = DeliverableItem(
     id = o.str("id", newId()),
     type = o.str("type"),

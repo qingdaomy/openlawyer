@@ -4,6 +4,7 @@ import OpenLawyerCore
 enum MobileKnowledgeMode: String, CaseIterable, Identifiable {
     case skills = "技能"
     case experts = "专家"
+    case cases = "案例"
     case laws = "法规"
 
     var id: String { rawValue }
@@ -12,6 +13,7 @@ enum MobileKnowledgeMode: String, CaseIterable, Identifiable {
         switch self {
         case .skills: return "sparkles"
         case .experts: return "person.crop.rectangle.stack.fill"
+        case .cases: return "building.columns.fill"
         case .laws: return "books.vertical.fill"
         }
     }
@@ -20,6 +22,7 @@ enum MobileKnowledgeMode: String, CaseIterable, Identifiable {
         switch self {
         case .skills: return "开源规范"
         case .experts: return "工作流"
+        case .cases: return "裁判文书网"
         case .laws: return "离线检索"
         }
     }
@@ -28,6 +31,7 @@ enum MobileKnowledgeMode: String, CaseIterable, Identifiable {
         switch self {
         case .skills: return "\(LegalSkillLibrary.skills.count)"
         case .experts: return "\(LegalSkillLibrary.experts.count)"
+        case .cases: return "在线"
         case .laws: return "条文"
         }
     }
@@ -36,6 +40,7 @@ enum MobileKnowledgeMode: String, CaseIterable, Identifiable {
         switch self {
         case .skills: return MTheme.accent
         case .experts: return MTheme.purple
+        case .cases: return MTheme.amber
         case .laws: return MTheme.teal
         }
     }
@@ -44,8 +49,179 @@ enum MobileKnowledgeMode: String, CaseIterable, Identifiable {
         switch request {
         case "skills", "技能": self = .skills
         case "experts", "专家": self = .experts
+        case "cases", "案例", "裁判文书": self = .cases
         case "laws", "法规": self = .laws
         default: return nil
+        }
+    }
+}
+
+private struct MobileCaseFilters {
+    var keywordScope = "全文"
+    var cause = ""
+    var caseName = ""
+    var caseNo = ""
+    var courtName = ""
+    var courtLevel = ""
+    var caseType = ""
+    var procedureType = ""
+    var documentType = ""
+    var dateFrom = ""
+    var dateTo = ""
+    var caseLevel = ""
+    var publicType = ""
+    var judge = ""
+    var party = ""
+    var lawFirm = ""
+    var lawyer = ""
+    var legalBasis = ""
+
+    private var values: [String] {
+        [cause, caseName, caseNo, courtName, courtLevel, caseType, procedureType, documentType,
+         dateFrom, dateTo, caseLevel, publicType, judge, party, lawFirm, lawyer, legalBasis]
+    }
+
+    var activeCount: Int {
+        values.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+    }
+
+    func request(query: String, limit: Int = 50) -> CaseSearchRequest {
+        CaseSearchRequest(
+            query: query,
+            limit: limit,
+            keywordScope: keywordScope,
+            cause: cause.trimmingCharacters(in: .whitespacesAndNewlines),
+            caseName: caseName.trimmingCharacters(in: .whitespacesAndNewlines),
+            caseNo: caseNo.trimmingCharacters(in: .whitespacesAndNewlines),
+            courtName: courtName.trimmingCharacters(in: .whitespacesAndNewlines),
+            courtLevel: courtLevel,
+            caseType: caseType,
+            procedureType: procedureType,
+            documentType: documentType,
+            dateFrom: dateFrom.trimmingCharacters(in: .whitespacesAndNewlines),
+            dateTo: dateTo.trimmingCharacters(in: .whitespacesAndNewlines),
+            caseLevel: caseLevel,
+            publicType: publicType,
+            judge: judge.trimmingCharacters(in: .whitespacesAndNewlines),
+            party: party.trimmingCharacters(in: .whitespacesAndNewlines),
+            lawFirm: lawFirm.trimmingCharacters(in: .whitespacesAndNewlines),
+            lawyer: lawyer.trimmingCharacters(in: .whitespacesAndNewlines),
+            legalBasis: legalBasis.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
+}
+
+private enum MobileCaseFilterOptions {
+    static let scopes = ["全文", "首部", "当事人段", "诉讼记录", "事实", "理由", "判决结果", "尾部", "其他"]
+    static let courtLevels: [(String, String)] = [("", "全部"), ("1", "最高人民法院"), ("2", "高级法院"), ("3", "中级法院"), ("4", "基层法院")]
+    static let caseTypes: [(String, String)] = [
+        ("", "全部"), ("01", "管辖案件"), ("02", "刑事案件"), ("03", "民事案件"), ("04", "行政案件"),
+        ("05", "国家赔偿与司法救助案件"), ("06", "区际司法协助案件"), ("07", "国际司法协助案件"),
+        ("08", "司法制裁案件"), ("09", "非诉保全审查案件"), ("10", "执行案件"),
+        ("11", "强制清算与破产案件"), ("99", "其他案件")
+    ]
+    static let procedures: [(String, String)] = [
+        ("", "全部"), ("0201", "刑事一审"), ("0202", "刑事二审"), ("0203", "刑事审判监督"), ("0207", "刑事再审"),
+        ("0301", "民事一审"), ("0302", "民事二审"), ("0303", "民事审判监督"), ("0307", "民事再审"),
+        ("0401", "行政一审"), ("0402", "行政二审"), ("0403", "行政审判监督"), ("0407", "行政再审")
+    ]
+    static let documentTypes: [(String, String)] = [
+        ("", "全部"), ("01", "判决书"), ("02", "裁定书"), ("03", "调解书"), ("04", "决定书"),
+        ("05", "通知书"), ("09", "令"), ("10", "其他")
+    ]
+    static let caseLevels: [(String, String)] = [("", "全部"), ("01", "指导性案例"), ("02", "优秀文书")]
+    static let publicTypes: [(String, String)] = [("", "全部"), ("01", "文书公开"), ("02", "信息公开")]
+}
+
+private struct MobileCaseArticleSheetData: Identifiable {
+    let id = UUID()
+    let title: String
+    let text: String
+}
+
+private struct MobileCaseArticleSheet: View {
+    let title: String
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+
+    private var blocks: [CaseArticleBlock] { CaseArticleFormatter.blocks(from: text) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(blocks) { block in
+                        articleBlock(block)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 36)
+                .textSelection(.enabled)
+            }
+            .background(MTheme.bg)
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .scaledFont(size: 11, weight: .semibold)
+                    }
+                    .accessibilityLabel("关闭")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func articleBlock(_ block: CaseArticleBlock) -> some View {
+        switch block.kind {
+        case .court:
+            Text(block.text)
+                .scaledFont(size: 15, weight: .semibold, design: .serif)
+                .foregroundStyle(MTheme.text)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.bottom, 6)
+        case .title:
+            Text(block.text)
+                .scaledFont(size: 20, weight: .bold, design: .serif)
+                .foregroundStyle(MTheme.text)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.bottom, 10)
+        case .caseNo:
+            Text(block.text)
+                .scaledFont(size: 13, weight: .medium, design: .serif)
+                .foregroundStyle(MTheme.text)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.bottom, 22)
+        case .signature:
+            Text(block.text)
+                .scaledFont(size: 13, design: .serif)
+                .foregroundStyle(MTheme.text)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 100)
+                .padding(.vertical, 2)
+        case .date:
+            Text(block.text)
+                .scaledFont(size: 13, design: .serif)
+                .foregroundStyle(MTheme.text)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.top, 8)
+                .padding(.bottom, 4)
+        case .paragraph:
+            Text("\u{3000}\u{3000}" + block.text)
+                .scaledFont(size: 13.5, design: .serif)
+                .foregroundStyle(MTheme.text)
+                .lineSpacing(8)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 10)
         }
     }
 }
@@ -117,6 +293,14 @@ struct MobileKnowledge: View {
     @State private var loading = false
     @State private var searched = false
     @State private var errorText = ""
+    @State private var caseResults: [CaseSearchItem] = []
+    @State private var caseSelectedIDs: Set<String> = []
+    @State private var caseSearched = false
+    @State private var caseSearchedQuery = ""
+    @State private var caseFilters = MobileCaseFilters()
+    @State private var showCaseAdvanced = false
+    @State private var articleSheet: MobileCaseArticleSheetData?
+    @State private var articleLoadingID: String?
 
     private let lawExamples = ["竞业限制", "试用期", "房屋租赁", "民间借贷"]
 
@@ -140,6 +324,8 @@ struct MobileKnowledge: View {
                     skillsContent
                 case .experts:
                     expertsContent
+                case .cases:
+                    casesContent
                 case .laws:
                     lawsContent
                 }
@@ -152,9 +338,15 @@ struct MobileKnowledge: View {
         .navigationTitle("知识库")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .sheet(item: $articleSheet) { data in
+            MobileCaseArticleSheet(title: data.title, text: data.text)
+        }
         .onAppear {
             if mode == .laws && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !searched {
                 searchLaws()
+            }
+            if mode == .cases && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !caseSearched {
+                runCaseSearch()
             }
         }
         .onChange(of: mode) { _, _ in
@@ -163,6 +355,12 @@ struct MobileKnowledge: View {
             lawResults = []
             searched = false
             errorText = ""
+            caseResults = []
+            caseSelectedIDs = []
+            caseSearched = false
+            caseSearchedQuery = ""
+            caseFilters = MobileCaseFilters()
+            showCaseAdvanced = false
         }
     }
 
@@ -236,9 +434,10 @@ struct MobileKnowledge: View {
                 .textFieldStyle(.plain)
                 .scaledFont(size: 12.5)
                 .foregroundStyle(MTheme.text)
-                .submitLabel(mode == .laws ? .search : .done)
+                .submitLabel(mode == .laws || mode == .cases ? .search : .done)
                 .onSubmit {
                     if mode == .laws { searchLaws() }
+                    if mode == .cases { runCaseSearch() }
                 }
             if !query.isEmpty {
                 Button {
@@ -248,6 +447,12 @@ struct MobileKnowledge: View {
                         searched = false
                         errorText = ""
                     }
+                    if mode == .cases {
+                        caseResults = []
+                        caseSelectedIDs = []
+                        caseSearched = false
+                        caseSearchedQuery = ""
+                    }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .scaledFont(size: 12)
@@ -255,16 +460,20 @@ struct MobileKnowledge: View {
                 }
                 .buttonStyle(.plain)
             }
-            if mode == .laws {
-                Button(loading ? "查询中…" : "检索") { searchLaws() }
-                    .scaledFont(size: 11.5, weight: .semibold)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(MTheme.accent))
-                    .foregroundStyle(MTheme.onAccent)
-                    .buttonStyle(.plain)
-                    .disabled(loading || query.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .opacity((loading || query.trimmingCharacters(in: .whitespaces).isEmpty) ? 0.45 : 1)
+            if mode == .laws || mode == .cases {
+                let busy = mode == .laws ? loading : state.caseSearchLoading
+                let empty = query.trimmingCharacters(in: .whitespaces).isEmpty
+                Button(busy ? "查询中…" : "检索") {
+                    if mode == .laws { searchLaws() } else { runCaseSearch() }
+                }
+                .scaledFont(size: 11.5, weight: .semibold)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(MTheme.accent))
+                .foregroundStyle(MTheme.onAccent)
+                .buttonStyle(.plain)
+                .disabled(busy || empty)
+                .opacity((busy || empty) ? 0.45 : 1)
             }
         }
         .padding(.horizontal, 11)
@@ -283,6 +492,7 @@ struct MobileKnowledge: View {
         switch mode {
         case .skills: return "搜索技能名称、场景或关键词，例如：合同审查"
         case .experts: return "搜索专家名称、业务场景或配套技能"
+        case .cases: return "搜索裁判文书网案例，例如：竞业限制 劳动合同"
         case .laws: return "搜索法条或法规名，例如：竞业限制"
         }
     }
@@ -306,7 +516,7 @@ struct MobileKnowledge: View {
                 ("劳动用工", "劳动用工", LegalSkillLibrary.experts(category: "劳动用工").count),
                 ("通用与交付", "通用交付", LegalSkillLibrary.experts(category: "通用与交付").count)
             ]
-        case .laws:
+        case .laws, .cases:
             items = []
         }
 
@@ -417,6 +627,372 @@ struct MobileKnowledge: View {
                 .scaledFont(size: 9.5)
                 .foregroundStyle(MTheme.muted)
         }
+    }
+
+    // MARK: - Cases
+
+    private func runCaseSearch(_ override: String? = nil) {
+        let q = (override ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !state.caseSearchLoading else { return }
+        guard !q.isEmpty || caseFilters.activeCount > 0 else { return }
+        query = q
+        caseResults = []
+        caseSelectedIDs = []
+        caseSearched = false
+        let request = caseFilters.request(query: q, limit: 50)
+        let displayQuery = q.isEmpty ? "高级检索" : q
+        Task {
+            let ok = await state.searchCases(request: request)
+            await MainActor.run {
+                caseSearched = true
+                caseSearchedQuery = displayQuery
+                if ok {
+                    caseResults = state.caseSearchResults
+                }
+            }
+        }
+    }
+
+    private var selectedCaseItems: [CaseSearchItem] {
+        caseResults.filter { caseSelectedIDs.contains($0.id) }
+    }
+
+    private var casesContent: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 10) {
+                Image(systemName: "building.columns.fill")
+                    .scaledFont(size: 14, weight: .semibold)
+                    .foregroundStyle(MTheme.amber)
+                    .frame(width: 32, height: 32)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(MTheme.amber.opacity(0.14)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("中国裁判文书网案例检索")
+                        .scaledFont(size: 14, weight: .semibold)
+                        .foregroundStyle(MTheme.text)
+                    Text("通过 Mac 上你本人登录的 Edge 会话检索，不保存本地案例库")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(MTheme.muted)
+                }
+                Spacer(minLength: 4)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mCard(padding: 12)
+
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) { showCaseAdvanced.toggle() }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "slider.horizontal.3")
+                        .scaledFont(size: 11, weight: .semibold)
+                        .foregroundStyle(MTheme.amber)
+                    Text(showCaseAdvanced ? "收起高级检索" : "高级检索")
+                        .scaledFont(size: 11.5, weight: .semibold)
+                        .foregroundStyle(MTheme.text)
+                    if caseFilters.activeCount > 0 {
+                        Text("\(caseFilters.activeCount)")
+                            .scaledMono(8.5)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(MTheme.amber.opacity(0.14)))
+                            .foregroundStyle(MTheme.amber)
+                    }
+                    Spacer()
+                    Image(systemName: showCaseAdvanced ? "chevron.up" : "chevron.down")
+                        .scaledFont(size: 10, weight: .semibold)
+                        .foregroundStyle(MTheme.muted)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 9).fill(MTheme.panel))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(MTheme.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            if showCaseAdvanced {
+                caseAdvancedFields
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    Text("试试")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(MTheme.muted)
+                    ForEach(["竞业限制", "劳动合同解除", "民间借贷", "股权转让"], id: \.self) { item in
+                        Button {
+                            query = item
+                            runCaseSearch(item)
+                        } label: {
+                            Text(item)
+                                .scaledFont(size: 10.5, weight: .medium)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(MTheme.panel))
+                                .overlay(Capsule().stroke(MTheme.border, lineWidth: 1))
+                                .foregroundStyle(MTheme.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if state.caseSearchLoading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在通过 Mac 上的中国裁判文书网登录会话检索…")
+                        .scaledFont(size: 11)
+                        .foregroundStyle(MTheme.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .mCard(padding: 12)
+            }
+
+            if !state.caseSearchMessage.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(state.caseSearchMessage)
+                        .scaledFont(size: 11)
+                        .foregroundStyle(state.caseSearchNeedLogin ? MTheme.amber : MTheme.red)
+                        .lineSpacing(3)
+                    if state.caseSearchNeedLogin {
+                        Text("请到 我的 → 设置 → 案例检索 中打开登录并完成登录后重试。")
+                            .scaledFont(size: 10.5)
+                            .foregroundStyle(MTheme.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .mCard(padding: 12)
+            }
+
+            if !caseResults.isEmpty {
+                HStack(spacing: 8) {
+                    Text("共 \(state.caseSearchTotal) 篇 · 展示 \(caseResults.count) 篇")
+                        .scaledFont(size: 10.5)
+                        .foregroundStyle(MTheme.secondary)
+                    Spacer()
+                    Button(caseSelectedIDs.count == caseResults.count ? "取消全选" : "全选") {
+                        if caseSelectedIDs.count == caseResults.count {
+                            caseSelectedIDs.removeAll()
+                        } else {
+                            caseSelectedIDs = Set(caseResults.map(\.id))
+                        }
+                    }
+                    .scaledFont(size: 10.5, weight: .medium)
+                    .foregroundStyle(MTheme.accent)
+                }
+
+                Button {
+                    state.analyzeCasesWithDocument(query: caseSearchedQuery, items: selectedCaseItems)
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "text.bubble.fill")
+                            .scaledFont(size: 12)
+                        Text("让小文分析所选案例（\(selectedCaseItems.count)）")
+                            .scaledFont(size: 12, weight: .semibold)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(MTheme.accent.opacity(selectedCaseItems.isEmpty ? 0.35 : 1))
+                    )
+                    .foregroundStyle(MTheme.onAccent)
+                }
+                .buttonStyle(.plain)
+                .disabled(selectedCaseItems.isEmpty)
+
+                Text("勾选多份文书后交给小文，按争议焦点分析支持/不利观点；所有结论仅依据检索结果，摘要不足会提示打开原文核对。")
+                    .scaledFont(size: 9.5)
+                    .foregroundStyle(MTheme.muted)
+                    .lineSpacing(2)
+
+                ForEach(caseResults) { item in
+                    caseCard(item)
+                }
+            } else if caseSearched && !state.caseSearchLoading && !state.caseSearchNeedLogin && state.caseSearchMessage.isEmpty {
+                VStack(spacing: 7) {
+                    Image(systemName: "building.columns")
+                        .scaledFont(size: 22, weight: .light)
+                        .foregroundStyle(MTheme.muted)
+                    Text("没有检索到相关文书")
+                        .scaledFont(size: 12, weight: .medium)
+                        .foregroundStyle(MTheme.secondary)
+                    Text("换一个关键词、案由或争议焦点再试")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(MTheme.muted)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 28)
+                .mCard(padding: 14)
+            }
+        }
+    }
+
+    private var caseAdvancedFields: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("高级检索")
+                    .scaledFont(size: 12, weight: .semibold)
+                    .foregroundStyle(MTheme.text)
+                Text("字段与分类对照中国裁判文书网")
+                    .scaledFont(size: 9.5)
+                    .foregroundStyle(MTheme.muted)
+                Spacer()
+                Button("清空条件") { caseFilters = MobileCaseFilters() }
+                    .scaledFont(size: 10, weight: .medium)
+                    .foregroundStyle(MTheme.accent)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 146), spacing: 8)], alignment: .leading, spacing: 8) {
+                caseSelectField("关键词范围", selection: $caseFilters.keywordScope,
+                                options: MobileCaseFilterOptions.scopes.map { ($0, $0) })
+                caseTextField("案由", text: $caseFilters.cause, placeholder: "如：民间借贷纠纷")
+                caseTextField("案件名称", text: $caseFilters.caseName, placeholder: "案件名称")
+                caseTextField("案号", text: $caseFilters.caseNo, placeholder: "案号")
+                caseTextField("法院名称", text: $caseFilters.courtName, placeholder: "法院名称")
+                caseSelectField("法院层级", selection: $caseFilters.courtLevel, options: MobileCaseFilterOptions.courtLevels)
+                caseSelectField("案件类型", selection: $caseFilters.caseType, options: MobileCaseFilterOptions.caseTypes)
+                caseSelectField("审判程序", selection: $caseFilters.procedureType, options: MobileCaseFilterOptions.procedures)
+                caseSelectField("文书类型", selection: $caseFilters.documentType, options: MobileCaseFilterOptions.documentTypes)
+                caseTextField("裁判日期起", text: $caseFilters.dateFrom, placeholder: "YYYY-MM-DD")
+                caseTextField("裁判日期止", text: $caseFilters.dateTo, placeholder: "YYYY-MM-DD")
+                caseSelectField("案例等级", selection: $caseFilters.caseLevel, options: MobileCaseFilterOptions.caseLevels)
+                caseSelectField("公开类型", selection: $caseFilters.publicType, options: MobileCaseFilterOptions.publicTypes)
+                caseTextField("审判人员", text: $caseFilters.judge, placeholder: "法官姓名")
+                caseTextField("当事人", text: $caseFilters.party, placeholder: "当事人")
+                caseTextField("律所", text: $caseFilters.lawFirm, placeholder: "律师事务所")
+                caseTextField("律师", text: $caseFilters.lawyer, placeholder: "律师姓名")
+                caseTextField("法律依据", text: $caseFilters.legalBasis, placeholder: "法条名称")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .mCard(padding: 12)
+    }
+
+    private func caseTextField(_ label: String, text: Binding<String>, placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .scaledFont(size: 9.5)
+                .foregroundStyle(MTheme.secondary)
+            TextField(placeholder, text: text)
+                .textFieldStyle(.plain)
+                .scaledFont(size: 11)
+                .foregroundStyle(MTheme.text)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 7).fill(MTheme.bg))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(MTheme.border, lineWidth: 1))
+        }
+    }
+
+    private func caseSelectField(_ label: String, selection: Binding<String>, options: [(String, String)]) -> some View {
+        let selectedLabel = options.first { $0.0 == selection.wrappedValue }?.1 ?? "请选择"
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .scaledFont(size: 9.5)
+                .foregroundStyle(MTheme.secondary)
+            Menu {
+                ForEach(options, id: \.0) { option in
+                    Button(option.1) { selection.wrappedValue = option.0 }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(selectedLabel)
+                        .scaledFont(size: 11)
+                        .foregroundStyle(MTheme.text)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .scaledFont(size: 8, weight: .semibold)
+                        .foregroundStyle(MTheme.muted)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 7).fill(MTheme.bg))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(MTheme.border, lineWidth: 1))
+            }
+        }
+    }
+
+    private func openCaseArticle(_ item: CaseSearchItem) {
+        guard !item.url.isEmpty else { return }
+        articleLoadingID = item.id
+        Task {
+            let response = await state.fetchCaseArticle(url: item.url)
+            await MainActor.run {
+                articleLoadingID = nil
+                if response.ok {
+                    articleSheet = MobileCaseArticleSheetData(title: item.title, text: response.text)
+                } else {
+                    state.show(ToastText: response.message.isEmpty ? "原文加载失败" : response.message)
+                }
+            }
+        }
+    }
+
+    private func caseCard(_ item: CaseSearchItem) -> some View {
+        let selected = caseSelectedIDs.contains(item.id)
+        return HStack(alignment: .top, spacing: 9) {
+            Button {
+                if selected {
+                    caseSelectedIDs.remove(item.id)
+                } else {
+                    caseSelectedIDs.insert(item.id)
+                }
+            } label: {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .scaledFont(size: 18, weight: .medium)
+                    .foregroundStyle(selected ? MTheme.accent : MTheme.muted)
+                    .padding(.top, 1)
+            }
+            .buttonStyle(.plain)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(item.title)
+                    .scaledFont(size: 12.5, weight: .semibold)
+                    .foregroundStyle(MTheme.text)
+                    .lineLimit(2)
+                HStack(spacing: 5) {
+                    if !item.caseNo.isEmpty { caseChip(item.caseNo, tint: MTheme.accent) }
+                    if !item.court.isEmpty { caseChip(item.court, tint: MTheme.green) }
+                    if !item.judgmentDate.isEmpty { caseChip(item.judgmentDate, tint: MTheme.secondary) }
+                }
+                if !item.reason.isEmpty {
+                    Text(item.reason)
+                        .scaledFont(size: 10.5)
+                        .foregroundStyle(MTheme.secondary)
+                        .lineSpacing(3)
+                        .lineLimit(4)
+                }
+                if !item.url.isEmpty {
+                    Button {
+                        openCaseArticle(item)
+                    } label: {
+                        Label(articleLoadingID == item.id ? "加载原文中…" : "在 OpenLawyer 中打开原文",
+                              systemImage: "doc.text.magnifyingglass")
+                            .scaledFont(size: 10.5, weight: .medium)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(MTheme.accent.opacity(0.10)))
+                            .foregroundStyle(MTheme.accent)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(articleLoadingID == item.id)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .mCard(padding: 12)
+    }
+
+    private func caseChip(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .scaledMono(8)
+            .foregroundStyle(tint)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(tint.opacity(0.12)))
+            .lineLimit(1)
     }
 
     // MARK: - Laws

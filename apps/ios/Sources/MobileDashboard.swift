@@ -317,7 +317,7 @@ struct MobileDashboard: View {
                 MobileQuickEntry(title: "问助理", symbol: "bubble.left.and.bubble.right.fill", tint: MTheme.accent) {
                     state.openChat(threadId: "group")
                 }
-                MobileQuickEntry(title: "客户", symbol: "person.2.fill", tint: MTheme.green) {
+                MobileQuickEntry(title: "客户与事项", symbol: "person.crop.rectangle.stack.fill", tint: MTheme.green) {
                     state.tab = .clients
                 }
                 NavigationLink {
@@ -328,17 +328,22 @@ struct MobileDashboard: View {
                 }
                 .buttonStyle(.plain)
                 NavigationLink {
+                    MobileKnowledge()
+                        .environmentObject(state)
+                } label: {
+                    MobileQuickEntryLabel(title: "知识中心", symbol: "books.vertical.fill", tint: MTheme.purple)
+                }
+                .buttonStyle(.plain)
+                MobileQuickEntry(title: "内容发布", symbol: "play.rectangle.fill", tint: MTheme.amber) {
+                    let contentId = state.assistants.first { $0.roleKey == "content" }?.id ?? "content"
+                    state.selectedAssistantID = contentId
+                    state.openChat(threadId: contentId)
+                }
+                NavigationLink {
                     MobileDeliverables()
                         .environmentObject(state)
                 } label: {
-                    MobileQuickEntryLabel(title: "交付物", symbol: "square.stack.3d.up.fill", tint: MTheme.purple)
-                }
-                .buttonStyle(.plain)
-                NavigationLink {
-                    MobileContracts()
-                        .environmentObject(state)
-                } label: {
-                    MobileQuickEntryLabel(title: "合同", symbol: "signature", tint: MTheme.amber)
+                    MobileQuickEntryLabel(title: "交付物", symbol: "square.stack.3d.up.fill", tint: MTheme.red)
                 }
                 .buttonStyle(.plain)
             }
@@ -350,7 +355,7 @@ struct MobileDashboard: View {
         if state.hubConnected {
             await state.refreshFromHub()
             await state.loadMetrics()
-            await state.loadDeliverables()
+            await state.loadDeliverables(force: true)
             await state.loadContracts()
         } else {
             state.reload()

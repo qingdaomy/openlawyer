@@ -39,6 +39,7 @@ sealed class Route {
     data object Approvals : Route()
     data class ClientDetail(val contactId: String) : Route()
     data object Deliverables : Route()
+    data object DeliverablesList : Route()
     data class Knowledge(val mode: String? = null, val query: String? = null) : Route()
     data class LegalDetail(val kind: String, val id: String) : Route()
     data object Contracts : Route()
@@ -101,6 +102,7 @@ class AndroidState(context: Context) {
     var socialMetrics by mutableStateOf<SocialMetricsPayload?>(null)
     val unreadThreads = mutableStateListOf<String>()
     var deliverables by mutableStateOf<List<DeliverableItem>>(emptyList())
+    private var deliverablesCacheLoaded = false
     var chatSeed by mutableStateOf<ChatComposerSeed?>(null)
     var contentDraft by mutableStateOf("")
     var topicsGenerating by mutableStateOf(false)
@@ -119,6 +121,7 @@ class AndroidState(context: Context) {
             if (areas != null) settings = settings.copy(practiceAreas = areas.sorted())
         }
         loadLocal()
+        loadDeliverablesCache()
         loadWorkbenchOrder()
         val localAvatar = runCatching {
             if (avatarFile().exists()) BitmapFactory.decodeFile(avatarFile().absolutePath) else null
@@ -164,7 +167,7 @@ class AndroidState(context: Context) {
         push(Route.Chat(thread, false))
     }
 
-    /// 工作台直接生成今日选题：优先走 Mac Hub，其次使用本机已配置模型。
+    /// 工作台直接生成今日选题：统一使用 Mac 工作助理上的模型配置。
     fun generateTopics() {
         if (topicsGenerating) return
         topicsGenerating = true
@@ -190,15 +193,9 @@ class AndroidState(context: Context) {
                         threadId = "group",
                         taskId = newId(),
                     ).text
-                } else if (settings.isModelConfigured) {
-                    LLMClient.complete(
-                        settings,
-                        "你是律师的内容主编，负责短视频选题。只输出 3 个选题，不写免责声明，不编造案件或承诺结果。",
-                        prompt,
-                    )
                 } else {
                     topicsGenerating = false
-                    showToast("请先在设置中配置模型，或连接 Mac")
+                    showToast("请先连接 Mac 工作助理，移动端使用 Mac 上的模型配置")
                     return@launch
                 }
                 val trimmedReply = reply.trim()
@@ -563,6 +560,9 @@ class AndroidState(context: Context) {
                         }
                     }
                     endTask(taskId)
+                    if (response.text.contains("已完成") || response.text.contains("已上线") || response.text.contains("已生成")) {
+                        loadDeliverables(force = true)
+                    }
                 } catch (e: Exception) {
                     endTask(taskId)
                     hubConnected = false
@@ -582,38 +582,16 @@ class AndroidState(context: Context) {
         }
 
         saveMessages()
-        scope.launch {
-            val history = ChatTaskResolver.history(taskId, messages.filter { it.threadId == thread }, messageId)
-            val skillContext = skillUse?.let { LegalLibrary.promptContext(it.kind, it.id) }
-            val assistantId = if (skillUse != null) "document" else if (thread == "group") "chief" else thread
-            val assistant = assistants.firstOrNull { it.id == assistantId } ?: assistants.firstOrNull()
-            val replyText: String = if (!settings.isModelConfigured) {
-                "模型未配置，请先在设置中填写模型接口地址、模型名称和 API Key。"
-            } else {
-                val historyText = history.joinToString("\n") { m -> "${if (m.role == "user") "律师" else "助理"}：${m.text}" }
-                val system = buildString {
-                    append("你是律师工作台里的 AI 助理，请用简洁中文回答，不得虚构法律条文、案例或执行结果。")
-                    if (skillContext != null) append("\n\n").append(skillContext)
-                }
-                val modelPrompt = skillUse?.promptText ?: prompt
-                val user = if (historyText.isBlank()) modelPrompt else "对话历史：\n$historyText\n\n律师最新消息：$modelPrompt"
-                try {
-                    LLMClient.complete(settings, system, user)
-                } catch (e: Exception) {
-                    "模型调用失败：${e.message}"
-                }
-            }
-            val message = ChatMessage(
-                role = "assistant",
-                assistantId = assistant?.id ?: "chief",
-                text = replyText,
-                threadId = thread,
-                taskId = taskId,
-            )
-            appendUnique(message)
-            saveMessages()
-            endTask(taskId)
-        }
+        val notice = ChatMessage(
+            role = "assistant",
+            assistantId = "chief",
+            text = "未连接 Mac 工作助理。移动端不单独配置模型，请先在「我的 → 设置 → 连接 Mac」完成连接。",
+            threadId = thread,
+            taskId = taskId,
+        )
+        appendUnique(notice)
+        saveMessages()
+        endTask(taskId)
     }
 
     // MARK: - Approvals
@@ -934,7 +912,7 @@ class AndroidState(context: Context) {
                 startPolling()
                 loadContracts()
                 loadMetrics()
-                loadDeliverables()
+                loadDeliverables(force = true)
                 loadAvatarFromHub()
                 showToast("已连接 Mac")
             } catch (e: Exception) {
@@ -1053,12 +1031,48 @@ class AndroidState(context: Context) {
         }
     }
 
-    fun loadDeliverables() {
+    private fun loadDeliverablesCache() {
+        val raw = prefs.getString("local_deliverables", null) ?: return
+        runCatching {
+            val arr = JSONArray(raw)
+            deliverables = (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { parseDeliverable(it) } }
+            deliverablesCacheLoaded = true
+        }
+    }
+
+    private fun saveDeliverablesCache() {
+        val arr = JSONArray()
+        deliverables.forEach { arr.put(encodeDeliverable(it)) }
+        prefs.edit().putString("local_deliverables", arr.toString()).apply()
+    }
+
+    /// 默认优先使用本地缓存；只有首次或强制刷新时才向 Mac 拉取。
+    fun loadDeliverables(force: Boolean = false) {
+        if (!force && deliverablesCacheLoaded) return
         if (!hubConnected) return
         scope.launch {
             try {
                 deliverables = HubApi.deliverables(hubURL, hubToken)
+                deliverablesCacheLoaded = true
+                saveDeliverablesCache()
             } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun deleteDeliverable(item: DeliverableItem) {
+        if (!hubConnected) {
+            showToast("请先连接 Mac 后再删除")
+            return
+        }
+        scope.launch {
+            try {
+                HubApi.deleteDeliverable(hubURL, hubToken, item.id)
+                deliverables = deliverables.filterNot { it.id == item.id }
+                saveDeliverablesCache()
+                showToast("交付物已删除")
+            } catch (e: Exception) {
+                showToast("删除失败：${e.message ?: "未知错误"}")
             }
         }
     }
@@ -1071,6 +1085,75 @@ class AndroidState(context: Context) {
             } catch (_: Exception) {
             }
         }
+    }
+
+    fun searchCases(query: String, limit: Int = 8, onResult: (Result<CaseSearchResponse>) -> Unit) {
+        searchCases(CaseSearchRequest(query = query, limit = limit), onResult)
+    }
+
+    fun searchCases(request: CaseSearchRequest, onResult: (Result<CaseSearchResponse>) -> Unit) {
+        if (!hubConnected) {
+            onResult(Result.failure(HubException("未连接 Mac")))
+            return
+        }
+        scope.launch {
+            onResult(runCatching { HubApi.searchCases(hubURL, hubToken, request) })
+        }
+    }
+
+    fun fetchCaseArticle(url: String, onResult: (Result<CaseArticleResponse>) -> Unit) {
+        if (!hubConnected) {
+            onResult(Result.failure(HubException("请先连接 Mac 工作助理")))
+            return
+        }
+        scope.launch {
+            onResult(runCatching { HubApi.caseArticle(hubURL, hubToken, url) })
+        }
+    }
+
+    fun openCaseSearchLogin() {
+        if (!hubConnected) {
+            showToast("请先连接 Mac 工作助理")
+            return
+        }
+        scope.launch {
+            try {
+                HubApi.openCaseSearchLogin(hubURL, hubToken)
+                showToast("已让 Mac 打开中国裁判文书网登录窗口，请完成登录后重试")
+            } catch (e: Exception) {
+                showToast("打开登录失败：${e.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun analyzeCasesWithDocument(query: String, items: List<CaseSearchItem>) {
+        if (items.isEmpty()) return
+        val document = assistants.firstOrNull { it.roleKey == "document" }
+        val thread = document?.id ?: "document"
+        selectedAssistantID = document?.id
+        openChat(thread)
+        val caseText = items.mapIndexed { index, item ->
+            buildString {
+                append("【案例 ${index + 1}】${item.title}\n")
+                if (item.caseNo.isNotEmpty()) append("案号：${item.caseNo}\n")
+                if (item.court.isNotEmpty()) append("法院：${item.court}\n")
+                if (item.judgmentDate.isNotEmpty()) append("裁判日期：${item.judgmentDate}\n")
+                if (item.procedure.isNotEmpty()) append("审理程序：${item.procedure}\n")
+                if (item.reason.isNotEmpty()) append("裁判理由摘要：${item.reason}\n")
+                if (item.url.isNotEmpty()) append("原文链接：${item.url}\n")
+            }
+        }.joinToString("\n")
+        send(
+            """
+            请基于下列从中国裁判文书网检索到的文书进行分析总结，围绕我的检索目的：$query：
+            1. 按争议焦点归组，说明哪些法院/判决支持我的观点，哪些持保留或相反态度；
+            2. 指出每份文书可支持的具体裁判观点与关键事实差异，附案号、法院、日期；
+            3. 仅依据下方给出的检索结果，不得编造未出现的案号、当事人、法条或裁判结论；
+            4. 如果摘要信息不足以支持结论，明确标注"需打开原文核对"，不要猜测。
+
+            $caseText
+            """.trimIndent()
+        )
     }
 
     fun searchLegal(query: String, onResult: (Result<List<LegalSearchResult>>) -> Unit) {

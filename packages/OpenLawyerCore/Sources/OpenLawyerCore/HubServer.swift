@@ -484,6 +484,11 @@ public final class HubServer {
     private var deliverables: [DeliverableItem] = []
     public var contractPDFHandler: ((ContractPDFRequest) -> Data?)?
     public var legalSearchHandler: ((String) -> [LegalSearchResult])?
+    public var caseSearchHandler: ((CaseSearchRequest) async -> CaseSearchResponse)? {
+        didSet { orchestrator?.caseSearchHandler = caseSearchHandler }
+    }
+    public var caseLoginHandler: (() -> Void)?
+    public var caseArticleHandler: ((String) async -> CaseArticleResponse)?
     public var contentProduceHandler: ((ContentProduceRequest) -> Void)?
     /// Lets the host app intercept a remote chat message (poster/PPT/H5/video
     /// intents) before the generic model reply. Returning true means handled.
@@ -513,6 +518,7 @@ public final class HubServer {
 
         self.store = store
         self.orchestrator = Orchestrator(store: store)
+        self.orchestrator?.caseSearchHandler = caseSearchHandler
 
         let token = HubTokenStore.token()
 
@@ -673,6 +679,42 @@ public final class HubServer {
                 settings: safeSettings
             )
             respondEncodable(connection, status: 200, value: payload)
+
+        case ("POST", "/api/cases/open"):
+            caseLoginHandler?()
+            respondJSON(connection, status: 200, value: ["ok": true])
+
+        case ("POST", "/api/cases/article"):
+            guard let body = try? JSONDecoder().decode(CaseArticleRequest.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            guard let handler = caseArticleHandler else {
+                respondEncodable(connection, status: 200,
+                                 value: CaseArticleResponse(ok: false, message: "原文打开未配置"))
+                return
+            }
+            Task {
+                let result = await handler(body.url)
+                self.respondEncodable(connection, status: 200, value: result)
+            }
+            return
+
+        case ("POST", "/api/cases/search"):
+            guard let body = try? JSONDecoder().decode(CaseSearchRequest.self, from: request.body) else {
+                respondError(connection, status: 400, message: "请求格式错误")
+                return
+            }
+            guard let handler = caseSearchHandler else {
+                respondEncodable(connection, status: 200,
+                                 value: CaseSearchResponse(ok: false, message: "案例检索未配置"))
+                return
+            }
+            Task {
+                let result = await handler(body)
+                self.respondEncodable(connection, status: 200, value: result)
+            }
+            return
 
         case ("POST", "/api/legal/search"):
             guard let body = try? JSONDecoder().decode(LegalSearchRequest.self, from: request.body) else {
@@ -941,7 +983,36 @@ public final class HubServer {
                 let preferred: String? = skillUse != nil
                     ? "document"
                     : (body.assistantId ?? taskPreferred)
-                let (assistant, reply) = await orchestrator.respond(
+                if skillUse == nil, let request = CaseSearchIntent.extractRequest(from: body.text, limit: 50) {
+                    let result: CaseSearchResponse
+                    let label = [request.query, request.cause ?? "", request.province ?? "", request.city ?? ""]
+                        .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                        .joined(separator: " · ")
+                    if label.isEmpty {
+                        result = CaseSearchResponse(ok: false, message: "请告诉我要检索的关键词、案由或案号")
+                    } else if let handler = self.caseSearchHandler {
+                        result = await handler(request)
+                    } else {
+                        result = CaseSearchResponse(ok: false, message: "案例检索未配置")
+                    }
+                    let replyText = label.isEmpty
+                        ? "你想检索什么案例？请给出关键词、案由或案号。"
+                        : result.formattedReply()
+                    let replyMessage = ChatMessage(
+                        role: "assistant",
+                        assistantId: "document",
+                        text: replyText,
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: result.items.isEmpty ? ["再检索一次"] : ["分析这些案例", "提炼裁判规则", "排查不利判例", "再检索一次"]
+                    )
+                    try? store.appendMessage(replyMessage)
+                    NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+                    self.respondEncodable(connection, status: 200,
+                                          value: ChatResponse(assistantId: "document", text: replyText, messageId: replyMessage.id))
+                    return
+                }
+                let result = await orchestrator.respondDetailed(
                     to: skillUse?.promptText ?? body.text,
                     history: history,
                     imageBase64: body.imageBase64,
@@ -949,25 +1020,29 @@ public final class HubServer {
                     preferredAssistantId: preferred,
                     skillContext: skillContext
                 )
+                let quickReplies: [String]? = result.caseSearchUsed
+                    ? (result.caseSearchItems.isEmpty ? ["再检索一次"] : ["分析这些案例", "提炼裁判规则", "排查不利判例", "再检索一次"])
+                    : nil
                 let replyMessage = ChatMessage(
                     role: "assistant",
-                    assistantId: assistant.id,
-                    text: reply,
+                    assistantId: result.assistant.id,
+                    text: result.text,
                     threadId: thread,
-                    taskId: taskId
+                    taskId: taskId,
+                    quickReplies: quickReplies
                 )
                 try? store.appendMessage(replyMessage)
                 if let contactId = body.contactId, !contactId.isEmpty {
                     try? store.addActivity(ClientActivity(
                         contactId: contactId,
-                        kind: assistant.roleKey == "document" ? "document" : "note",
-                        title: "远程任务完成 · \(assistant.name)",
-                        detail: String(reply.prefix(80))
+                        kind: result.assistant.roleKey == "document" ? "document" : "note",
+                        title: "远程任务完成 · \(result.assistant.name)",
+                        detail: String(result.text.prefix(80))
                     ))
                 }
                 NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
                 self.respondEncodable(connection, status: 200,
-                                      value: ChatResponse(assistantId: assistant.id, text: reply, messageId: replyMessage.id))
+                                      value: ChatResponse(assistantId: result.assistant.id, text: result.text, messageId: replyMessage.id))
             }
 
         case ("POST", "/api/assistants/update"):

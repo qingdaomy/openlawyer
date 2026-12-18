@@ -4,7 +4,9 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -174,7 +176,7 @@ fun SettingsScreen(state: AndroidState) {
     val s = state.settings
     Column(Modifier.fillMaxSize().background(MTheme.bg)) {
         OLTopBar(title = "设置", onBack = { state.pop() }, trailing = {
-            TopTextButton("保存") { state.saveSettings(syncModel = true) }
+            TopTextButton("保存") { state.saveSettings() }
         })
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
@@ -214,24 +216,16 @@ fun SettingsScreen(state: AndroidState) {
                 Text("外观仅保存在本机，更改立即生效。", color = MTheme.muted, fontSize = 10.sp, modifier = Modifier.padding(14.dp))
             }
 
-            FormSection("模型") {
-                FormTextField(s.baseURL, { state.settings = state.settings.copy(baseURL = it) }, "填写你自己的模型接口地址", keyboardType = KeyboardType.Uri)
-                FormDivider()
-                FormTextField(s.model, { state.settings = state.settings.copy(model = it) }, "填写你的模型名称")
-                FormDivider()
-                FormTextField(s.apiKey, { state.settings = state.settings.copy(apiKey = it) }, "填写你的 API Key", secure = true)
-                FormDivider()
-                FormActionRow("测试连接", null, MTheme.accent) { state.testModel() }
-                if (state.modelTestResult.isNotEmpty()) {
-                    FormDivider()
-                    Text(
-                        state.modelTestResult,
-                        color = if (state.modelTestResult.contains("成功")) MTheme.green else MTheme.red,
-                        fontSize = 10.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(14.dp)
-                    )
+            FormSection("案例检索") {
+                FormActionRow("打开中国裁判文书网登录", "building.columns.fill", MTheme.text) {
+                    state.openCaseSearchLogin()
                 }
                 FormDivider()
-                Text("接口地址与模型名称由律师填写自有配置，应用不预置任何模型地址。API Key 仅保存在本机。", color = MTheme.muted, fontSize = 10.sp, lineHeight = 15.sp, modifier = Modifier.padding(14.dp))
+                FormActionRow("去对话里查", "bubble.left.and.bubble.right.fill", MTheme.text) {
+                    state.openChat("group")
+                }
+                FormDivider()
+                Text("案例检索通过 Mac 上你本人登录的 Edge 会话进行，不保存本地案例库。", color = MTheme.muted, fontSize = 10.sp, modifier = Modifier.padding(14.dp))
             }
 
             FormSection("连接 Mac") {
@@ -341,11 +335,15 @@ private fun AndroidState.scopeRefresh() {
 
 @Composable
 fun DeliverablesScreen(state: AndroidState) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { state.loadDeliverables() }
+    val items = state.deliverables
+    val posterCount = items.count { it.type == "poster" }
+    val pptCount = items.count { it.type == "ppt" }
+    val h5Count = items.count { it.type == "h5" }
     Column(Modifier.fillMaxSize().background(MTheme.bg)) {
-        OLTopBar(title = "交付物", onBack = { state.pop() })
+        OLTopBar(title = "交付物", onBack = { state.pop() }, trailing = {
+            TopTextButton("刷新") { state.loadDeliverables(force = true) }
+        })
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -364,61 +362,201 @@ fun DeliverablesScreen(state: AndroidState) {
             DeliverableAction("safari", MTheme.green, "做一个对外展示 H5", "生成 Tailscale 公网 HTTPS 页面，并配一张带二维码的海报", enabled, 0.35f) {
                 askDeliverable(state, "帮我做一个对外展示的律师个人 H5 页面，带服务方向、服务流程和联系方式。")
             }
-            if (state.deliverables.isNotEmpty()) {
-                Text("已生成", color = MTheme.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                state.deliverables.forEach { item ->
+
+            Row(
+                Modifier.fillMaxWidth().mCard(padding = 14.dp).clickable { state.push(Route.DeliverablesList) },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(11.dp)
+            ) {
+                Box(
+                    Modifier.size(38.dp).clip(CircleShape).background(MTheme.accent.copy(alpha = 0.13f)),
+                    contentAlignment = Alignment.Center
+                ) { SymbolIcon("square.stack.3d.up.fill", MTheme.accent, 17.dp) }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text("已生成", color = MTheme.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${items.size} 项", color = MTheme.accent, fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.clip(CircleShape).background(MTheme.accent.copy(alpha = 0.12f)).padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text(
+                        if (items.isEmpty()) "按海报、PPT、H5 分类查看"
+                        else "全部 ${items.size} · 海报 $posterCount · PPT $pptCount · H5 $h5Count",
+                        color = MTheme.secondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MTheme.muted, modifier = Modifier.size(12.dp))
+            }
+            Text("生成结果会回到群聊或小媒对话，并在「已生成」里按海报、PPT、H5 分类汇总。", color = MTheme.muted, fontSize = 9.5.sp)
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DeliverablesListScreen(state: AndroidState) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var filter by remember { mutableStateOf("all") }
+    val filters = listOf("all" to "全部", "poster" to "海报", "ppt" to "PPT", "h5" to "H5")
+    val sorted = state.deliverables.sortedByDescending { it.createdAt }
+    val filtered = sorted.filter { filter == "all" || it.type == filter }
+
+    LaunchedEffect(Unit) { state.loadDeliverables() }
+
+    Column(Modifier.fillMaxSize().background(MTheme.bg)) {
+        OLTopBar(title = "已生成", onBack = { state.pop() }, trailing = {
+            TopTextButton("刷新") { state.loadDeliverables(force = true) }
+        })
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                filters.forEach { (key, label) ->
+                    val selected = filter == key
+                    val count = if (key == "all") sorted.size else sorted.count { it.type == key }
+                    val tint = when (key) {
+                        "poster" -> MTheme.purple
+                        "ppt" -> MTheme.accent
+                        "h5" -> MTheme.green
+                        else -> MTheme.accent
+                    }
                     Row(
-                        Modifier.fillMaxWidth().mCard(padding = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)
+                        Modifier.clip(CircleShape)
+                            .background(if (selected) tint.copy(alpha = 0.16f) else MTheme.panel)
+                            .border(1.dp, if (selected) tint.copy(alpha = 0.45f) else MTheme.border, CircleShape)
+                            .clickable { filter = key }
+                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        val path = item.path
-                        val isImageDeliverable = (item.type == "poster" || item.type == "h5") && !path.isNullOrEmpty()
-                        if (isImageDeliverable) {
-                            RemoteImage(path = path!!, state = state, width = 54.dp, height = 68.dp)
-                        } else {
-                            SymbolIcon(if (item.type == "h5") "safari" else "doc.richtext", MTheme.accent, 18.dp)
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(item.title, color = MTheme.text, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(OLDateFormat.dateTime(item.createdAt), color = MTheme.muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
-                            val url = item.url
-                            if (!url.isNullOrEmpty()) {
-                                Text(url, color = MTheme.accent, fontSize = 8.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        val url = item.url
-                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (!url.isNullOrEmpty()) {
-                                Text("打开 H5", color = MTheme.accent, fontSize = 10.sp, modifier = Modifier.clickable {
-                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { state.showToast("无法打开链接") }
-                                }.padding(4.dp))
-                            }
-                            if (!path.isNullOrEmpty()) {
-                                BorderedActionButton(if (item.type == "h5") "海报" else "下载", {
-                                    scope.launch {
-                                        val client = state.currentHubClient() ?: return@launch
-                                        val bytes = runCatching { HubApi.downloadMedia(client.first, client.second, path) }.getOrNull()
-                                        if (bytes == null) state.showToast("下载失败")
-                                        else {
-                                            val ext = path.substringAfterLast('.', "bin")
-                                            val mime = when (ext.lowercase()) {
-                                                "png" -> "image/png"
-                                                "jpg", "jpeg" -> "image/jpeg"
-                                                "pdf" -> "application/pdf"
-                                                else -> "application/octet-stream"
-                                            }
-                                            shareBytes(context, bytes, "deliverable-${System.currentTimeMillis()}.$ext", mime)
-                                        }
-                                    }
-                                }, tint = MTheme.accent)
-                            }
-                        }
+                        Text(label, color = if (selected) MTheme.text else MTheme.secondary, fontSize = 11.5.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                        Text("$count", color = tint.copy(alpha = 0.9f), fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                     }
                 }
             }
-            Text("生成结果会回到群聊或小媒对话，并自动汇总到这里。", color = MTheme.muted, fontSize = 9.5.sp)
+
+            if (filtered.isEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().mCard(padding = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SymbolIcon("square.stack.3d.up", MTheme.muted, 24.dp)
+                    Text(
+                        if (filter == "all") "还没有交付物" else "还没有${filters.first { it.first == filter }.second}",
+                        color = MTheme.secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium
+                    )
+                    Text("在对话里让小媒生成海报、PPT 或 H5，完成后会自动出现在这里", color = MTheme.muted, fontSize = 10.5.sp)
+                }
+            } else {
+                filtered.forEach { item ->
+                    DeliverableListRow(state, item, context, scope) { state.deleteDeliverable(item) }
+                }
+            }
             Spacer(Modifier.height(20.dp))
         }
+    }
+
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DeliverableListRow(
+    state: AndroidState,
+    item: DeliverableItem,
+    context: android.content.Context,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onDelete: () -> Unit,
+) {
+    val path = item.path
+    val url = item.url
+    var menuOpen by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+    Row(
+        Modifier.fillMaxWidth().mCard(padding = 11.dp).combinedClickable(onClick = {}, onLongClick = { menuOpen = true }),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        val isImageDeliverable = (item.type == "poster" || item.type == "h5") && !path.isNullOrEmpty()
+        if (isImageDeliverable) {
+            RemoteImage(path = path!!, state = state, width = 54.dp, height = 68.dp)
+        } else {
+            Box(
+                Modifier.size(38.dp).clip(CircleShape).background(MTheme.accent.copy(alpha = 0.10f)),
+                contentAlignment = Alignment.Center
+            ) {
+                SymbolIcon(
+                    when (item.type) {
+                        "poster" -> "photo.on.rectangle"
+                        "ppt" -> "rectangle.on.rectangle"
+                        "h5" -> "safari"
+                        else -> "doc.richtext"
+                    },
+                    MTheme.accent, 18.dp
+                )
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(item.title, color = MTheme.text, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                "${when (item.type) { "poster" -> "海报"; "ppt" -> "PPT"; "h5" -> "H5"; else -> "文件" }} · ${OLDateFormat.dateTime(item.createdAt)}",
+                color = MTheme.muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace
+            )
+            if (!url.isNullOrEmpty()) {
+                Text(url, color = MTheme.accent, fontSize = 8.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (!url.isNullOrEmpty()) {
+                Text("打开 H5", color = MTheme.accent, fontSize = 10.sp, modifier = Modifier.clickable {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { state.showToast("无法打开链接") }
+                }.padding(4.dp))
+            }
+            if (!path.isNullOrEmpty()) {
+                BorderedActionButton(if (item.type == "h5") "海报" else "下载", {
+                    scope.launch {
+                        val client = state.currentHubClient() ?: return@launch
+                        val bytes = runCatching { HubApi.downloadMedia(client.first, client.second, path) }.getOrNull()
+                        if (bytes == null) state.showToast("下载失败")
+                        else {
+                            val ext = path.substringAfterLast('.', "bin")
+                            val mime = when (ext.lowercase()) {
+                                "png" -> "image/png"
+                                "jpg", "jpeg" -> "image/jpeg"
+                                "pdf" -> "application/pdf"
+                                else -> "application/octet-stream"
+                            }
+                            shareBytes(context, bytes, "deliverable-${System.currentTimeMillis()}.$ext", mime)
+                        }
+                    }
+                }, tint = MTheme.accent)
+            }
+        }
+    }
+    DropdownMenu(
+        expanded = menuOpen,
+        onDismissRequest = { menuOpen = false },
+        containerColor = MTheme.panel
+    ) {
+        DropdownMenuItem(
+            text = { Text("删除", color = MTheme.red, fontSize = 14.sp) },
+            leadingIcon = {
+                Icon(Icons.Rounded.Delete, contentDescription = null, tint = MTheme.red, modifier = Modifier.size(18.dp))
+            },
+            onClick = {
+                menuOpen = false
+                onDelete()
+            }
+        )
+    }
     }
 }
 

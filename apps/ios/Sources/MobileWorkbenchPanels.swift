@@ -64,6 +64,51 @@ struct MobileQuickEntry: View {
     }
 }
 
+struct MobileAgentQuickEntry: View {
+    let assistant: Assistant
+    let unread: Bool
+    let action: () -> Void
+
+    private var roleTitle: String {
+        switch assistant.roleKey {
+        case "chief": return "总控"
+        case "content": return "内容"
+        case "client": return "客户"
+        case "document": return "文书"
+        case "schedule": return "日程"
+        case "intel": return "资讯"
+        default: return assistant.tagline
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                ZStack(alignment: .topTrailing) {
+                    MAvatar(assistant: assistant, size: 34)
+                    if unread {
+                        Circle()
+                            .fill(MTheme.red)
+                            .frame(width: 7, height: 7)
+                            .overlay(Circle().stroke(MTheme.bg, lineWidth: 1))
+                    }
+                }
+                Text(assistant.name)
+                    .scaledFont(size: 10.5, weight: .medium)
+                    .foregroundStyle(MTheme.text)
+                    .lineLimit(1)
+                Text(roleTitle)
+                    .scaledMono(8)
+                    .foregroundStyle(MTheme.muted)
+                    .lineLimit(1)
+            }
+            .frame(width: 70, alignment: .center)
+            .padding(.vertical, 6)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 struct MobileDashboardStat: View {
     let symbol: String
     let tint: Color
@@ -667,6 +712,36 @@ struct MobileWorkbenchKnowledgeSearchCard: View {
                     }
                     .buttonStyle(.plain)
                 }
+
+                NavigationLink {
+                    MobileKnowledge(initialMode: "cases")
+                        .environmentObject(state)
+                } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: "building.columns.fill")
+                            .scaledFont(size: 12, weight: .semibold)
+                            .foregroundStyle(MTheme.amber)
+                            .frame(width: 28, height: 28)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(MTheme.amber.opacity(0.13)))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("裁判文书网案例检索")
+                                .scaledFont(size: 11.5, weight: .medium)
+                                .foregroundStyle(MTheme.text)
+                            Text("多选案例交给小文分析")
+                                .scaledFont(size: 9.5)
+                                .foregroundStyle(MTheme.muted)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .scaledFont(size: 9, weight: .semibold)
+                            .foregroundStyle(MTheme.muted)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(MTheme.panelAlt.opacity(0.72)))
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(MTheme.border.opacity(0.75), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
             } else {
                 searchResults
             }

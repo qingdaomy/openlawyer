@@ -39,6 +39,7 @@ struct SettingsView: View {
                 profileCard
                 practiceCard
                 modelCard
+                caseSearchCard
                 automationCard
                 ttsCard
                 mediaCard
@@ -334,6 +335,27 @@ struct SettingsView: View {
                 Text("接口地址与模型名称由律师填写自有配置，应用不预置任何模型地址。API Key 仅保存在本机，不写入数据库，也不进入日志。")
                     .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
+            }
+        }
+    }
+
+    private var caseSearchCard: some View {
+        settingsCard(title: "案例检索", symbol: "building.columns.fill") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("通过你本人登录的 Edge 浏览器会话检索中国裁判文书网，不保存本地案例库。首次使用请先打开登录并完成登录/验证。")
+                    .scaledFont(size: 10)
+                    .foregroundStyle(Theme.muted)
+                    .lineSpacing(3)
+                HStack(spacing: 8) {
+                    Button("打开登录") { app.openWenshuLogin() }
+                        .buttonStyle(GhostButtonStyle())
+                    Button("去对话里查") { app.openChat(threadId: "group") }
+                        .buttonStyle(GhostButtonStyle())
+                    Spacer()
+                    Text("也可以在 知识 → 案例 中多选后交给小文分析")
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.muted)
+                }
             }
         }
     }

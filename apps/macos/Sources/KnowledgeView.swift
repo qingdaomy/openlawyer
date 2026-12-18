@@ -5,6 +5,7 @@ import OpenLawyerCore
 private enum KnowledgeMode: String, CaseIterable, Identifiable {
     case skills = "技能"
     case experts = "专家"
+    case cases = "案例"
     case laws = "法规"
     case documents = "文档"
     case contracts = "合同"
@@ -17,6 +18,7 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
         switch self {
         case .skills: return "sparkles"
         case .experts: return "person.crop.rectangle.stack.fill"
+        case .cases: return "building.columns.fill"
         case .laws: return "books.vertical.fill"
         case .documents: return "doc.text.fill"
         case .contracts: return "signature"
@@ -29,6 +31,7 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
         switch self {
         case .skills: return "开源规范"
         case .experts: return "工作流"
+        case .cases: return "裁判文书网"
         case .laws: return "离线检索"
         case .documents: return "个人文书"
         case .contracts: return "起草审查"
@@ -41,6 +44,7 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
         switch self {
         case .skills: return Theme.accent
         case .experts: return Theme.purple
+        case .cases: return Theme.amber
         case .laws: return Theme.teal
         case .documents: return Theme.green
         case .contracts: return Theme.amber
@@ -55,6 +59,8 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
             return "\(LegalSkillLibrary.skills.count) 项开源法律技能，内置离线规范，选中即可交给小文执行"
         case .experts:
             return "\(LegalSkillLibrary.experts.count) 套专家工作流，串联多项技能完成端到端交付"
+        case .cases:
+            return "通过你本人登录的 Edge 会话检索中国裁判文书网，支持多选后交小文分析"
         case .laws:
             return "离线法规库，检索现行有效条文与司法解释"
         case .documents:
@@ -72,6 +78,7 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
         switch request {
         case "skills", "技能": self = .skills
         case "experts", "专家": self = .experts
+        case "cases", "案例", "裁判文书": self = .cases
         case "laws", "法规": self = .laws
         case "documents", "文档": self = .documents
         case "contracts", "合同": self = .contracts
@@ -158,7 +165,7 @@ struct KnowledgeView: View {
             ForEach(KnowledgeMode.allCases) { item in
                 KnowledgeModeTile(
                     mode: item,
-                    count: count(for: item),
+                    countLabel: item == .cases ? "在线" : "\(count(for: item))",
                     selected: mode == item
                 ) {
                     withAnimation(.easeOut(duration: 0.16)) {
@@ -173,6 +180,7 @@ struct KnowledgeView: View {
         switch item {
         case .skills: return LegalSkillLibrary.skills.count
         case .experts: return LegalSkillLibrary.experts.count
+        case .cases: return 0
         case .laws: return LegalKnowledge.stats().laws
         case .documents: return app.documents.count
         case .contracts: return app.contractTemplates.count
@@ -190,6 +198,8 @@ struct KnowledgeView: View {
             LegalCatalogSection(kind: .skill)
         case .experts:
             LegalCatalogSection(kind: .expert)
+        case .cases:
+            CaseSearchPanel()
         case .laws:
             lawsSection
         case .documents:
@@ -502,7 +512,7 @@ struct KnowledgeView: View {
 
 private struct KnowledgeModeTile: View {
     let mode: KnowledgeMode
-    let count: Int
+    let countLabel: String
     let selected: Bool
     let action: () -> Void
     @State private var hovering = false
@@ -520,7 +530,7 @@ private struct KnowledgeModeTile: View {
                     }
                     .frame(width: 25, height: 25)
                     Spacer(minLength: 0)
-                    Text("\(count)")
+                    Text(countLabel)
                         .scaledMono(9)
                         .foregroundStyle(selected ? mode.tint : Theme.muted)
                         .lineLimit(1)

@@ -200,13 +200,288 @@ private fun stripInline(text: String): String = text
 // MARK: - Knowledge home
 
 private enum class KnowMode(val label: String, val caption: String) {
-    SKILLS("技能", "开源规范"), EXPERTS("专家", "工作流"), LAWS("法规", "离线检索")
+    SKILLS("技能", "开源规范"), EXPERTS("专家", "工作流"), CASES("案例", "裁判文书网"), LAWS("法规", "离线检索")
+}
+
+private data class CaseSearchFilters(
+    val keywordScope: String = "全文",
+    val cause: String = "",
+    val caseName: String = "",
+    val caseNo: String = "",
+    val courtName: String = "",
+    val courtLevel: String = "",
+    val caseType: String = "",
+    val procedureType: String = "",
+    val documentType: String = "",
+    val dateFrom: String = "",
+    val dateTo: String = "",
+    val caseLevel: String = "",
+    val publicType: String = "",
+    val judge: String = "",
+    val party: String = "",
+    val lawFirm: String = "",
+    val lawyer: String = "",
+    val legalBasis: String = "",
+) {
+    val activeCount: Int
+        get() = listOf(
+            cause, caseName, caseNo, courtName, courtLevel, caseType, procedureType, documentType,
+            dateFrom, dateTo, caseLevel, publicType, judge, party, lawFirm, lawyer, legalBasis
+        ).count { it.isNotBlank() }
+
+    fun toRequest(query: String, limit: Int = 50) = CaseSearchRequest(
+        query = query,
+        limit = limit,
+        keywordScope = keywordScope,
+        cause = cause.trim(),
+        caseName = caseName.trim(),
+        caseNo = caseNo.trim(),
+        courtName = courtName.trim(),
+        courtLevel = courtLevel,
+        caseType = caseType,
+        procedureType = procedureType,
+        documentType = documentType,
+        dateFrom = dateFrom.trim(),
+        dateTo = dateTo.trim(),
+        caseLevel = caseLevel,
+        publicType = publicType,
+        judge = judge.trim(),
+        party = party.trim(),
+        lawFirm = lawFirm.trim(),
+        lawyer = lawyer.trim(),
+        legalBasis = legalBasis.trim(),
+    )
+}
+
+private object CaseFilterOptions {
+    val scopes = listOf("全文", "首部", "当事人段", "诉讼记录", "事实", "理由", "判决结果", "尾部", "其他").map { it to it }
+    val courtLevels = listOf(
+        "" to "全部", "1" to "最高人民法院", "2" to "高级法院", "3" to "中级法院", "4" to "基层法院"
+    )
+    val caseTypes = listOf(
+        "" to "全部", "01" to "管辖案件", "02" to "刑事案件", "03" to "民事案件", "04" to "行政案件",
+        "05" to "国家赔偿与司法救助案件", "06" to "区际司法协助案件", "07" to "国际司法协助案件",
+        "08" to "司法制裁案件", "09" to "非诉保全审查案件", "10" to "执行案件",
+        "11" to "强制清算与破产案件", "99" to "其他案件"
+    )
+    val procedures = listOf(
+        "" to "全部", "0201" to "刑事一审", "0202" to "刑事二审", "0203" to "刑事审判监督", "0207" to "刑事再审",
+        "0301" to "民事一审", "0302" to "民事二审", "0303" to "民事审判监督", "0307" to "民事再审",
+        "0401" to "行政一审", "0402" to "行政二审", "0403" to "行政审判监督", "0407" to "行政再审"
+    )
+    val documentTypes = listOf(
+        "" to "全部", "01" to "判决书", "02" to "裁定书", "03" to "调解书", "04" to "决定书",
+        "05" to "通知书", "09" to "令", "10" to "其他"
+    )
+    val caseLevels = listOf("" to "全部", "01" to "指导性案例", "02" to "优秀文书")
+    val publicTypes = listOf("" to "全部", "01" to "文书公开", "02" to "信息公开")
+}
+
+@Composable
+private fun CaseTextField(label: String, value: String, placeholder: String = "", onChange: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, color = MTheme.secondary, fontSize = 9.5.sp)
+        BasicTextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = true,
+            textStyle = TextStyle(color = MTheme.text, fontSize = 11.sp),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(7.dp)).background(MTheme.bg)
+                .border(1.dp, MTheme.border, RoundedCornerShape(7.dp)).padding(horizontal = 8.dp, vertical = 7.dp),
+            decorationBox = { inner ->
+                Box {
+                    if (value.isEmpty()) Text(placeholder, color = MTheme.muted, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    inner()
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CaseSelectField(label: String, value: String, options: List<Pair<String, String>>, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = options.firstOrNull { it.first == value }?.second ?: "全部"
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, color = MTheme.secondary, fontSize = 9.5.sp)
+        Box {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(7.dp)).background(MTheme.bg)
+                    .border(1.dp, MTheme.border, RoundedCornerShape(7.dp))
+                    .clickable { expanded = true }.padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(selectedLabel, color = MTheme.text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = MTheme.muted, modifier = Modifier.size(14.dp))
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, containerColor = MTheme.panel) {
+                options.forEach { (code, title) ->
+                    DropdownMenuItem(
+                        text = { Text(title, color = if (code == value) MTheme.amber else MTheme.text, fontSize = 12.sp) },
+                        onClick = { expanded = false; onSelect(code) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CaseAdvancedFields(filters: CaseSearchFilters, onChange: (CaseSearchFilters) -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().mCard(padding = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("高级检索", color = MTheme.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("字段与分类对照中国裁判文书网", color = MTheme.muted, fontSize = 9.5.sp)
+            }
+            Text(
+                "清空条件", color = MTheme.accent, fontSize = 10.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { onChange(CaseSearchFilters()) }.padding(4.dp)
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { CaseSelectField("关键词范围", filters.keywordScope, CaseFilterOptions.scopes) { onChange(filters.copy(keywordScope = it)) } }
+            Box(Modifier.weight(1f)) { CaseTextField("案由", filters.cause, "如：民间借贷纠纷") { onChange(filters.copy(cause = it)) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { CaseTextField("案件名称", filters.caseName, "案件名称") { onChange(filters.copy(caseName = it)) } }
+            Box(Modifier.weight(1f)) { CaseTextField("案号", filters.caseNo, "案号") { onChange(filters.copy(caseNo = it)) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { CaseTextField("法院名称", filters.courtName, "法院名称") { onChange(filters.copy(courtName = it)) } }
+            Box(Modifier.weight(1f)) { CaseSelectField("法院层级", filters.courtLevel, CaseFilterOptions.courtLevels) { onChange(filters.copy(courtLevel = it)) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { CaseSelectField("案件类型", filters.caseType, CaseFilterOptions.caseTypes) { onChange(filters.copy(caseType = it)) } }
+            Box(Modifier.weight(1f)) { CaseSelectField("审判程序", filters.procedureType, CaseFilterOptions.procedures) { onChange(filters.copy(procedureType = it)) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { CaseSelectField("文书类型", filters.documentType, CaseFilterOptions.documentTypes) { onChange(filters.copy(documentType = it)) } }
+            Box(Modifier.weight(1f)) { CaseSelectField("案例等级", filters.caseLevel, CaseFilterOptions.caseLevels) { onChange(filters.copy(caseLevel = it)) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { CaseTextField("裁判日期起", filters.dateFrom, "YYYY-MM-DD") { onChange(filters.copy(dateFrom = it)) } }
+            Box(Modifier.weight(1f)) { CaseTextField("裁判日期止", filters.dateTo, "YYYY-MM-DD") { onChange(filters.copy(dateTo = it)) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { CaseSelectField("公开类型", filters.publicType, CaseFilterOptions.publicTypes) { onChange(filters.copy(publicType = it)) } }
+            Box(Modifier.weight(1f)) { CaseTextField("审判人员", filters.judge, "法官姓名") { onChange(filters.copy(judge = it)) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { CaseTextField("当事人", filters.party, "当事人名称") { onChange(filters.copy(party = it)) } }
+            Box(Modifier.weight(1f)) { CaseTextField("律所", filters.lawFirm, "律师事务所") { onChange(filters.copy(lawFirm = it)) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { CaseTextField("律师", filters.lawyer, "律师姓名") { onChange(filters.copy(lawyer = it)) } }
+            Box(Modifier.weight(1f)) { CaseTextField("法律依据", filters.legalBasis, "法条名称") { onChange(filters.copy(legalBasis = it)) } }
+        }
+    }
+}
+
+private data class AndroidCaseArticleBlock(val kind: String, val text: String)
+
+private fun formatCaseArticle(text: String): List<AndroidCaseArticleBlock> {
+    val courtSuffixes = listOf("人民法院", "法院")
+    val titleSuffixes = listOf("判决书", "裁定书", "调解书", "决定书", "通知书", "支付令", "令")
+    val signaturePrefixes = listOf("审判长", "审判员", "代理审判员", "人民陪审员", "书记员", "法官助理", "执行员", "法官")
+    val caseNoRegex = Regex("^[（(]\\d{4}[）)].*号$")
+    val dateRegex = Regex("^\\d{4}年\\d{1,2}月\\d{1,2}日$")
+    val result = mutableListOf<AndroidCaseArticleBlock>()
+    text.replace("\r\n", "\n").replace('\r', '\n').split('\n').forEach { rawLine ->
+        val line = rawLine.trim()
+        if (line.isEmpty()) return@forEach
+        val compact = line.replace(" ", "").replace("\u3000", "")
+        val firstKind = result.firstOrNull()?.kind
+        val kind = when {
+            compact.length <= 18 && signaturePrefixes.none { compact.startsWith(it) } &&
+                titleSuffixes.any { compact.endsWith(it) } -> "title"
+            compact.length <= 24 && courtSuffixes.any { compact.endsWith(it) } &&
+                (firstKind == null || firstKind == "court" || firstKind == "title") -> "court"
+            compact.length <= 24 && courtSuffixes.any { compact.endsWith(it) } -> "court"
+            caseNoRegex.matches(compact) -> "caseNo"
+            signaturePrefixes.any { compact.startsWith(it) } -> "signature"
+            dateRegex.matches(compact) -> "date"
+            else -> "paragraph"
+        }
+        result.add(AndroidCaseArticleBlock(kind, line))
+    }
+    return result
+}
+
+@Composable
+private fun CaseArticleDialog(text: String, onDismiss: () -> Unit) {
+    val blocks = remember(text) { formatCaseArticle(text) }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            Modifier.fillMaxWidth().fillMaxHeight(0.92f).padding(horizontal = 14.dp)
+                .clip(RoundedCornerShape(14.dp)).background(MTheme.bg)
+                .border(1.dp, MTheme.border, RoundedCornerShape(14.dp))
+        ) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                blocks.forEach { block ->
+                    when (block.kind) {
+                        "court" -> Text(
+                            block.text, color = MTheme.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center, fontFamily = FontFamily.Serif,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                        )
+                        "title" -> Text(
+                            block.text, color = MTheme.text, fontSize = 21.sp, fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center, fontFamily = FontFamily.Serif,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                        )
+                        "caseNo" -> Text(
+                            block.text, color = MTheme.text, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center, fontFamily = FontFamily.Serif,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 22.dp)
+                        )
+                        "signature" -> Row(
+                            Modifier.fillMaxWidth().padding(start = 90.dp, top = 2.dp, bottom = 2.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Text(block.text, color = MTheme.text, fontSize = 13.sp, fontFamily = FontFamily.Serif)
+                        }
+                        "date" -> Row(
+                            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Text(block.text, color = MTheme.text, fontSize = 13.sp, fontFamily = FontFamily.Serif)
+                        }
+                        else -> Text(
+                            "\u3000\u3000" + block.text, color = MTheme.text, fontSize = 13.5.sp,
+                            lineHeight = 23.sp, fontFamily = FontFamily.Serif,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                        )
+                    }
+                }
+            }
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(12.dp).size(28.dp).clip(CircleShape)
+                    .background(MTheme.panel).border(1.dp, MTheme.border, CircleShape)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = MTheme.secondary, modifier = Modifier.size(14.dp))
+            }
+        }
+    }
 }
 
 @Composable
 fun KnowledgeScreen(state: AndroidState, initialMode: String? = null, initialQuery: String? = null) {
     val startMode = when (initialMode) {
         "experts" -> KnowMode.EXPERTS
+        "cases" -> KnowMode.CASES
         "laws" -> KnowMode.LAWS
         else -> KnowMode.SKILLS
     }
@@ -217,10 +492,64 @@ fun KnowledgeScreen(state: AndroidState, initialMode: String? = null, initialQue
     var loading by remember { mutableStateOf(false) }
     var searched by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf("") }
+    val caseResults = remember { mutableStateListOf<CaseSearchItem>() }
+    val selectedCaseIds = remember { mutableStateListOf<String>() }
+    var caseLoading by remember { mutableStateOf(false) }
+    var caseSearched by remember { mutableStateOf(false) }
+    var caseMessage by remember { mutableStateOf("") }
+    var caseNeedLogin by remember { mutableStateOf(false) }
+    var caseTotal by remember { mutableIntStateOf(0) }
+    var caseSearchedQuery by remember { mutableStateOf("") }
+    var caseFilters by remember { mutableStateOf(CaseSearchFilters()) }
+    var showCaseAdvanced by remember { mutableStateOf(false) }
+    var caseArticle by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var articleLoadingId by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
 
+    fun resetCase() {
+        caseResults.clear(); selectedCaseIds.clear(); caseLoading = false; caseSearched = false
+        caseMessage = ""; caseNeedLogin = false; caseTotal = 0; caseSearchedQuery = ""
+        caseFilters = CaseSearchFilters(); showCaseAdvanced = false
+        caseArticle = null; articleLoadingId = null
+    }
     fun resetForMode() {
         query = ""; category = ""; lawResults = emptyList(); searched = false; errorText = ""
+        resetCase()
+    }
+    fun openArticleCase(item: CaseSearchItem) {
+        if (item.url.isEmpty() || articleLoadingId == item.id) return
+        articleLoadingId = item.id
+        state.fetchCaseArticle(item.url) { result ->
+            articleLoadingId = null
+            result.onSuccess { response ->
+                if (response.ok) caseArticle = item.title to response.text
+                else state.showToast(response.message.ifEmpty { "原文加载失败" })
+            }.onFailure { e ->
+                state.showToast(e.message ?: "原文加载失败")
+            }
+        }
+    }
+    fun searchCases(overrideQuery: String? = null) {
+        val q = (overrideQuery ?: query).trim()
+        val currentFilters = caseFilters
+        if ((q.isEmpty() && currentFilters.activeCount == 0) || caseLoading) return
+        query = q
+        if (!state.hubConnected) {
+            caseSearched = true; caseMessage = "请先在「我的 → 设置 → 连接 Mac」连接 Mac 工作助理"
+            caseNeedLogin = false; caseResults.clear(); selectedCaseIds.clear(); return
+        }
+        caseLoading = true; caseSearched = false; caseMessage = ""; caseNeedLogin = false
+        caseResults.clear(); selectedCaseIds.clear()
+        state.searchCases(currentFilters.toRequest(q, 50)) { result ->
+            caseLoading = false; caseSearched = true; caseSearchedQuery = q.ifEmpty { "高级检索" }
+            result.onSuccess { response ->
+                caseResults.clear(); caseResults.addAll(response.items)
+                caseTotal = response.count; caseNeedLogin = response.needLogin
+                caseMessage = if (response.ok && response.items.isNotEmpty()) "" else response.message.ifEmpty { if (response.ok) "未检索到相关文书" else "案例检索失败" }
+            }.onFailure { e ->
+                caseMessage = "案例检索失败：${e.message ?: "未知错误"}"
+            }
+        }
     }
     fun searchLaws() {
         val q = query.trim()
@@ -240,6 +569,9 @@ fun KnowledgeScreen(state: AndroidState, initialMode: String? = null, initialQue
         if (mode == KnowMode.LAWS && query.trim().isNotEmpty() && !searched) {
             searchLaws()
         }
+        if (mode == KnowMode.CASES && query.trim().isNotEmpty() && !caseSearched) {
+            searchCases()
+        }
     }
 
     Column(Modifier.fillMaxSize().background(MTheme.bg)) {
@@ -254,15 +586,16 @@ fun KnowledgeScreen(state: AndroidState, initialMode: String? = null, initialQue
                     KnowMode.entries.forEach { item ->
                         val selected = mode == item
                         val tint = when (item) {
-                            KnowMode.SKILLS -> MTheme.accent; KnowMode.EXPERTS -> MTheme.purple; KnowMode.LAWS -> MTheme.teal
+                            KnowMode.SKILLS -> MTheme.accent; KnowMode.EXPERTS -> MTheme.purple; KnowMode.CASES -> MTheme.amber; KnowMode.LAWS -> MTheme.teal
                         }
                         val count = when (item) {
                             KnowMode.SKILLS -> "${LegalLibrary.skills.size}"
                             KnowMode.EXPERTS -> "${LegalLibrary.experts.size}"
+                            KnowMode.CASES -> "在线"
                             KnowMode.LAWS -> "条文"
                         }
                         val symbol = when (item) {
-                            KnowMode.SKILLS -> "sparkles"; KnowMode.EXPERTS -> "person.crop.rectangle.stack.fill"; KnowMode.LAWS -> "books.vertical"
+                            KnowMode.SKILLS -> "sparkles"; KnowMode.EXPERTS -> "person.crop.rectangle.stack.fill"; KnowMode.CASES -> "building.columns.fill"; KnowMode.LAWS -> "books.vertical"
                         }
                         Column(
                             Modifier.weight(1f).height(80.dp).clip(RoundedCornerShape(13.dp))
@@ -285,10 +618,11 @@ fun KnowledgeScreen(state: AndroidState, initialMode: String? = null, initialQue
                 }
             }
             item {
-                val modeTint = when (mode) { KnowMode.SKILLS -> MTheme.accent; KnowMode.EXPERTS -> MTheme.purple; KnowMode.LAWS -> MTheme.teal }
+                val modeTint = when (mode) { KnowMode.SKILLS -> MTheme.accent; KnowMode.EXPERTS -> MTheme.purple; KnowMode.CASES -> MTheme.amber; KnowMode.LAWS -> MTheme.teal }
                 val placeholder = when (mode) {
                     KnowMode.SKILLS -> "搜索技能名称、场景或关键词，例如：合同审查"
                     KnowMode.EXPERTS -> "搜索专家名称、业务场景或配套技能"
+                    KnowMode.CASES -> "搜索裁判文书网案例，例如：竞业限制 劳动合同"
                     KnowMode.LAWS -> "搜索法条或法规名，例如：竞业限制"
                 }
                 Row(
@@ -314,16 +648,19 @@ fun KnowledgeScreen(state: AndroidState, initialMode: String? = null, initialQue
                             modifier = Modifier.size(16.dp).clickable {
                                 query = ""
                                 if (mode == KnowMode.LAWS) { lawResults = emptyList(); searched = false; errorText = "" }
+                                if (mode == KnowMode.CASES) { resetCase() }
                             }
                         )
                     }
-                    if (mode == KnowMode.LAWS) {
-                        val disabled = loading || query.trim().isEmpty()
+                    if (mode == KnowMode.LAWS || mode == KnowMode.CASES) {
+                        val busy = if (mode == KnowMode.LAWS) loading else caseLoading
+                        val disabled = busy || if (mode == KnowMode.CASES) (query.trim().isEmpty() && caseFilters.activeCount == 0) else query.trim().isEmpty()
                         Text(
-                            if (loading) "查询中…" else "检索",
+                            if (busy) "查询中…" else "检索",
                             color = MTheme.onAccent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(MTheme.accent.copy(alpha = if (disabled) 0.45f else 1f))
-                                .clickable(enabled = !disabled) { searchLaws() }.padding(horizontal = 11.dp, vertical = 6.dp)
+                                .clickable(enabled = !disabled) { if (mode == KnowMode.LAWS) searchLaws() else searchCases() }
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
                         )
                     }
                 }
@@ -352,6 +689,112 @@ fun KnowledgeScreen(state: AndroidState, initialMode: String? = null, initialQue
                         items(filtered, key = { "expert:${it.id}" }) { expert ->
                             ExpertCard(expert) { state.push(Route.LegalDetail("expert", expert.id)) }
                         }
+                    }
+                }
+                KnowMode.CASES -> {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(MTheme.panel)
+                                    .border(1.dp, MTheme.border, RoundedCornerShape(9.dp))
+                                    .clickable { showCaseAdvanced = !showCaseAdvanced }
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                SymbolIcon("slider.horizontal.3", MTheme.amber, 12.dp)
+                                Text(if (showCaseAdvanced) "收起高级检索" else "高级检索", color = MTheme.text, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                if (caseFilters.activeCount > 0) {
+                                    Text("${caseFilters.activeCount}", color = MTheme.amber, fontSize = 8.5.sp, fontFamily = FontFamily.Monospace,
+                                        modifier = Modifier.clip(CircleShape).background(MTheme.amber.copy(alpha = 0.14f)).padding(horizontal = 5.dp, vertical = 2.dp))
+                                }
+                                Spacer(Modifier.weight(1f))
+                                Icon(if (showCaseAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = MTheme.muted, modifier = Modifier.size(16.dp))
+                            }
+                            if (showCaseAdvanced) {
+                                CaseAdvancedFields(caseFilters) { caseFilters = it }
+                            }
+                        }
+                    }
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("试试", color = MTheme.muted, fontSize = 10.sp)
+                            listOf("竞业限制", "劳动合同解除", "民间借贷", "股权转让").forEach { item ->
+                                Text(
+                                    item, color = MTheme.secondary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.clip(CircleShape).background(MTheme.panel).border(1.dp, MTheme.border, CircleShape)
+                                        .clickable { query = item; searchCases(item) }.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (!state.hubConnected) {
+                        item { NoticeCard("未连接 Mac。案例检索通过 Mac 上你本人登录的 Edge 中国裁判文书网会话进行，请先连接 Mac。", MTheme.amber) }
+                    }
+                    if (caseLoading) {
+                        item {
+                            Row(Modifier.fillMaxWidth().mCard(padding = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CircularProgressIndicator(color = MTheme.accent, strokeWidth = 2.dp, modifier = Modifier.size(15.dp))
+                                Text("正在通过 Mac 上的中国裁判文书网登录会话检索…", color = MTheme.secondary, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    if (caseMessage.isNotEmpty()) {
+                        item {
+                            Column(Modifier.fillMaxWidth().mCard(padding = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(caseMessage, color = if (caseNeedLogin) MTheme.amber else MTheme.red, fontSize = 11.sp, lineHeight = 16.sp)
+                                if (caseNeedLogin) {
+                                    Text("请到 我的 → 设置 → 案例检索 中打开登录并完成登录后重试。", color = MTheme.secondary, fontSize = 10.5.sp)
+                                }
+                            }
+                        }
+                    }
+                    if (caseResults.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("共 $caseTotal 篇 · 展示 ${caseResults.size} 篇", color = MTheme.secondary, fontSize = 10.5.sp)
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        if (selectedCaseIds.size == caseResults.size) "取消全选" else "全选",
+                                        color = MTheme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
+                                            if (selectedCaseIds.size == caseResults.size) selectedCaseIds.clear()
+                                            else { selectedCaseIds.clear(); selectedCaseIds.addAll(caseResults.map { it.id }) }
+                                        }.padding(4.dp)
+                                    )
+                                }
+                                val selectedItems = caseResults.filter { selectedCaseIds.contains(it.id) }
+                                Box(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
+                                        .background(MTheme.accent.copy(alpha = if (selectedItems.isEmpty()) 0.35f else 1f))
+                                        .clickable(enabled = selectedItems.isNotEmpty()) {
+                                            state.analyzeCasesWithDocument(caseSearchedQuery.ifEmpty { query }, selectedItems)
+                                        }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("让小文分析所选案例（${selectedItems.size}）", color = MTheme.onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Text("勾选多份文书后交给小文，按争议焦点分析支持/不利观点；结论仅依据检索结果，摘要不足会提示打开原文核对。", color = MTheme.muted, fontSize = 9.5.sp, lineHeight = 14.sp)
+                            }
+                        }
+                        items(caseResults, key = { it.id }) { item ->
+                            CaseResultCard(
+                                item = item,
+                                selected = selectedCaseIds.contains(item.id),
+                                articleLoading = articleLoadingId == item.id,
+                                onToggle = {
+                                    if (selectedCaseIds.contains(item.id)) selectedCaseIds.remove(item.id) else selectedCaseIds.add(item.id)
+                                },
+                                onOpenArticle = { openArticleCase(item) }
+                            )
+                        }
+                    } else if (caseSearched && !caseLoading && !caseNeedLogin && caseMessage.isEmpty()) {
+                        item { EmptyLegalState("building.columns", "没有检索到相关文书", "换一个关键词、案由或争议焦点再试") }
                     }
                 }
                 KnowMode.LAWS -> {
@@ -405,6 +848,51 @@ fun KnowledgeScreen(state: AndroidState, initialMode: String? = null, initialQue
                         item { Text("来源：国家法律法规数据库 · Mac 离线法规库", color = MTheme.muted, fontSize = 9.sp) }
                     }
                 }
+            }
+        }
+    }
+    caseArticle?.let { (title, text) ->
+        CaseArticleDialog(text) { caseArticle = null }
+    }
+}
+
+@Composable
+private fun CaseResultCard(
+    item: CaseSearchItem,
+    selected: Boolean,
+    articleLoading: Boolean,
+    onToggle: () -> Unit,
+    onOpenArticle: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().mCard(padding = 12.dp).clickable(onClick = onToggle),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(
+            if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+            contentDescription = if (selected) "取消选择" else "选择",
+            tint = if (selected) MTheme.accent else MTheme.muted,
+            modifier = Modifier.size(19.dp).padding(top = 1.dp)
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(item.title, color = MTheme.text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (item.caseNo.isNotEmpty()) MCapsuleLabel(item.caseNo, MTheme.accent)
+                if (item.court.isNotEmpty()) MCapsuleLabel(item.court, MTheme.green)
+                if (item.judgmentDate.isNotEmpty()) MCapsuleLabel(item.judgmentDate, MTheme.secondary)
+            }
+            if (item.reason.isNotEmpty()) {
+                Text(item.reason, color = MTheme.secondary, fontSize = 10.5.sp, lineHeight = 16.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            }
+            if (item.url.isNotEmpty()) {
+                Text(
+                    if (articleLoading) "加载原文中…" else "在 OpenLawyer 中打开原文",
+                    color = MTheme.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(MTheme.accent.copy(alpha = 0.10f))
+                        .clickable(enabled = !articleLoading, onClick = onOpenArticle)
+                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                )
             }
         }
     }

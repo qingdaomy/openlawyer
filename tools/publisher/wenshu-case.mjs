@@ -1,0 +1,576 @@
+// 通过律师本人已登录的 Edge 浏览器会话检索中国裁判文书网。
+// 不保存账号密码，不绕过登录/验证码，仅在用户发起查询时读取当前检索结果页。
+import { chromium } from 'playwright-core';
+import { spawn } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const CDP = 'http://127.0.0.1:9334';
+const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+const PROFILE = path.join(os.homedir(), 'Library/Application Support/OpenLawyer/wenshu-edge');
+const SEARCH_URL = 'https://wenshu.court.gov.cn/website/wenshu/181217BMTKHNT2W0/index.html';
+
+const argv = process.argv.slice(2);
+const args = {};
+for (let i = 0; i < argv.length; i++) {
+  if (argv[i].startsWith('--')) {
+    const key = argv[i].slice(2);
+    const next = argv[i + 1];
+    if (next && !next.startsWith('--')) {
+      args[key] = next;
+      i++;
+    } else {
+      args[key] = true;
+    }
+  }
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function print(value) {
+  process.stdout.write(JSON.stringify(value) + '\n', () => process.exit(0));
+}
+
+const watchdog = setTimeout(() => {
+  print({ ok: false, count: 0, items: [], needLogin: true, message: '中国裁判文书网响应超时，请确认已在 Edge 中登录后重试' });
+}, 45000);
+
+async function launchEdge() {
+  fs.mkdirSync(PROFILE, { recursive: true });
+  spawn(EDGE, [
+    '--remote-debugging-port=9334',
+    `--user-data-dir=${PROFILE}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    SEARCH_URL,
+  ], { detached: true, stdio: 'ignore' }).unref();
+}
+
+async function connect() {
+  try {
+    return await chromium.connectOverCDP(CDP);
+  } catch {
+    await launchEdge();
+  }
+  for (let i = 0; i < 15; i++) {
+    await sleep(600);
+    try {
+      return await chromium.connectOverCDP(CDP);
+    } catch {}
+  }
+  throw new Error('无法连接 Edge 浏览器，请确认 Microsoft Edge 已安装');
+}
+
+async function getPage(browser) {
+  const context = browser.contexts()[0];
+  if (!context) throw new Error('无法读取浏览器会话');
+  let page = context.pages().find((p) => p.url().includes('wenshu.court.gov.cn'));
+  if (!page) page = await context.newPage();
+  return page;
+}
+
+async function openSearchPage(page) {
+  page.setDefaultTimeout(5000);
+  page.setDefaultNavigationTimeout(30000);
+  try {
+    await page.goto(SEARCH_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  } catch {}
+  await sleep(2000);
+  if (await page.locator('.search-inp').count().catch(() => 0) === 0) {
+    await sleep(1500);
+  }
+}
+
+function isLoginPage(page) {
+  const url = page.url();
+  return url.includes('181010CARHS5BS3C') || url.includes('open=login') || url.includes('open=reg');
+}
+
+// 把本次已登录会话的站点 Cookie 转为持久 Cookie，避免关闭 Edge 后再次要求登录。
+// 只延长浏览器自己签发的 Cookie 有效期，不保存账号密码，也不绕过登录/验证码。
+async function persistCookies(browser) {
+  try {
+    const context = browser.contexts()[0];
+    if (!context) return;
+    const cookies = await context.cookies('https://wenshu.court.gov.cn');
+    if (!cookies.length) return;
+    const expires = Math.floor(Date.now() / 1000) + 30 * 24 * 3600;
+    const updated = cookies.map((c) => ({
+      name: c.name,
+      value: c.value,
+      domain: c.domain,
+      path: c.path,
+      httpOnly: c.httpOnly,
+      secure: c.secure,
+      sameSite: c.sameSite,
+      expires: c.expires > 0 ? Math.max(c.expires, expires) : expires,
+    }));
+    await context.addCookies(updated);
+  } catch {}
+}
+
+function isLoggedInBody(text) {
+  const head = String(text || '').slice(0, 600);
+  if (/返回首页\s*注册/.test(head)) return false;
+  if (/扫码登录|用户登录|请登录/.test(head) && !/退出/.test(head)) return false;
+  return head.includes('退出') || head.includes('欢迎您') || head.includes('检索到');
+}
+
+async function bodyText(page) {
+  return await page.locator('body').innerText({ timeout: 3000 }).catch(() => '');
+}
+
+async function main() {
+  if (args.help) {
+    print({ ok: true, usage: 'wenshu-case.mjs --query 关键词 [--limit 5] | --open' });
+    return;
+  }
+  const browser = await connect();
+  const page = await getPage(browser);
+
+  if (args.open) {
+    await openSearchPage(page);
+    await page.bringToFront().catch(() => {});
+    if (!isLoginPage(page)) await persistCookies(browser);
+    try {
+      fs.mkdirSync(PROFILE, { recursive: true });
+      const lock = path.join(PROFILE, 'session-watch.lock');
+      let stale = false;
+      try {
+        const stat = fs.statSync(lock);
+        stale = Date.now() - stat.mtimeMs > 12 * 60 * 1000;
+      } catch {}
+      if (!fs.existsSync(lock) || stale) {
+        spawn(process.execPath, [fileURLToPath(import.meta.url), '--watch-session'], {
+          detached: true, stdio: 'ignore',
+        }).unref();
+      }
+    } catch {}
+    print({
+      ok: true,
+      needLogin: false,
+      message: '已打开中国裁判文书网，请在 Edge 中完成登录；登录后回到对话里检索案例。',
+      url: page.url(),
+    });
+    return;
+  }
+
+  if (args['watch-session']) {
+    const lock = path.join(PROFILE, 'session-watch.lock');
+    try {
+      fs.writeFileSync(lock, String(process.pid));
+      const context = browser.contexts()[0];
+      const deadline = Date.now() + 10 * 60 * 1000;
+      while (Date.now() < deadline) {
+        const pages = context ? context.pages().filter((p) => p.url().includes('wenshu.court.gov.cn')) : [];
+        const active = pages.find((p) => !isLoginPage(p));
+        if (active) {
+          const text = await bodyText(active);
+          if (isLoggedInBody(text)) {
+            await persistCookies(browser);
+            break;
+          }
+        }
+        await sleep(2000);
+      }
+    } catch {} finally {
+      try { fs.unlinkSync(lock); } catch {}
+    }
+    process.exit(0);
+  }
+
+  if (args.article) {
+    const target = String(args.article || '').trim();
+    const context = browser.contexts()[0];
+    if (!target || !context) {
+      print({ ok: false, message: '缺少原文地址' });
+      return;
+    }
+    const detailPage = await context.newPage();
+    try {
+      detailPage.setDefaultTimeout(5000);
+      detailPage.setDefaultNavigationTimeout(30000);
+      await detailPage.goto(target, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await sleep(2500);
+      if (isLoginPage(detailPage)) {
+        await detailPage.bringToFront().catch(() => {});
+        print({ ok: false, message: '登录状态已失效，请到 设置 → 案例检索 重新打开登录' });
+        await detailPage.close().catch(() => {});
+        return;
+      }
+      // 只取裁判文书正文容器（.PDF_pox / .qwContent），去掉网站导航、案由/案号元信息、公告等非原文内容。
+      const extractArticle = () => detailPage.evaluate(() => {
+        const clean = (root) => {
+          if (!root) return '';
+          const clone = root.cloneNode(true);
+          clone.querySelectorAll('script,style,noscript,.PDF_gg,.detail_guanlian,.yjjyPop,.yjjyPop4,#dfay01,#dfah01,.dftable,.PDF_cut').forEach((el) => el.remove());
+          return (clone.innerText || clone.textContent || '');
+        };
+        const selectors = ['.PDF_pox', '.qwContent', '#fullText', '.PDF_box .PDF_pox'];
+        for (const sel of selectors) {
+          const el = document.querySelector(sel);
+          if (!el) continue;
+          const text = clean(el);
+          if (text && text.trim().length > 30) return text;
+        }
+        return '';
+      }).catch(() => '');
+      let rawText = '';
+      for (let i = 0; i < 24; i++) {
+        rawText = await extractArticle();
+        if (rawText && rawText.trim().length > 60) break;
+        await sleep(500);
+      }
+      if (!rawText || !rawText.trim()) {
+        print({ ok: false, message: '原文内容为空，请稍后重试或确认登录状态有效' });
+      } else {
+        const cleaned = rawText
+          .replace(/\r\n?/g, '\n')
+          .replace(/\u00a0/g, ' ')
+          .replace(/[\u200b\u200c\u200d\ufeff]/g, '')
+          .split('\n')
+          .map((line) => line.replace(/[ \t]+$/g, '').trim())
+          .join('\n')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
+        if (!cleaned) {
+          print({ ok: false, message: '原文内容为空' });
+        } else {
+          await persistCookies(browser);
+          print({ ok: true, text: cleaned, message: '已加载裁判文书原文' });
+        }
+      }
+    } catch (error) {
+      print({ ok: false, message: '原文加载失败：' + (error?.message || String(error)) });
+    } finally {
+      await detailPage.close().catch(() => {});
+    }
+    return;
+  }
+
+  const rawParams = (() => {
+    if (args.params) {
+      try { return JSON.parse(String(args.params)); } catch { return {}; }
+    }
+    return {};
+  })();
+  const query = String(rawParams.query || args.query || '').trim();
+  const limit = Math.max(1, Math.min(Number(rawParams.limit || args.limit || 10), 100));
+  const scopeMap = {
+    '全文': 's21', 'full': 's21',
+    '首部': 's22', 'head': 's22',
+    '当事人段': 's53', 'party': 's53',
+    '诉讼记录': 's23', 'record': 's23',
+    '事实': 's25', 'facts': 's25',
+    '理由': 's26', 'reasoning': 's26',
+    '判决结果': 's27', 'result': 's27',
+    '尾部': 's28', 'tail': 's28',
+    '其他': 's54', 'other': 's54',
+  };
+  const scopeKey = scopeMap[String(rawParams.keywordScope || '全文')] || 's21';
+  const advancedFields = ['cause', 'caseName', 'caseNo', 'courtName', 'province', 'city', 'region',
+    'courtLevel', 'caseType', 'procedureType', 'documentType', 'dateFrom', 'dateTo', 'caseLevel',
+    'publicType', 'judge', 'party', 'lawFirm', 'lawyer', 'legalBasis'];
+  const hasAdvanced = advancedFields.some((key) => String(rawParams[key] || '').trim().length > 0);
+  if (!query && !hasAdvanced) {
+    print({ ok: false, count: 0, items: [], message: '请至少填写一个检索条件' });
+    return;
+  }
+
+  page.setDefaultTimeout(5000);
+  page.setDefaultNavigationTimeout(30000);
+
+  const buildQueryString = (causeResolved, regionResolved) => {
+    const parts = [];
+    const add = (key, value) => {
+      const text = String(value ?? '').trim();
+      if (text) parts.push(encodeURIComponent(key) + '=' + encodeURIComponent(text));
+    };
+    if (query) add(scopeKey, query);
+    if (String(rawParams.cause || '').trim()) {
+      add('s16', rawParams.cause);
+      if (causeResolved) add(causeResolved.key, causeResolved.id);
+    }
+    add('s1', rawParams.caseName);
+    add('s7', rawParams.caseNo);
+    if (regionResolved?.s33) add('s33', regionResolved.s33);
+    if (regionResolved?.s39) add('s39', regionResolved.s39);
+    if (!regionResolved?.s39 && regionResolved?.s2) add('s2', regionResolved.s2);
+    add('s2', rawParams.courtName);
+    add('s4', rawParams.courtLevel);
+    add('s8', rawParams.caseType);
+    add('s9', rawParams.procedureType || rawParams.procedure);
+    add('s6', rawParams.documentType);
+    add('cprqStart', rawParams.dateFrom);
+    add('cprqEnd', rawParams.dateTo);
+    add('s44', rawParams.caseLevel);
+    add('s43', rawParams.publicType);
+    add('s18', rawParams.judge);
+    add('s17', rawParams.party);
+    add('s20', rawParams.lawFirm);
+    add('s19', rawParams.lawyer);
+    add('flyj', rawParams.legalBasis);
+    return parts.join('&');
+  };
+
+  const causeName = String(rawParams.cause || '').trim();
+  let regionName = String(rawParams.region || '').trim();
+  let provinceName = String(rawParams.province || '').trim();
+  let cityName = String(rawParams.city || '').trim();
+  if (regionName) {
+    if (!provinceName && !cityName) {
+      if (/(省|自治区|特别行政区)$/.test(regionName) || ['北京市', '天津市', '上海市', '重庆市'].includes(regionName)) {
+        provinceName = regionName;
+      } else if (regionName.endsWith('市')) {
+        cityName = regionName;
+      }
+    }
+  }
+  let causeResolved = null;
+  let regionResolved = null;
+  if (causeName || provinceName || cityName) {
+    try {
+      await page.goto(SEARCH_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    } catch {}
+    await sleep(1800);
+    if (isLoginPage(page)) {
+      await page.bringToFront().catch(() => {});
+      print({
+        ok: false, count: 0, items: [], needLogin: true,
+        message: '登录状态已失效，请在 Edge 中完成中国裁判文书网登录后重试（登录一次后会保存在本机浏览器配置中）',
+        url: page.url(),
+      });
+      return;
+    }
+    if (causeName) {
+      causeResolved = await page.evaluate((name) => {
+        const dic = window.wenshulist?.dic;
+        if (!dic) return null;
+        const map = dic.ayNameKeyMap || {};
+        let item = map[name];
+        if (!item) {
+          const all = Object.values(dic.ayValueMap || {});
+          item = all.find((v) => v && v.text === name) || all.find((v) => v && v.text && (v.text.includes(name) || name.includes(v.text)));
+        }
+        if (!item || !item.id || item.id === '-1') return null;
+        let depth = 0;
+        let parent = item.parent;
+        while (parent && dic.ayValueMap && dic.ayValueMap[parent]) {
+          depth += 1;
+          parent = dic.ayValueMap[parent].parent;
+        }
+        return { key: 's' + (11 + depth), id: String(item.id), text: item.text || name };
+      }, causeName).catch(() => null);
+      if (!causeResolved) {
+        print({
+          ok: false, count: 0, items: [], needLogin: false,
+          message: `未在中国裁判文书网案由字典中找到「${causeName}」，请使用规范案由名称，例如：劳动争议、民间借贷、买卖合同纠纷`,
+        });
+        return;
+      }
+    }
+    if (provinceName || cityName) {
+      regionResolved = await page.evaluate(({ provinceName, cityName }) => {
+        const areas = window.wenshulist?.areas || [];
+        const norm = (v) => String(v || '').replace(/[省市]$/g, '');
+        const findArea = (name) => areas.find((a) => a.dataValue === name || a.title === name || norm(a.dataValue) === norm(name) || norm(a.title) === norm(name));
+        let area = provinceName ? findArea(provinceName) : null;
+        if (!area && cityName) {
+          // 仅给出地级市时，先从已知省份辖区里尝试匹配（由裁判文书网法院字典实时查询）。
+          const getFy = (parentCode) => {
+            let list = [];
+            try {
+              $.WebSite.getData({
+                cfg: 'com.lawyee.judge.dc.parse.dto.LoadDicDsoDTO@loadFyByCode',
+                param: { parentCode },
+                async: false,
+                rollback: (data) => { list = (data && data.fy) || []; },
+              });
+            } catch {}
+            return list;
+          };
+          for (const candidate of areas) {
+            const fy = getFy(candidate.fyCode);
+            const hit = fy.find((f) => (f.name || '').includes(norm(cityName)));
+            if (hit) {
+              return { s33: candidate.dataValue, s39: String(hit.code || ''), s2: hit.name || cityName };
+            }
+          }
+          return { s2: cityName };
+        }
+        if (!area) return null;
+        const out = { s33: area.dataValue };
+        if (cityName) {
+          let fyList = [];
+          try {
+            $.WebSite.getData({
+              cfg: 'com.lawyee.judge.dc.parse.dto.LoadDicDsoDTO@loadFyByCode',
+              param: { parentCode: area.fyCode },
+              async: false,
+              rollback: (data) => { fyList = (data && data.fy) || []; },
+            });
+          } catch {}
+          const hit = fyList.find((f) => (f.name || '').includes(cityName) || (f.name || '').includes(norm(cityName)));
+          if (hit && hit.code) out.s39 = String(hit.code);
+          else out.s2 = cityName;
+        }
+        return out;
+      }, { provinceName, cityName }).catch(() => null);
+      if (!regionResolved) {
+        print({
+          ok: false, count: 0, items: [], needLogin: false,
+          message: `未能解析地区「${provinceName || cityName}」，请填写标准省级或地市名称，例如：山东省、青岛市、威海市`,
+        });
+        return;
+      }
+    }
+  }
+
+  const qs = buildQueryString(causeResolved, regionResolved);
+  const pageId = 'ol' + Date.now() + Math.floor(Math.random() * 100000);
+  const targetURL = qs ? `${SEARCH_URL}?pageId=${pageId}&${qs}` : `${SEARCH_URL}?pageId=${pageId}`;
+  page.setDefaultNavigationTimeout(30000);
+  try {
+    await page.goto(targetURL, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  } catch {}
+  await sleep(2000);
+  if (isLoginPage(page)) {
+    await page.bringToFront().catch(() => {});
+    print({
+      ok: false, count: 0, items: [], needLogin: true,
+      message: '登录状态已失效，请在 Edge 中完成中国裁判文书网登录后重试（登录一次后会保存在本机浏览器配置中）',
+      url: page.url(),
+    });
+    return;
+  }
+
+  let sawResults = false;
+  let sawEmpty = false;
+  for (let i = 0; i < 12; i++) {
+    await sleep(800);
+    const count = await page.locator('.LM_list').count().catch(() => 0);
+    if (count > 0) {
+      sawResults = true;
+      break;
+    }
+    const body = await bodyText(page);
+    if (body.includes('暂无数据')) {
+      sawEmpty = true;
+      break;
+    }
+    const lower = body.toLowerCase();
+    if (lower.includes('请登录') || lower.includes('扫码登录') || lower.includes('用户登录') || lower.includes('验证码')) {
+      print({
+        ok: true, count: 0, items: [], needLogin: true,
+        message: '中国裁判文书网需要登录或人工验证，请在弹出的 Edge 窗口完成登录/验证后重试。',
+        url: page.url(),
+      });
+      return;
+    }
+  }
+
+  if (!sawResults) {
+    const body = await bodyText(page);
+    const excerpts = body.replace(/\s+/g, ' ').slice(0, 500);
+    const needLogin = !sawEmpty && (excerpts.includes('登录') || excerpts.includes('验证'));
+    print({
+      ok: sawEmpty,
+      count: 0,
+      items: [],
+      needLogin,
+      message: sawEmpty
+        ? '中国裁判文书网未检索到相关文书'
+        : (needLogin
+          ? '中国裁判文书网需要登录或人工验证，请在 Edge 窗口中完成登录后重试。'
+          : `暂未获取到检索结果（页面状态：${excerpts.slice(0, 160)}）`),
+      url: page.url(),
+    });
+    return;
+  }
+
+  const extractItems = async (max) => page.locator('.LM_list').evaluateAll((nodes, cap) => {
+    return nodes.slice(0, cap).map((node) => {
+      const link = node.querySelector('.list_title h4 a.caseName') || node.querySelector('.list_title h4 a');
+      let href = link?.getAttribute('href') || '';
+      if (href && !href.startsWith('http')) href = new URL(href, 'https://wenshu.court.gov.cn/website/wenshu/181217BMTKHNT2W0/index.html').toString();
+      const title = (link?.textContent || '').trim();
+      const court = (node.querySelector('.list_subtitle .slfyName')?.textContent || '').trim();
+      const caseNo = (node.querySelector('.list_subtitle .ah')?.textContent || '').trim();
+      const judgmentDate = (node.querySelector('.list_subtitle .cprq')?.textContent || '').trim();
+      const procedure = (node.querySelector('.labelTwo')?.textContent || '').trim();
+      const reason = (node.querySelector('.list_reason p')?.textContent || '').trim();
+      const tags = Array.from(node.querySelectorAll('.List_label span'))
+        .map((el) => (el.textContent || '').trim()).filter(Boolean);
+      let rowkey = '';
+      try { rowkey = new URL(href).searchParams.get('docId') || ''; } catch {}
+      if (!rowkey) rowkey = node.querySelector('.ListSelect')?.getAttribute('data-value') || '';
+      return {
+        id: rowkey || href || title,
+        title, court, caseNo, judgmentDate, procedure, reason, tags, url: href,
+        source: '中国裁判文书网',
+      };
+    });
+  }, max);
+
+  const totalText = await page.locator('.con_right').innerText().catch(() => '');
+  const m = totalText.match(/共检索到\s*(\d+)\s*篇/);
+  const total = m ? (Number(m[1]) || 0) : 0;
+  const targetCount = Math.min(limit, total > 0 ? total : limit);
+  const collected = [];
+  const seen = new Set();
+  const appendItems = (list) => {
+    for (const item of list) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      collected.push(item);
+      if (collected.length >= targetCount) break;
+    }
+  };
+  appendItems(await extractItems(targetCount));
+
+  let guardPages = 0;
+  while (collected.length < targetCount && guardPages < 40) {
+    guardPages += 1;
+    const nextBtn = page.locator('.pageButton').filter({ hasText: '下一页' }).first();
+    if (await nextBtn.count() === 0) break;
+    const cls = (await nextBtn.getAttribute('class').catch(() => '')) || '';
+    if (cls.includes('disabled')) break;
+    const firstBefore = await page.locator('.LM_list .ListSelect').first().getAttribute('data-value').catch(() => '');
+    await nextBtn.click({ timeout: 5000 }).catch(() => {});
+    let changed = false;
+    for (let i = 0; i < 20; i++) {
+      await sleep(350);
+      const firstAfter = await page.locator('.LM_list .ListSelect').first().getAttribute('data-value').catch(() => '');
+      if (firstAfter && firstAfter !== firstBefore) { changed = true; break; }
+    }
+    if (!changed) break;
+    const remaining = targetCount - collected.length;
+    appendItems(await extractItems(remaining));
+  }
+  const items = collected;
+  const finalTotal = total || items.length;
+  await persistCookies(browser);
+
+  print({
+    ok: true,
+    count: finalTotal,
+    items,
+    needLogin: false,
+    message: `已从中国裁判文书网检索到 ${finalTotal} 篇文书`,
+    query: (() => {
+      const bits = [];
+      if (query) bits.push(query);
+      if (causeName) bits.push(causeName);
+      if (provinceName) bits.push(provinceName);
+      if (cityName) bits.push(cityName);
+      if (rawParams.dateFrom || rawParams.dateTo) bits.push(`${rawParams.dateFrom || '不限'} 至 ${rawParams.dateTo || '不限'}`);
+      return bits.length ? bits.join(' · ') : (hasAdvanced ? '高级检索' : '');
+    })(),
+    url: page.url(),
+  });
+}
+
+main().catch((error) => {
+  print({ ok: false, count: 0, items: [], message: error?.message || String(error) });
+});

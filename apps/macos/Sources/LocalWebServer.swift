@@ -22,7 +22,14 @@ final class LocalWebServer {
                 self.process = process
                 self.port = candidate
                 Thread.sleep(forTimeInterval: 0.25)
-                return configureAddress(port: candidate)
+                if let address = configureAddress(port: candidate) {
+                    return address
+                }
+                if process.isRunning { process.terminate() }
+                self.process = nil
+                self.url = ""
+                self.isPublic = false
+                return nil
             } catch {
                 continue
             }
@@ -41,32 +48,28 @@ final class LocalWebServer {
         }
     }
 
-    private func configureAddress(port: Int) -> String {
-        if let tailscale = tailscalePath(), let dnsURL = tailscaleHTTPSURL(tailscale) {
-            let funnel = runTailscale(["funnel", "--bg", "--yes", "--https=443", "\(port)"])
-            if funnel.status == 0 {
-                configuredTailscale = true
-                isPublic = true
-                url = dnsURL
-                return dnsURL
-            }
-            let serve = runTailscale(["serve", "--bg", "--yes", "--https=443", "\(port)"])
-            if serve.status == 0 {
-                configuredTailscale = true
-                isPublic = false
-                url = dnsURL
-                lastError = "Tailscale 公网 Funnel 启动失败，已切换为 Tailscale 内网 HTTPS：\(funnel.output.prefix(160))"
-                return dnsURL
-            }
-            lastError = "Tailscale 地址启动失败：\(funnel.output.prefix(160))"
+    private func configureAddress(port: Int) -> String? {
+        guard let tailscale = tailscalePath(), let dnsURL = tailscaleHTTPSURL(tailscale) else {
+            lastError = "未检测到可用的 Tailscale，无法生成公网地址"
+            return nil
         }
-        let host = tailscaleIPv4() ?? "127.0.0.1"
-        url = "http://\(host):\(port)"
-        isPublic = false
-        if lastError == nil {
-            lastError = "未检测到可用的 Tailscale 公网地址，已回退到本地地址"
+        let funnel = runTailscale(["funnel", "--bg", "--yes", "--https=443", "\(port)"])
+        if funnel.status == 0 {
+            configuredTailscale = true
+            isPublic = true
+            url = dnsURL
+            return dnsURL
         }
-        return url
+        let serve = runTailscale(["serve", "--bg", "--yes", "--https=443", "\(port)"])
+        if serve.status == 0 {
+            configuredTailscale = true
+            isPublic = false
+            url = dnsURL
+            lastError = "Tailscale 公网 Funnel 启动失败，已切换为 Tailscale HTTPS 内网地址：\(funnel.output.prefix(160))"
+            return dnsURL
+        }
+        lastError = "Tailscale 公网地址启动失败：\(funnel.output.prefix(160))"
+        return nil
     }
 
     private func tailscalePath() -> String? {
