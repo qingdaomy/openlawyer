@@ -107,6 +107,9 @@ fun DashboardScreen(state: AndroidState) {
 
             state.workbenchSections.forEach { section ->
                 when (section) {
+                    WorkbenchSection.SMART_SEARCH -> {
+                        MobileSmartSearchSection(state = state, onLongPress = { showOrderEditor = true })
+                    }
                     WorkbenchSection.OVERVIEW -> OverviewSection(
                         state = state,
                         todayEvents = todayEvents,
@@ -307,6 +310,7 @@ private fun WorkbenchOrderDialog(state: AndroidState, onDismiss: () -> Unit) {
             }
             state.workbenchSections.forEachIndexed { index, section ->
                 val tint = when (section) {
+                    WorkbenchSection.SMART_SEARCH -> MTheme.accent
                     WorkbenchSection.OVERVIEW -> MTheme.teal
                     WorkbenchSection.CONTENT -> MTheme.amber
                     WorkbenchSection.KNOWLEDGE -> MTheme.teal
@@ -595,7 +599,7 @@ private fun TopicsCard(state: AndroidState) {
             ) { SymbolIcon("sparkles", MTheme.accent, 16.dp) }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("今日选题", color = MTheme.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text("结合执业方向生成 3 个短视频选题", color = MTheme.muted, fontSize = 10.5.sp)
+                Text("抓取全网热点，判断哪些适合做新闻", color = MTheme.muted, fontSize = 10.5.sp)
             }
             val generating = state.topicsGenerating
             Text(
@@ -608,13 +612,50 @@ private fun TopicsCard(state: AndroidState) {
             )
         }
 
+        if (state.hotTopics.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("当前热点 · 左右滑动查看", color = MTheme.secondary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.weight(1f))
+                    Text("共 ${state.hotTopics.size} 条", color = MTheme.muted, fontSize = 8.5.sp, fontFamily = FontFamily.Monospace)
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    state.hotTopics.forEachIndexed { index, item ->
+                        Column(
+                            Modifier.width(180.dp).clip(RoundedCornerShape(9.dp))
+                                .background(MTheme.panelAlt.copy(alpha = 0.8f))
+                                .border(1.dp, MTheme.border.copy(alpha = 0.8f), RoundedCornerShape(9.dp))
+                                .padding(9.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("#${index + 1}", color = MTheme.amber, fontSize = 8.5.sp, fontFamily = FontFamily.Monospace)
+                                Text(
+                                    item.platformName, color = MTheme.accent, fontSize = 9.sp, fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clip(CircleShape).background(MTheme.accent.copy(alpha = 0.12f))
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text(item.title, color = MTheme.text, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            if (item.snippet.isNotEmpty()) {
+                                Text(item.snippet, color = MTheme.muted, fontSize = 9.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (state.contentDraft.isEmpty()) {
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MTheme.panelAlt.copy(alpha = 0.72f)).padding(13.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text("还没有今日选题", color = MTheme.secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Text("点右上角「生成选题」，内容助理会结合你的执业方向给出候选。", color = MTheme.muted, fontSize = 10.5.sp, lineHeight = 16.sp)
+                Text("点右上角「生成选题」，小媒会抓取所选平台热点，判断哪些适合律师做新闻/短视频。", color = MTheme.muted, fontSize = 10.5.sp, lineHeight = 16.sp)
             }
         } else {
             Text(

@@ -52,6 +52,17 @@ struct MobileTeam: View {
                         .environmentObject(state)
                 }
             }
+            .navigationDestination(item: $state.openChatTarget) { target in
+                if target.threadId == "group" {
+                    if let chief = state.assistants.first(where: { $0.roleKey == "chief" }) {
+                        MobileChat(assistant: chief, isGroup: true)
+                            .environmentObject(state)
+                    }
+                } else if let assistant = state.assistants.first(where: { $0.id == target.threadId || $0.roleKey == target.threadId }) {
+                    MobileChat(assistant: assistant)
+                        .environmentObject(state)
+                }
+            }
             .sheet(isPresented: $showManage) {
                 TeamManageSheet(assistants: state.assistants) { updated in
                     state.saveTeam(updated)

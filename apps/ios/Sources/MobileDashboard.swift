@@ -7,6 +7,7 @@ struct MobileDashboard: View {
     @State private var showAddContact = false
     @State private var sectionOrder = MobileWorkbenchOrderStore.load()
     @State private var showOrderEditor = false
+    @State private var smartDestination: MobileSmartDestination?
 
     private var calendar: Calendar { Calendar.current }
 
@@ -69,6 +70,19 @@ struct MobileDashboard: View {
             .background(MTheme.bg)
             .refreshable { await refresh() }
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(item: $smartDestination) { destination in
+                switch destination {
+                case .knowledge(let mode, let query):
+                    MobileKnowledge(initialMode: mode, initialQuery: query)
+                        .environmentObject(state)
+                case .calendar:
+                    MobileCalendarView()
+                        .environmentObject(state)
+                case .deliverables:
+                    MobileDeliverables()
+                        .environmentObject(state)
+                }
+            }
             .sheet(isPresented: $showApprovals) {
                 NavigationStack {
                     MobileApprovalsList()
@@ -98,6 +112,11 @@ struct MobileDashboard: View {
     @ViewBuilder
     private func sectionView(_ section: MobileWorkbenchSection) -> some View {
         switch section {
+        case .smartSearch:
+            MobileSmartSearchSection(
+                onOpenOrder: { showOrderEditor = true },
+                onNavigate: { smartDestination = $0 }
+            )
         case .overview:
             overviewSection
         case .content:

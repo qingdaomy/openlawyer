@@ -37,6 +37,17 @@ public enum LLMError: Error, LocalizedError {
 }
 
 public final class LLMClient {
+    /// 默认直连，避免系统里残留/未启动的本地代理（127.0.0.1:7890 等）导致 URLSession 报
+    /// “Could not connect to the server.”；直连失败时再回退系统代理会话。
+    private static let directSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.timeoutIntervalForRequest = 240
+        config.timeoutIntervalForResource = 600
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }()
+
     public init() {}
 
     public func complete(
@@ -84,33 +95,44 @@ public final class LLMClient {
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        var lastEmptyError: Error?
-        for attempt in 0..<2 {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse else { throw LLMError.decoding }
-            guard (200..<300).contains(http.statusCode) else {
-                throw LLMError.http(http.statusCode, String(data: data, encoding: .utf8) ?? "")
-            }
-
-            // 某些网关会在 HTTP 200 的响应体里返回 error 对象，先识别出来。
-            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let error = object["error"] {
-                if let dict = error as? [String: Any],
-                   let message = dict["message"] as? String, !message.isEmpty {
-                    throw LLMError.http(http.statusCode, message)
-                }
-                throw LLMError.http(http.statusCode, String(describing: error))
-            }
-
+        var lastNetworkError: Error?
+        let sessions: [URLSession] = [Self.directSession, .shared]
+        for (sessionIndex, session) in sessions.enumerated() {
             do {
-                return try Self.extractReply(from: data)
-            } catch LLMError.empty {
-                lastEmptyError = LLMError.empty
-                // 思考模型偶发空正文，自动补发一次，避免律师直接看到失败。
-                if attempt == 0 { continue }
+                var lastEmptyError: Error?
+                for attempt in 0..<2 {
+                    let (data, response) = try await session.data(for: request)
+                    guard let http = response as? HTTPURLResponse else { throw LLMError.decoding }
+                    guard (200..<300).contains(http.statusCode) else {
+                        throw LLMError.http(http.statusCode, String(data: data, encoding: .utf8) ?? "")
+                    }
+
+                    // 某些网关会在 HTTP 200 的响应体里返回 error 对象，先识别出来。
+                    if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let error = object["error"] {
+                        if let dict = error as? [String: Any],
+                           let message = dict["message"] as? String, !message.isEmpty {
+                            throw LLMError.http(http.statusCode, message)
+                        }
+                        throw LLMError.http(http.statusCode, String(describing: error))
+                    }
+
+                    do {
+                        return try Self.extractReply(from: data)
+                    } catch LLMError.empty {
+                        lastEmptyError = LLMError.empty
+                        // 思考模型偶发空正文，自动补发一次，避免律师直接看到失败。
+                        if attempt == 0 { continue }
+                    }
+                }
+                throw lastEmptyError ?? LLMError.empty
+            } catch let error as URLError where sessionIndex == 0 {
+                // 直连失败时再尝试系统代理会话，兼容必须走代理的网络环境。
+                lastNetworkError = error
+                continue
             }
         }
-        throw lastEmptyError ?? LLMError.empty
+        throw lastNetworkError ?? LLMError.empty
     }
 
     /// 兼容不同 OpenAI 兼容网关的响应格式：

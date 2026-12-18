@@ -489,6 +489,7 @@ public final class HubServer {
     }
     public var caseLoginHandler: (() -> Void)?
     public var caseArticleHandler: ((String) async -> CaseArticleResponse)?
+    public var topicsGenerateHandler: (() async -> HotTopicsResponse?)?
     public var contentProduceHandler: ((ContentProduceRequest) -> Void)?
     /// Lets the host app intercept a remote chat message (poster/PPT/H5/video
     /// intents) before the generic model reply. Returning true means handled.
@@ -679,6 +680,17 @@ public final class HubServer {
                 settings: safeSettings
             )
             respondEncodable(connection, status: 200, value: payload)
+
+        case ("POST", "/api/topics/generate"):
+            guard let handler = topicsGenerateHandler else {
+                respondEncodable(connection, status: 200,
+                                 value: HotTopicsResponse(ok: false, message: "今日选题生成未配置"))
+                return
+            }
+            Task {
+                let result = await handler() ?? HotTopicsResponse(ok: false, message: "今日选题生成未配置")
+                self.respondEncodable(connection, status: 200, value: result)
+            }
 
         case ("POST", "/api/cases/open"):
             caseLoginHandler?()

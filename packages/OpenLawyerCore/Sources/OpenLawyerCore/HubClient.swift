@@ -192,6 +192,10 @@ public struct HubClient: Sendable {
         _ = try await post("/api/cases/open", body: EmptyRequest(), as: EmptyResponse.self)
     }
 
+    public func generateTopics() async throws -> HotTopicsResponse {
+        try await post("/api/topics/generate", body: EmptyRequest(), as: HotTopicsResponse.self)
+    }
+
     public func caseArticle(url: String) async throws -> CaseArticleResponse {
         try await post("/api/cases/article", body: CaseArticleRequest(url: url), as: CaseArticleResponse.self)
     }

@@ -69,6 +69,7 @@ final class LegalSkillsTests: XCTestCase {
         XCTAssertTrue(context?.contains("合同审查") ?? false)
         XCTAssertTrue(context?.contains("立场决定一切") ?? false)
         XCTAssertTrue(context?.contains("不得虚构") ?? false)
+        XCTAssertTrue(context?.contains("严禁在回复中出现") ?? false)
         XCTAssertNil(LegalSkillLibrary.promptContext(kind: "skill", id: "missing"))
     }
 

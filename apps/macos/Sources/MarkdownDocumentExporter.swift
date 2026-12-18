@@ -14,7 +14,23 @@ enum MarkdownDocumentExporter {
     }
 
     static func exportPDF(title: String, body: String, lawyerName: String = "", firmName: String = "") -> URL? {
+        let safeName = safeFileName(title)
+        let url = desktopDirectory.appendingPathComponent("\(safeName)-\(Int(Date().timeIntervalSince1970)).pdf")
+        return renderPDF(title: title, body: body, lawyerName: lawyerName, firmName: firmName, to: url) ? url : nil
+    }
+
+    /// 供移动端 Hub 调用：在内存/临时文件中生成 PDF 数据，不落桌面。
+    static func pdfData(title: String, body: String, lawyerName: String = "", firmName: String = "") -> Data? {
         guard Thread.isMainThread else { return nil }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openlawyer-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        guard renderPDF(title: title, body: body, lawyerName: lawyerName, firmName: firmName, to: url) else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    private static func renderPDF(title: String, body: String, lawyerName: String, firmName: String, to url: URL) -> Bool {
+        guard Thread.isMainThread else { return false }
         let html = buildHTML(title: title, body: body, lawyerName: lawyerName, firmName: firmName)
         guard let data = html.data(using: .utf8),
               let attributed = try? NSAttributedString(
@@ -25,7 +41,7 @@ enum MarkdownDocumentExporter {
                 ],
                 documentAttributes: nil
               ) else {
-            return nil
+            return false
         }
         let pageWidth: CGFloat = 595
         let pageHeight: CGFloat = 842
@@ -54,15 +70,12 @@ enum MarkdownDocumentExporter {
         printInfo.isHorizontallyCentered = false
         printInfo.isVerticallyCentered = false
         printInfo.jobDisposition = .save
-
-        let safeName = safeFileName(title)
-        let url = desktopDirectory.appendingPathComponent("\(safeName)-\(Int(Date().timeIntervalSince1970)).pdf")
         printInfo.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = url
         let operation = NSPrintOperation(view: textView, printInfo: printInfo)
         operation.showsPrintPanel = false
         operation.showsProgressPanel = false
         operation.run()
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        return FileManager.default.fileExists(atPath: url.path)
     }
 
     static func exportWord(title: String, body: String, lawyerName: String = "", firmName: String = "") -> URL? {
@@ -99,8 +112,10 @@ enum MarkdownDocumentExporter {
     }
 
     private static var desktopDirectory: URL {
-        FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser
+        WorkDocumentsFolder.prepare()
+        let dir = WorkDocumentsFolder.exports
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
     }
 
     private static func safeFileName(_ title: String) -> String {

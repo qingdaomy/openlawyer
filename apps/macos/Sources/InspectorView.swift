@@ -12,6 +12,7 @@ struct InspectorView: View {
     @State private var showRecord = false
     @State private var showAddMatter = false
     @State private var showAddQuickAction = false
+    @State private var showPersonalSettings = false
     @State private var quickActionToDelete: QuickActionItem?
     @State private var draggingQuickActionID: String?
 
@@ -369,7 +370,7 @@ struct InspectorView: View {
     private var overview: some View {
         VStack(alignment: .leading, spacing: 14) {
             Button {
-                app.openPersonalSettings()
+                showPersonalSettings = true
             } label: {
                 HStack(spacing: 10) {
                     if let avatar = ProfileStore.loadAvatar() {
@@ -403,17 +404,7 @@ struct InspectorView: View {
                                 .lineLimit(1)
                         }
                     }
-                    Spacer(minLength: 4)
-                    VStack(spacing: 2) {
-                        Image(systemName: "chevron.right")
-                            .scaledFont(size: 9, weight: .semibold)
-                            .foregroundStyle(Theme.muted)
-                        Text("个人设置")
-                            .scaledFont(size: 8.5)
-                            .foregroundStyle(Theme.muted)
-                            .lineLimit(1)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
                 }
                 .padding(8)
                 .background(
@@ -427,7 +418,7 @@ struct InspectorView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("点击进入个人设置：个人资料、执业方向等")
+            .help("点击打开个人设置：个人资料、执业方向等")
 
             Divider().overlay(Theme.border)
 
@@ -479,11 +470,43 @@ struct InspectorView: View {
 
             Spacer(minLength: 0)
 
-            Text("数据保存在本机 · \(app.dbPath)")
-                .scaledMono(8.5)
-                .foregroundStyle(Theme.muted)
-                .lineLimit(2)
-                .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    openWorkingDirectory()
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "folder.fill")
+                            .scaledFont(size: 10, weight: .medium)
+                            .foregroundStyle(Theme.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("工作文档 · 点击打开")
+                                .scaledFont(size: 9.5, weight: .medium)
+                                .foregroundStyle(Theme.secondary)
+                            Text(workingDirectoryURL.path)
+                                .scaledMono(8.5)
+                                .foregroundStyle(Theme.muted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "arrow.up.forward.square")
+                            .scaledFont(size: 10, weight: .medium)
+                            .foregroundStyle(Theme.muted)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panel.opacity(0.6)))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border.opacity(0.7), lineWidth: 1))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("在 Finder 中打开工作文档目录：\(workingDirectoryURL.path)")
+
+            }
+        }
+        .sheet(isPresented: $showPersonalSettings) {
+            PersonalSettingsSheet()
+                .environmentObject(app)
         }
         .sheet(isPresented: $showAddQuickAction) {
             QuickActionPickerSheet()
@@ -503,6 +526,15 @@ struct InspectorView: View {
         } message: {
             Text("确认从右侧快捷动作中删除「\(quickActionToDelete?.title ?? "")」？")
         }
+    }
+
+    private var workingDirectoryURL: URL {
+        WorkDocumentsFolder.root
+    }
+
+    private func openWorkingDirectory() {
+        let url = WorkDocumentsFolder.prepare()
+        NSWorkspace.shared.open(url)
     }
 
     private func activitySymbol(_ kind: String) -> String {

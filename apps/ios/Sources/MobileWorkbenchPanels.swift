@@ -367,7 +367,7 @@ struct MobileWorkbenchTopicsCard: View {
                     Text("今日选题")
                         .scaledFont(size: 15, weight: .semibold)
                         .foregroundStyle(MTheme.text)
-                    Text("结合执业方向生成 3 个短视频选题")
+                    Text("抓取全网热点，判断哪些适合做新闻")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(MTheme.muted)
                 }
@@ -394,12 +394,62 @@ struct MobileWorkbenchTopicsCard: View {
                 .disabled(state.topicsGenerating)
             }
 
+            if !state.hotTopics.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text("当前热点 · 左右滑动查看")
+                            .scaledFont(size: 10.5, weight: .medium)
+                            .foregroundStyle(MTheme.secondary)
+                        Spacer()
+                        Text("共 \(state.hotTopics.count) 条")
+                            .scaledMono(8.5)
+                            .foregroundStyle(MTheme.muted)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(state.hotTopics.enumerated()), id: \.element.id) { index, item in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 4) {
+                                        Text("#\(index + 1)")
+                                            .scaledMono(8.5)
+                                            .foregroundStyle(MTheme.amber)
+                                        Text(item.platformName)
+                                            .scaledFont(size: 9, weight: .semibold)
+                                            .foregroundStyle(MTheme.accent)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 2)
+                                            .background(Capsule().fill(MTheme.accent.opacity(0.12)))
+                                        Spacer(minLength: 0)
+                                    }
+                                    Text(item.title)
+                                        .scaledFont(size: 11, weight: .medium)
+                                        .foregroundStyle(MTheme.text)
+                                        .lineLimit(3)
+                                        .multilineTextAlignment(.leading)
+                                    if !item.snippet.isEmpty {
+                                        Text(item.snippet)
+                                            .scaledFont(size: 9)
+                                            .foregroundStyle(MTheme.muted)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                .padding(9)
+                                .frame(width: 180, alignment: .topLeading)
+                                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(MTheme.panelAlt.opacity(0.8)))
+                                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(MTheme.border.opacity(0.8), lineWidth: 1))
+                            }
+                        }
+                        .padding(.vertical, 1)
+                    }
+                }
+            }
+
             if state.contentDraft.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("还没有今日选题")
                         .scaledFont(size: 12, weight: .medium)
                         .foregroundStyle(MTheme.secondary)
-                    Text("点右上角「生成选题」，内容助理会结合你的执业方向给出候选。")
+                    Text("点右上角「生成选题」，小媒会抓取所选平台热点，判断哪些适合律师做新闻/短视频。")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(MTheme.muted)
                         .lineSpacing(3)

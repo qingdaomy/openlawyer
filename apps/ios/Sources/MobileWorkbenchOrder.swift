@@ -2,6 +2,7 @@ import SwiftUI
 import OpenLawyerCore
 
 enum MobileWorkbenchSection: String, CaseIterable, Identifiable {
+    case smartSearch
     case overview
     case content
     case knowledge
@@ -11,6 +12,7 @@ enum MobileWorkbenchSection: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .smartSearch: return "智能搜索"
         case .overview: return "今日概览"
         case .content: return "内容获客"
         case .knowledge: return "知识与技能"
@@ -20,6 +22,7 @@ enum MobileWorkbenchSection: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .smartSearch: return "sparkles"
         case .overview: return "square.grid.2x2.fill"
         case .content: return "megaphone.fill"
         case .knowledge: return "books.vertical.fill"
@@ -29,6 +32,7 @@ enum MobileWorkbenchSection: String, CaseIterable, Identifiable {
 
     var tint: Color {
         switch self {
+        case .smartSearch: return MTheme.accent
         case .overview: return MTheme.teal
         case .content: return MTheme.amber
         case .knowledge: return MTheme.teal
@@ -46,6 +50,10 @@ enum MobileWorkbenchOrderStore {
         var result: [MobileWorkbenchSection] = []
         for item in saved where !result.contains(item) {
             result.append(item)
+        }
+        // 老版本保存过排序时，把新增的智能搜索放到最前，之后仍可自由拖动调整。
+        if !result.contains(.smartSearch) {
+            result.insert(.smartSearch, at: 0)
         }
         for item in MobileWorkbenchSection.allCases where !result.contains(item) {
             result.append(item)

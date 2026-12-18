@@ -21,6 +21,8 @@ struct MobileChat: View {
     @State private var previewImage: UIImage?
     @State private var shareFile: URL?
     @State private var showShareFile = false
+    @State private var pdfPreviewItem: PDFPreviewItem?
+    @State private var pdfLoadingMessageID: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -108,6 +110,9 @@ struct MobileChat: View {
                 ActivityView(items: [shareFile])
             }
         }
+        .sheet(item: $pdfPreviewItem) { item in
+            MobilePDFPreviewSheet(url: item.url)
+        }
         .sheet(item: $selectedMessage) { message in
             MessageDetailSheet(
                 message: message,
@@ -116,21 +121,67 @@ struct MobileChat: View {
         }
     }
 
-    private func downloadAndShare(_ path: String) async {
+    private func openMediaFile(_ path: String) async {
         guard let client = HubClient(baseURL: state.hubURL, token: state.hubToken) else { return }
         do {
             let data = try await client.downloadMedia(path: path)
             let ext = (path as NSString).pathExtension.isEmpty ? "bin" : (path as NSString).pathExtension
-            let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("chat-\(Int(Date().timeIntervalSince1970)).\(ext)")
-            try data.write(to: url)
+            let name = ((path as NSString).lastPathComponent.isEmpty ? "文件" : (path as NSString).lastPathComponent)
+            let fileName = name.lowercased().hasSuffix(".\(ext.lowercased())") ? name : "\(name).\(ext)"
+            let url = fileURLInTemp(data: data, filename: fileName)
             await MainActor.run {
-                shareFile = url
-                showShareFile = true
+                if ext.lowercased() == "pdf" {
+                    pdfPreviewItem = PDFPreviewItem(url: url)
+                } else {
+                    shareFile = url
+                    showShareFile = true
+                }
             }
         } catch {
             await MainActor.run { state.toast = "文件下载失败" }
         }
+    }
+
+    private var isDocumentAssistant: Bool {
+        if let role = state.assistants.first(where: { $0.id == assistant.id || $0.roleKey == assistant.id })?.roleKey {
+            return role == "document"
+        }
+        return assistant.roleKey == "document"
+    }
+
+    private func openMessageAsPDF(_ message: ChatMessage) async {
+        guard let client = HubClient(baseURL: state.hubURL, token: state.hubToken) else {
+            state.toast = "请先连接 Mac 工作助理"
+            return
+        }
+        await MainActor.run { pdfLoadingMessageID = message.id }
+        defer { Task { @MainActor in self.pdfLoadingMessageID = nil } }
+        do {
+            let data = try await client.contractPDF(
+                title: "小文文档",
+                body: message.text,
+                reference: "",
+                contactId: nil
+            )
+            let url = fileURLInTemp(data: data, filename: "小文文档-\(Int(Date().timeIntervalSince1970)).pdf")
+            await MainActor.run {
+                pdfLoadingMessageID = nil
+                pdfPreviewItem = PDFPreviewItem(url: url)
+            }
+        } catch {
+            await MainActor.run {
+                pdfLoadingMessageID = nil
+                state.toast = "PDF 生成失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func fileURLInTemp(data: Data, filename: String) -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("OpenLawyerFiles", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(filename)
+        try? data.write(to: url)
+        return url
     }
 
     private func previewVideo(path: String) {
@@ -252,12 +303,13 @@ struct MobileChat: View {
                             previewImage = image
                         }
                     } else if let path = message.mediaPath, message.mediaKind == "file" {
+                        let isPDF = path.lowercased().hasSuffix(".pdf")
                         Button {
-                            Task { await downloadAndShare(path) }
+                            Task { await openMediaFile(path) }
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "doc.richtext")
-                                Text("打开 / 分享文件")
+                                Text(isPDF ? "打开 PDF 文档" : "打开 / 分享文件")
                             }
                             .scaledFont(size: 11, weight: .medium)
                             .foregroundStyle(MTheme.accent)
@@ -266,6 +318,32 @@ struct MobileChat: View {
                             .background(Capsule().fill(MTheme.accent.opacity(0.12)))
                         }
                         .buttonStyle(.plain)
+                    }
+
+                    if message.role == "assistant",
+                       message.assistantId == assistantIdForDocument(state),
+                       !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       message.mediaKind != "file" {
+                        Button {
+                            Task { await openMessageAsPDF(message) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if pdfLoadingMessageID == message.id {
+                                    ProgressView().controlSize(.small)
+                                    Text("正在生成 PDF…")
+                                } else {
+                                    Image(systemName: "doc.richtext.fill")
+                                    Text("打开 PDF 文档")
+                                }
+                            }
+                            .scaledFont(size: 11, weight: .medium)
+                            .foregroundStyle(MTheme.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(MTheme.accent.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(pdfLoadingMessageID == message.id)
                     }
 
                     if let path = message.mediaPath, message.mediaKind == "video" {
@@ -597,4 +675,10 @@ struct AssistantListSheet: View {
             }
         }
     }
+}
+
+
+@MainActor
+private func assistantIdForDocument(_ state: MobileState) -> String? {
+    state.assistants.first(where: { $0.roleKey == "document" })?.id ?? state.assistants.first(where: { $0.id == "document" })?.id ?? "document"
 }

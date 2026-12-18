@@ -88,16 +88,11 @@ struct ChatView: View {
     }
 
     private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                headerTitle
-                Spacer(minLength: 8)
-                headerControls
-            }
-            VStack(alignment: .leading, spacing: 9) {
-                headerTitle
-                headerControls
-            }
+        VStack(alignment: .leading, spacing: 10) {
+            headerTitle
+                .frame(maxWidth: .infinity, alignment: .leading)
+            headerControls
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 14)

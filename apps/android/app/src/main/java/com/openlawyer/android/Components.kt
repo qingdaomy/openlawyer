@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -14,6 +16,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -643,6 +647,99 @@ fun compressImageToBase64(context: Context, uri: Uri): String? {
         scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
         android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
     }.getOrNull()
+}
+
+data class PdfPreviewData(val filename: String, val bytes: ByteArray)
+
+@Composable
+fun PdfDocumentDialog(preview: PdfPreviewData, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var pages by remember(preview) { mutableStateOf<List<androidx.compose.ui.graphics.ImageBitmap>?>(null) }
+    var errorText by remember(preview) { mutableStateOf<String?>(null) }
+    LaunchedEffect(preview) {
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val file = File(context.cacheDir, "pdf_preview_${System.currentTimeMillis()}.pdf")
+                file.writeBytes(preview.bytes)
+                val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                val renderer = PdfRenderer(descriptor)
+                try {
+                    val out = mutableListOf<androidx.compose.ui.graphics.ImageBitmap>()
+                    val count = renderer.pageCount.coerceAtMost(60)
+                    val targetWidth = 1100
+                    for (i in 0 until count) {
+                        val page = renderer.openPage(i)
+                        try {
+                            val width = targetWidth
+                            val height = (page.height.toFloat() / page.width.toFloat() * width).toInt().coerceAtLeast(1)
+                            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                            bitmap.eraseColor(android.graphics.Color.WHITE)
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            out.add(bitmap.asImageBitmap())
+                        } finally {
+                            page.close()
+                        }
+                    }
+                    out
+                } finally {
+                    renderer.close()
+                    descriptor.close()
+                }
+            }
+        }
+        result.onSuccess { pages = it }
+        result.onFailure { errorText = it.message ?: "PDF 解析失败" }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Surface(Modifier.fillMaxSize(), color = MTheme.bg) {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                OLTopBar(
+                    title = preview.filename,
+                    leftText = "关闭",
+                    onLeftClick = onDismiss,
+                    trailing = {
+                        IconButton(
+                            onClick = { shareBytes(context, preview.bytes, preview.filename, "application/pdf") },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = "分享", tint = MTheme.accent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                )
+                val loaded = pages
+                if (loaded == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(color = MTheme.accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                            Text("正在打开 PDF 文档…", color = MTheme.secondary, fontSize = 12.sp)
+                        }
+                    }
+                } else if (loaded.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(errorText ?: "无法打开这份 PDF 文档", color = MTheme.amber, fontSize = 12.sp)
+                    }
+                } else {
+                    LazyColumn(
+                        Modifier.fillMaxSize().background(Color(0xFFE9ECF2)),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(loaded.size) { index ->
+                            Image(
+                                bitmap = loaded[index],
+                                contentDescription = "第 ${index + 1} 页",
+                                contentScale = ContentScale.FillWidth,
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

@@ -472,6 +472,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var autoPublish: Bool
     public var dailyIntelLimit: Int
     public var practiceAreas: [String]?
+    /// 今日热点抓取设置：默认抖音、小红书、视频号、快手；本周/当天；默认最多 5 条，范围 1-20。
+    public var hotTopicPlatforms: [String]?
+    public var hotTopicRange: String?
+    public var hotTopicLimit: Int?
 
     public init(
         lawyerName: String = "律师",
@@ -481,7 +485,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         apiKey: String = "",
         autoPublish: Bool = true,
         dailyIntelLimit: Int = 5,
-        practiceAreas: [String]? = nil
+        practiceAreas: [String]? = nil,
+        hotTopicPlatforms: [String]? = nil,
+        hotTopicRange: String? = nil,
+        hotTopicLimit: Int? = nil
     ) {
         self.lawyerName = lawyerName
         self.firmName = firmName
@@ -491,6 +498,24 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.autoPublish = autoPublish
         self.dailyIntelLimit = dailyIntelLimit
         self.practiceAreas = practiceAreas
+        self.hotTopicPlatforms = hotTopicPlatforms
+        self.hotTopicRange = hotTopicRange
+        self.hotTopicLimit = hotTopicLimit
+    }
+
+    public static let defaultHotTopicPlatforms: [String] = ["douyin", "xiaohongshu", "wechat", "kuaishou"]
+
+    public var effectiveHotTopicPlatforms: [String] {
+        let values = hotTopicPlatforms ?? Self.defaultHotTopicPlatforms
+        return values.filter { !$0.isEmpty }
+    }
+
+    public var effectiveHotTopicRange: String {
+        hotTopicRange == "today" ? "today" : "week"
+    }
+
+    public var effectiveHotTopicLimit: Int {
+        min(max(hotTopicLimit ?? 5, 1), 20)
     }
 
     /// 模型接口地址、模型名称与 API Key 均由律师自行填写；应用不预置自有模型地址。

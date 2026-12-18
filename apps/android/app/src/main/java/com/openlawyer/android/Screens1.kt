@@ -444,6 +444,8 @@ fun ChatScreen(state: AndroidState, assistantId: String, isGroup: Boolean) {
     var selectedMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var showAssistants by remember { mutableStateOf(false) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pdfPreview by remember { mutableStateOf<PdfPreviewData?>(null) }
+    var pdfLoadingMessageId by remember { mutableStateOf<String?>(null) }
     var imageBase64 by remember { mutableStateOf<String?>(null) }
     var imagePreview by remember { mutableStateOf<Bitmap?>(null) }
     val context = LocalContext.current
@@ -549,11 +551,39 @@ fun ChatScreen(state: AndroidState, assistantId: String, isGroup: Boolean) {
                                 val bytes = runCatching { HubApi.downloadMedia(client.first, client.second, path) }.getOrNull()
                                 if (bytes != null) {
                                     val ext = path.substringAfterLast('.', "bin")
-                                    shareBytes(context, bytes, "chat-${System.currentTimeMillis()}.$ext", if (ext == "pdf") "application/pdf" else "application/octet-stream")
+                                    if (ext.equals("pdf", ignoreCase = true)) {
+                                        val name = path.substringAfterLast('/').ifEmpty { "文档-${System.currentTimeMillis()}.pdf" }
+                                        pdfPreview = PdfPreviewData(if (name.lowercase().endsWith(".pdf")) name else "${name}.pdf", bytes)
+                                    } else {
+                                        shareBytes(context, bytes, "chat-${System.currentTimeMillis()}.$ext", "application/octet-stream")
+                                    }
                                 } else state.showToast("文件下载失败")
                             }
                         }
                     },
+                    onDocumentPdf = { message ->
+                        if (pdfLoadingMessageId == null) {
+                            pdfLoadingMessageId = message.id
+                            scope.launch {
+                                val client = state.currentHubClient()
+                                if (client == null) {
+                                    state.showToast("请先连接 Mac 工作助理")
+                                    pdfLoadingMessageId = null
+                                } else {
+                                    val bytes = runCatching {
+                                        HubApi.contractPDF(client.first, client.second, "小文文档", message.text, "", null)
+                                    }.getOrNull()
+                                    pdfLoadingMessageId = null
+                                    if (bytes != null) {
+                                        pdfPreview = PdfPreviewData("小文文档-${System.currentTimeMillis() / 1000}.pdf", bytes)
+                                    } else {
+                                        state.showToast("PDF 生成失败")
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    pdfLoading = pdfLoadingMessageId == message.id,
                     onVideo = { path ->
                         scope.launch {
                             val client = state.currentHubClient()
@@ -703,6 +733,9 @@ fun ChatScreen(state: AndroidState, assistantId: String, isGroup: Boolean) {
     previewBitmap?.let { bmp ->
         ImageViewerDialog(bitmap = bmp, onDismiss = { previewBitmap = null })
     }
+    pdfPreview?.let { preview ->
+        PdfDocumentDialog(preview, onDismiss = { pdfPreview = null })
+    }
     selectedMessage?.let { msg ->
         MessageDetailSheet(state, msg) { selectedMessage = null }
     }
@@ -719,6 +752,8 @@ private fun ChatRow(
     onImageTap: (Bitmap) -> Unit,
     onFile: (String) -> Unit,
     onVideo: (String) -> Unit,
+    onDocumentPdf: (ChatMessage) -> Unit,
+    pdfLoading: Boolean,
 ) {
     if (message.role == "user") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -752,9 +787,17 @@ private fun ChatRow(
             if (path != null && message.mediaKind == "image") {
                 RemoteImage(path = path, state = state, width = 220.dp, height = 180.dp, onTap = onImageTap)
             } else if (path != null && message.mediaKind == "file") {
-                MediaActionChip("file", "打开 / 分享文件") { onFile(path) }
+                val isPdf = path.lowercase().endsWith(".pdf")
+                MediaActionChip("file", if (isPdf) "打开 PDF 文档" else "打开 / 分享文件") { onFile(path) }
             } else if (path != null && message.mediaKind == "video") {
                 MediaActionChip("video", "预览成片") { onVideo(path) }
+            }
+
+            if (author?.roleKey == "document" &&
+                message.mediaKind != "file" &&
+                message.text.trim().length > 20
+            ) {
+                MediaActionChip("pdf", if (pdfLoading) "正在生成 PDF…" else "打开 PDF 文档") { onDocumentPdf(message) }
             }
         }
         Spacer(Modifier.width(30.dp))

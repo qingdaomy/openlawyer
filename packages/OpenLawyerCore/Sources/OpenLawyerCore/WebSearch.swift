@@ -13,6 +13,15 @@ public struct WebSearchResult: Sendable {
 }
 
 public enum WebSearch {
+    private static let directSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 40
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }()
+
     public static func search(_ query: String, limit: Int = 5) async -> [WebSearchResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
@@ -31,10 +40,16 @@ public enum WebSearch {
             forHTTPHeaderField: "User-Agent"
         )
 
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse,
+        var loaded: (Data, URLResponse)?
+        if let pair = try? await directSession.data(for: request) {
+            loaded = pair
+        } else if let pair = try? await URLSession.shared.data(for: request) {
+            loaded = pair
+        }
+        guard let loaded,
+              let http = loaded.1 as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),
-              let html = String(data: data, encoding: .utf8) else {
+              let html = String(data: loaded.0, encoding: .utf8) else {
             return []
         }
 

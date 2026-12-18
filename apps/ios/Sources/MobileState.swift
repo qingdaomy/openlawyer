@@ -9,6 +9,11 @@ enum MobileTab: Hashable {
     case me
 }
 
+struct OpenChatTarget: Identifiable, Hashable {
+    let id = UUID()
+    let threadId: String
+}
+
 @MainActor
 final class MobileState: ObservableObject {
     @Published var tab: MobileTab = .dashboard
@@ -55,9 +60,11 @@ final class MobileState: ObservableObject {
     private var deliverablesCacheLoaded = false
     @Published var chatSeed: ChatComposerSeed?
     @Published var contentDraft = ""
+    @Published var hotTopics: [HotTopicItem] = []
     @Published var topicsGenerating = false
     @Published var avatarImage: UIImage?
     @Published var openDocumentChat = false
+    @Published var openChatTarget: OpenChatTarget?
     @Published var caseSearchResults: [CaseSearchItem] = []
     @Published var caseSearchLoading = false
     @Published var caseSearchMessage = ""
@@ -208,6 +215,7 @@ final class MobileState: ObservableObject {
         chatThread = threadId
         tab = .chat
         unreadThreads.remove(threadId)
+        openChatTarget = OpenChatTarget(threadId: threadId)
     }
 
     /// 从知识库携带技能/专家进入小文对话；与 Mac 端一致，点击“在对话中使用”后直接聚焦输入。
@@ -225,58 +233,28 @@ final class MobileState: ObservableObject {
     func generateTopics() {
         guard !topicsGenerating else { return }
         topicsGenerating = true
-        let contentAssistant = assistants.first { $0.roleKey == "content" }
-        let contentId = contentAssistant?.id ?? "content"
-        let areas = (UserDefaults.standard.stringArray(forKey: "openlawyer.practice_areas")
-            ?? settings.practiceAreas
-            ?? []).sorted()
-        let areaText = areas.isEmpty ? "通用法律" : areas.joined(separator: "、")
-        let prompt = """
-        我的执业方向是：\(areaText)。
-
-        请给出今天 3 个短视频选题。每个选题包含：
-        强钩子标题（不超过 20 字）、切入角度、核心事实、引用法条、合规边界。
-        选题要能抓人，但不得编造案件或承诺结果。
-        """
+        let contentId = assistants.first { $0.roleKey == "content" }?.id ?? "content"
         Task {
-            do {
-                let reply: String
-                if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
-                    let taskId = UUID().uuidString
-                    let response = try await client.send(
-                        text: prompt,
-                        messageId: UUID().uuidString,
-                        imageBase64: nil,
-                        mimeType: "text/plain",
-                        assistantId: contentId,
-                        threadId: "group",
-                        contactId: nil,
-                        taskId: taskId
-                    )
-                    reply = response.text
-                } else {
-                    await MainActor.run {
-                        self.topicsGenerating = false
-                        self.show(ToastText: "请先连接 Mac 工作助理，移动端使用 Mac 上的模型配置")
-                    }
-                    return
-                }
-                let trimmedReply = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmedReply.hasPrefix("模型调用失败")
-                    || trimmedReply.hasPrefix("模型未配置")
-                    || trimmedReply.contains("模型 API Key 无效")
-                    || trimmedReply.contains("模型返回 401") {
-                    await MainActor.run {
-                        self.topicsGenerating = false
-                        self.show(ToastText: trimmedReply)
-                    }
-                    return
-                }
-                let clean = ContentText.sanitizeAssistantReply(reply, lawyerName: settings.lawyerName)
+            guard let client = hubClient else {
                 await MainActor.run {
-                    self.contentDraft = clean
                     self.topicsGenerating = false
-                    self.show(ToastText: "内容助理已生成 3 个选题")
+                    self.show(ToastText: "请先连接 Mac 工作助理，移动端使用 Mac 上的模型配置")
+                }
+                return
+            }
+            do {
+                let response = try await client.generateTopics()
+                let text = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let clean = ContentText.sanitizeAssistantReply(text, lawyerName: self.settings.lawyerName)
+                await MainActor.run {
+                    self.hotTopics = response.hotTopics
+                    self.topicsGenerating = false
+                    if response.ok {
+                        self.contentDraft = clean
+                        self.show(ToastText: "内容助理已生成 3 个选题")
+                    } else {
+                        self.show(ToastText: text.isEmpty ? (response.message.isEmpty ? "选题生成失败" : response.message) : text)
+                    }
                 }
             } catch {
                 await MainActor.run {

@@ -178,6 +178,11 @@ object HubApi {
         parseCaseSearchResponse(JSONObject(request(baseUrl, token, "/api/cases/search", "POST", payload)))
     }
 
+    suspend fun generateTopics(baseUrl: String, token: String): HotTopicsResponse = withContext(Dispatchers.IO) {
+        val root = JSONObject(request(baseUrl, token, "/api/topics/generate", "POST", "{}"))
+        parseHotTopicsResponse(root)
+    }
+
     suspend fun openCaseSearchLogin(baseUrl: String, token: String) = withContext(Dispatchers.IO) {
         request(baseUrl, token, "/api/cases/open", "POST", "{}")
         Unit

@@ -32,19 +32,15 @@ struct SettingsView: View {
     @State private var imageProbing = false
 
     var body: some View {
-        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                PageHeader(title: "设置", subtitle: "个人资料、执业方向、模型、自动化与数据都留在本机")
+                PageHeader(title: "设置", subtitle: "模型、自动化、媒体与数据都留在本机")
 
-                profileCard
-                    .id("profile")
-                practiceCard
-                    .id("practice")
                 appearanceCard
                 fontSizeCard
                 modelCard
                 caseSearchCard
+                hotTopicsCard
                 automationCard
                 ttsCard
                 mediaCard
@@ -62,25 +58,7 @@ struct SettingsView: View {
             }
             .padding(24)
         }
-        .onAppear {
-            syncOfficialDouyin()
-            if let target = app.settingsScrollTarget {
-                app.settingsScrollTarget = nil
-                DispatchQueue.main.async {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        proxy.scrollTo(target == "practice" ? "practice" : "profile", anchor: .top)
-                    }
-                }
-            }
-        }
-        .onChange(of: app.settingsScrollTarget) { _, target in
-            guard let target else { return }
-            app.settingsScrollTarget = nil
-            withAnimation(.easeOut(duration: 0.2)) {
-                proxy.scrollTo(target == "practice" ? "practice" : "profile", anchor: .top)
-            }
-        }
-        }
+        .onAppear { syncOfficialDouyin() }
         .onReceive(NotificationCenter.default.publisher(for: .openLawyerAvatarChanged)) { _ in
             avatar = ProfileStore.loadAvatar()
         }
@@ -428,6 +406,86 @@ struct SettingsView: View {
                         .scaledFont(size: 9.5)
                         .foregroundStyle(Theme.muted)
                 }
+            }
+        }
+    }
+
+    private var hotTopicsCard: some View {
+        settingsCard(title: "今日热点", symbol: "flame.fill") {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("今日选题会抓取所选平台的全网热点，不限于律师行业；小媒再结合你的专业判断哪些适合做新闻或短视频。")
+                    .scaledFont(size: 10)
+                    .foregroundStyle(Theme.muted)
+                    .lineSpacing(3)
+
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("抓取平台")
+                        .scaledFont(size: 10.5, weight: .medium)
+                        .foregroundStyle(Theme.secondary)
+                    HStack(spacing: 8) {
+                        ForEach(HotTopicPlatform.allCases) { platform in
+                            let selected = (app.settings.hotTopicPlatforms ?? AppSettings.defaultHotTopicPlatforms).contains(platform.rawValue)
+                            Button {
+                                var current = Set(app.settings.hotTopicPlatforms ?? AppSettings.defaultHotTopicPlatforms)
+                                if selected {
+                                    if current.count > 1 {
+                                        current.remove(platform.rawValue)
+                                    }
+                                } else {
+                                    current.insert(platform.rawValue)
+                                }
+                                app.settings.hotTopicPlatforms = HotTopicPlatform.allCases.map(\.rawValue).filter { current.contains($0) }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                        .scaledFont(size: 10, weight: .semibold)
+                                    Text(platform.name)
+                                        .scaledFont(size: 11, weight: .medium)
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(selected ? Theme.accent : Theme.secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(selected ? Theme.accent.opacity(0.13) : Theme.panelAlt))
+                                .overlay(Capsule().stroke(selected ? Theme.accent.opacity(0.4) : Theme.border, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Spacer()
+                    }
+                }
+
+                HStack(spacing: 12) {
+                    Text("时间范围")
+                        .scaledFont(size: 10.5, weight: .medium)
+                        .foregroundStyle(Theme.secondary)
+                    Picker("", selection: Binding(
+                        get: { app.settings.effectiveHotTopicRange },
+                        set: { app.settings.hotTopicRange = $0 }
+                    )) {
+                        Text("当天").tag("today")
+                        Text("本周").tag("week")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 160)
+
+                    Spacer()
+
+                    Stepper(value: Binding(
+                        get: { app.settings.effectiveHotTopicLimit },
+                        set: { app.settings.hotTopicLimit = $0 }
+                    ), in: 1...20) {
+                        Text("最多抓取 \(app.settings.effectiveHotTopicLimit) 条")
+                            .scaledFont(size: 11, weight: .medium)
+                            .foregroundStyle(Theme.text)
+                    }
+                }
+
+                Text("默认抖音、小红书、视频号、快手，默认最多 5 条，最多可设 20 条。修改后点击页面底部「保存设置」生效。")
+                    .scaledFont(size: 9.5)
+                    .foregroundStyle(Theme.muted)
+                    .lineSpacing(3)
             }
         }
     }

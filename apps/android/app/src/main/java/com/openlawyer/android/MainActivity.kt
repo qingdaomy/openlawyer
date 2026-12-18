@@ -92,9 +92,14 @@ private fun OpenLawyerRoot(state: AndroidState) {
         state.pop()
     }
 
-    Box(Modifier.fillMaxSize().background(MTheme.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f)) {
+    Box(Modifier.fillMaxSize().background(MTheme.bg)) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+            Box(
+                Modifier.weight(1f).fillMaxWidth().then(
+                    if (route != null) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                    else Modifier
+                )
+            ) {
                 when (route) {
                     null -> when (state.tab) {
                         MobileTab.DASHBOARD -> DashboardScreen(state)
@@ -169,7 +174,7 @@ private fun BottomTabBar(state: AndroidState) {
         Triple(MobileTab.CLIENTS, "客户", Icons.Rounded.People),
         Triple(MobileTab.ME, "我的", Icons.Rounded.AccountCircle),
     )
-    Column(Modifier.fillMaxWidth().background(MTheme.panel)) {
+    Column(Modifier.fillMaxWidth().background(MTheme.panel).windowInsetsPadding(WindowInsets.navigationBars)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(MTheme.border))
         Row(
             Modifier.fillMaxWidth().height(56.dp),

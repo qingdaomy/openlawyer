@@ -10,12 +10,6 @@ struct MobileSettings: View {
 
     var body: some View {
         Form {
-                Section("个人资料") {
-                    TextField("称呼", text: $state.settings.lawyerName)
-                    TextField("律所 / 团队", text: $state.settings.firmName)
-                }
-                .listRowBackground(MTheme.panel)
-
                 Section("外观") {
                     ForEach(AppAppearance.allCases) { option in
                         let selected = state.appearance == option

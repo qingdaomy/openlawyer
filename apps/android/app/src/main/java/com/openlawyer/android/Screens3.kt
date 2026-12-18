@@ -182,12 +182,6 @@ fun SettingsScreen(state: AndroidState) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            FormSection("个人资料") {
-                FormTextField(s.lawyerName, { state.settings = state.settings.copy(lawyerName = it) }, "称呼")
-                FormDivider()
-                FormTextField(s.firmName, { state.settings = state.settings.copy(firmName = it) }, "律所 / 团队")
-            }
-
             FormSection("外观") {
                 AppAppearance.entries.forEachIndexed { idx, option ->
                     val selected = state.appearance == option

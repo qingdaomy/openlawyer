@@ -114,6 +114,7 @@ final class AppState: ObservableObject {
     }
     @Published var toast: String?
     @Published var contentDraft = ""
+    @Published var hotTopics: [HotTopicItem] = []
     @Published var topicsGenerating = false
     @Published var chatSeed: ChatComposerSeed?
     @Published var modelTestResult = ""
@@ -176,7 +177,6 @@ final class AppState: ObservableObject {
     @Published var evidenceSeedRequest: String?
     @Published var knowledgeSearchSeed: String?
     @Published var openCalendarRequested = false
-    @Published var settingsScrollTarget: String?
     private let webServer = LocalWebServer()
     private var mcpClient: MCPClient?
     @Published var unreadThreads: Set<String> = []
@@ -206,6 +206,7 @@ final class AppState: ObservableObject {
         // Install helper scripts/databases outside ~/Desktop before anything
         // tries to run them, so macOS never prompts for folder access.
         Toolbox.installIfNeeded()
+        WorkDocumentsFolder.prepare()
 
         store = loadedStore
         orchestrator = Orchestrator(store: loadedStore)
@@ -581,6 +582,11 @@ final class AppState: ObservableObject {
             }
         }
 
+        HubServer.shared.topicsGenerateHandler = { [weak self] in
+            guard let self else { return nil }
+            return await self.generateTopicsBundle()
+        }
+
         HubServer.shared.contentProduceHandler = { request in
             Task { @MainActor in
                 self.startProduction(script: request.script, thread: "group", taskId: UUID().uuidString)
@@ -613,7 +619,19 @@ final class AppState: ObservableObject {
         }
 
         HubServer.shared.contractPDFHandler = { request in
-            ContractPDFExporter.data(ContractPDFExporter.Options(
+            let useMarkdown = request.title.contains("小文") || MarkdownDocumentExporter.looksLikeMarkdown(request.body)
+            if useMarkdown {
+                var pdfData: Data?
+                if Thread.isMainThread {
+                    pdfData = MarkdownDocumentExporter.pdfData(title: request.title, body: request.body)
+                } else {
+                    DispatchQueue.main.sync {
+                        pdfData = MarkdownDocumentExporter.pdfData(title: request.title, body: request.body)
+                    }
+                }
+                if let pdfData { return pdfData }
+            }
+            return ContractPDFExporter.data(ContractPDFExporter.Options(
                 title: request.title,
                 body: request.body,
                 reference: request.reference
@@ -799,11 +817,6 @@ final class AppState: ObservableObject {
     func openCalendar() {
         openCalendarRequested = true
         section = .dashboard
-    }
-
-    func openPersonalSettings() {
-        settingsScrollTarget = "profile"
-        section = .settings
     }
 
     func openContent(_ request: String? = nil) {
@@ -3072,7 +3085,7 @@ final class AppState: ObservableObject {
                 firmName: settings.firmName
            ) {
             NSWorkspace.shared.open(url)
-            showToast("PDF 已导出到桌面")
+            showToast("PDF 已导出到工作文档")
             return
         }
         let options = ContractPDFExporter.Options(
@@ -3087,7 +3100,7 @@ final class AppState: ObservableObject {
             return
         }
         NSWorkspace.shared.open(url)
-        showToast("PDF 已导出到桌面")
+        showToast("PDF 已导出到工作文档")
     }
 
     func exportWord(title: String, body: String) {
@@ -3098,7 +3111,7 @@ final class AppState: ObservableObject {
             firmName: settings.firmName
         ) {
             NSWorkspace.shared.open(url)
-            showToast("Word 已导出到桌面")
+            showToast("Word 已导出到工作文档")
             return
         }
         showToast("Word 导出失败")
@@ -3249,46 +3262,103 @@ final class AppState: ObservableObject {
 
     // MARK: - Content
 
+    func generateTopicsBundle() async -> HotTopicsResponse {
+        let settingsSnapshot = settings
+        let platforms = settingsSnapshot.effectiveHotTopicPlatforms
+        let range = settingsSnapshot.effectiveHotTopicRange
+        let limit = settingsSnapshot.effectiveHotTopicLimit
+        let fetched = await HotTopicsFetcher.fetch(platforms: platforms, range: range, limit: limit)
+        hotTopics = fetched
+
+        guard settingsSnapshot.isModelConfigured else {
+            let text = "模型未配置，请先在 设置 → 模型 填写接口地址、模型名称和 API Key。"
+            return HotTopicsResponse(ok: false, text: text, hotTopics: fetched, message: text)
+        }
+        let areas = PracticeAreaStore.load().sorted()
+        let areaText = areas.isEmpty ? "通用法律" : areas.joined(separator: "、")
+        let selectedNames = HotTopicPlatform.allCases
+            .filter { platforms.contains($0.rawValue) }
+            .map(\.name)
+            .joined(separator: "、")
+        let rangeText = range == "today" ? "当天" : "本周"
+        let hotText: String
+        if fetched.isEmpty {
+            hotText = "（本次未抓取到公开热榜结果。请如实告知律师未抓取到热点，不要编造热点事件。）"
+        } else {
+            hotText = fetched.enumerated().map { index, item in
+                var lines = ["\(index + 1). [\(item.platformName)] \(item.title)"]
+                if !item.snippet.isEmpty { lines.append("   热度摘要：\(item.snippet)") }
+                return lines.joined(separator: "\n")
+            }.joined(separator: "\n")
+        }
+
+        let user = """
+        我的执业方向是：\(areaText)。
+
+        今日热点抓取设置：
+        - 平台：\(selectedNames.isEmpty ? "抖音、小红书、视频号、快手" : selectedNames)
+        - 时间范围：\(rangeText)
+        - 最多抓取：\(limit) 条（实际抓取到 \(fetched.count) 条）
+
+        当前热点（来自公开网络热榜/热点搜索，不保证都与法律行业相关；请挑选当前最热、时效最强、最适合律师结合专业做新闻或短视频的话题）：
+        \(hotText)
+
+        请先简要判断这些热点中哪些适合做新闻/短视频、哪些不适合（不要局限律师行业，但也不要硬蹭不适合的话题，说明理由），然后给出 3 个短视频选题。每个选题包含：
+        1. 热点事件/话题（注明来源平台；信息不确定时标注【待核实】）
+        2. 为什么现在适合做新闻（时效性与热度）
+        3. 律师专业切入角度
+        4. 核心事实（只依据上面的热点摘要，不得编造）
+        5. 可引用法条与合规边界
+        选题要能抓人，但不得虚假标题党，不得编造事实、案件或法条。
+        """
+        let system = """
+        你是小媒，中国执业律师的新媒体内容主编。你会拿到当前全网热点列表（不限于法律行业），负责先判断哪些热点适合律师结合专业做新闻/短视频，再给出 3 个可拍选题。
+        只依据提供的热点摘要与律师执业方向，不得编造热点事件、案件细节、法条或数据；不确定的内容标注【待核实】。不要写“标题已锁定”等流程话术，不要以律师称呼开头。
+        """
+        do {
+            let reply = try await LLMClient().complete(
+                settings: settingsSnapshot,
+                system: system,
+                user: user,
+                temperature: 0.35
+            )
+            return HotTopicsResponse(ok: true, text: reply, hotTopics: fetched)
+        } catch {
+            let text = "模型调用失败：\(error.localizedDescription)"
+            return HotTopicsResponse(ok: false, text: text, hotTopics: fetched, message: error.localizedDescription)
+        }
+    }
+
     func generateTopics(scheduled: Bool = false, openChat: Bool = true) {
+        guard !topicsGenerating else { return }
         let taskId = UUID().uuidString
         beginTask(taskId, thread: "group")
         topicsGenerating = true
+        let contentId = assistants.first { $0.roleKey == "content" }?.id ?? "content"
         Task {
-            defer {
-                self.topicsGenerating = false
-            }
-            let areas = PracticeAreaStore.load()
-            let areaText = areas.isEmpty ? "通用法律" : areas.sorted().joined(separator: "、")
-            let hotResults = await WebSearch.search("\(areaText) 法律 热点 新闻", limit: 5)
-            let hotContext = hotResults.enumerated().map { index, item in
-                "\(index + 1). \(item.title)：\(item.snippet)"
-            }.joined(separator: "\n")
-            let (assistant, reply) = await orchestrator.respond(
-                to: """
-                我的执业方向是：\(areaText)。
-                \(hotContext.isEmpty ? "" : "当前热点参考：\n\(hotContext)")
-
-                请给出今天 3 个短视频选题。每个选题包含：
-                强钩子标题（不超过 20 字）、切入角度、核心事实、引用法条、合规边界。
-                选题要能抓人，但不得编造案件或承诺结果。
-                """
-            )
-
+            let response = await self.generateTopicsBundle()
+            let text = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let displayText = text.isEmpty ? (response.message.isEmpty ? "未能生成今日选题" : response.message) : text
             let message = ChatMessage(
                 role: "assistant",
-                assistantId: assistant.roleKey == "content" ? assistant.id : "content",
-                text: reply,
+                assistantId: contentId,
+                text: displayText,
                 threadId: "group",
-                taskId: taskId
+                taskId: taskId,
+                quickReplies: response.ok ? [] : ["重试一次", "先不做"]
             )
             self.appendAssistantMessage(message)
-            self.contentDraft = reply
+            self.contentDraft = displayText
+            self.topicsGenerating = false
             self.endTask(taskId)
-
             if !scheduled && openChat {
                 self.openChat(threadId: "group")
             }
-            self.showToast(scheduled ? "定时选题已生成" : "内容助理已生成 3 个选题")
+            if response.ok {
+                self.showToast(scheduled ? "定时选题已生成" : "内容助理已生成 3 个选题")
+            } else {
+                self.showToast(displayText)
+            }
         }
     }
 

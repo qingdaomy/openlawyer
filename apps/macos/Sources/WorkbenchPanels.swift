@@ -329,7 +329,7 @@ struct WorkbenchTopicsPanel: View {
                     Text("今日选题")
                         .scaledFont(size: 15, weight: .semibold)
                         .foregroundStyle(Theme.text)
-                    Text("结合执业方向生成 3 个短视频选题")
+                    Text("结合当前热点与执业方向，判断哪些适合做新闻")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.muted)
                 }
@@ -349,12 +349,34 @@ struct WorkbenchTopicsPanel: View {
                 .disabled(app.topicsGenerating)
             }
 
+            if !app.hotTopics.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text("当前热点 · 左右滑动查看")
+                            .scaledFont(size: 10.5, weight: .medium)
+                            .foregroundStyle(Theme.secondary)
+                        Spacer()
+                        Text("共 \(app.hotTopics.count) 条")
+                            .scaledMono(8.5)
+                            .foregroundStyle(Theme.muted)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 9) {
+                            ForEach(Array(app.hotTopics.enumerated()), id: \.element.id) { index, item in
+                                hotTopicCard(item, rank: index + 1)
+                            }
+                        }
+                        .padding(.vertical, 1)
+                    }
+                }
+            }
+
             if topicDraft.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("还没有今日选题")
                         .scaledFont(size: 12.5, weight: .medium)
                         .foregroundStyle(Theme.secondary)
-                    Text("内容助理会结合你的执业方向、客户行业与今日热点给出 3 个候选，并说明推荐理由。")
+                    Text("点右上角「生成选题」，小媒会抓取所选平台的热点，判断哪些适合律师做新闻/短视频，并给出 3 个候选。")
                         .scaledFont(size: 11)
                         .foregroundStyle(Theme.muted)
                         .lineSpacing(4)
@@ -410,6 +432,37 @@ struct WorkbenchTopicsPanel: View {
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .panel(padding: 18)
+    }
+    private func hotTopicCard(_ item: HotTopicItem, rank: Int) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Text("#\(rank)")
+                    .scaledMono(9)
+                    .foregroundStyle(Theme.amber)
+                Text(item.platformName)
+                    .scaledFont(size: 9.5, weight: .semibold)
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Theme.accent.opacity(0.12)))
+                Spacer(minLength: 0)
+            }
+            Text(item.title)
+                .scaledFont(size: 11.5, weight: .medium)
+                .foregroundStyle(Theme.text)
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+            if !item.snippet.isEmpty {
+                Text(item.snippet)
+                    .scaledFont(size: 9.5)
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(2)
+            }
+        }
+        .padding(10)
+        .frame(width: 220, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.panel))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border, lineWidth: 1))
     }
 }
 

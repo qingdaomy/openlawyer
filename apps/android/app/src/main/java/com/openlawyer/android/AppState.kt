@@ -28,6 +28,7 @@ enum class MobileTab(val title: String) {
 }
 
 enum class WorkbenchSection(val label: String, val symbol: String) {
+    SMART_SEARCH("智能搜索", "sparkles"),
     OVERVIEW("今日概览", "square.grid.2x2.fill"),
     CONTENT("内容获客", "megaphone.fill"),
     KNOWLEDGE("知识与技能", "books.vertical.fill"),
@@ -105,6 +106,7 @@ class AndroidState(context: Context) {
     private var deliverablesCacheLoaded = false
     var chatSeed by mutableStateOf<ChatComposerSeed?>(null)
     var contentDraft by mutableStateOf("")
+    var hotTopics by mutableStateOf<List<HotTopicItem>>(emptyList())
     var topicsGenerating by mutableStateOf(false)
     var avatarBitmap by mutableStateOf<Bitmap?>(null)
 
@@ -167,49 +169,28 @@ class AndroidState(context: Context) {
         push(Route.Chat(thread, false))
     }
 
-    /// 工作台直接生成今日选题：统一使用 Mac 工作助理上的模型配置。
+    /// 工作台直接生成今日选题：统一使用 Mac 工作助理上的热点抓取与模型配置。
     fun generateTopics() {
         if (topicsGenerating) return
         topicsGenerating = true
-        val contentId = assistants.firstOrNull { it.roleKey == "content" }?.id ?: "content"
-        val areas = (settings.practiceAreas ?: prefs.getStringSet("openlawyer.practice_areas", null)?.toList() ?: emptyList()).sorted()
-        val areaText = if (areas.isEmpty()) "通用法律" else areas.joinToString("、")
-        val prompt = """
-            我的执业方向是：$areaText。
-
-            请给出今天 3 个短视频选题。每个选题包含：
-            强钩子标题（不超过 20 字）、切入角度、核心事实、引用法条、合规边界。
-            选题要能抓人，但不得编造案件或承诺结果。
-        """.trimIndent()
+        if (!hubConnected) {
+            topicsGenerating = false
+            showToast("请先连接 Mac 工作助理，移动端使用 Mac 上的热点与模型配置")
+            return
+        }
         scope.launch {
             try {
-                val reply = if (hubConnected) {
-                    HubApi.send(
-                        baseUrl = hubURL,
-                        token = hubToken,
-                        text = prompt,
-                        messageId = newId(),
-                        assistantId = contentId,
-                        threadId = "group",
-                        taskId = newId(),
-                    ).text
+                val response = HubApi.generateTopics(hubURL, hubToken)
+                hotTopics = response.hotTopics
+                val text = response.text.trim()
+                if (response.ok && text.isNotEmpty()) {
+                    contentDraft = sanitizeTopics(text)
+                    topicsGenerating = false
+                    showToast("内容助理已生成 3 个选题")
                 } else {
                     topicsGenerating = false
-                    showToast("请先连接 Mac 工作助理，移动端使用 Mac 上的模型配置")
-                    return@launch
+                    showToast(text.ifEmpty { response.message.ifEmpty { "选题生成失败" } })
                 }
-                val trimmedReply = reply.trim()
-                if (trimmedReply.startsWith("模型调用失败") ||
-                    trimmedReply.startsWith("模型未配置") ||
-                    trimmedReply.contains("模型 API Key 无效") ||
-                    trimmedReply.contains("模型返回 401")) {
-                    topicsGenerating = false
-                    showToast(trimmedReply)
-                    return@launch
-                }
-                contentDraft = sanitizeTopics(reply)
-                topicsGenerating = false
-                showToast("内容助理已生成 3 个选题")
             } catch (e: Exception) {
                 topicsGenerating = false
                 showToast("选题生成失败：${e.message ?: "未知错误"}")
@@ -240,6 +221,10 @@ class AndroidState(context: Context) {
             ?: emptyList()
         workbenchSections.clear()
         saved.distinct().forEach { workbenchSections.add(it) }
+        // 老版本保存过排序时，把新增的智能搜索放到最前，之后仍可在排序里移动。
+        if (!workbenchSections.contains(WorkbenchSection.SMART_SEARCH)) {
+            workbenchSections.add(0, WorkbenchSection.SMART_SEARCH)
+        }
         WorkbenchSection.entries.forEach { if (!workbenchSections.contains(it)) workbenchSections.add(it) }
     }
 

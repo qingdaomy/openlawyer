@@ -23,6 +23,9 @@ struct DesktopCalendarView: View {
 
     private let calendar = Calendar.current
     private let weekdays = ["日", "一", "二", "三", "四", "五", "六"]
+    private var monthColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 4), count: 7)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -117,16 +120,17 @@ struct DesktopCalendarView: View {
             }
             .foregroundStyle(Theme.secondary)
 
-            HStack(spacing: 0) {
+            LazyVGrid(columns: monthColumns, spacing: 4) {
                 ForEach(weekdays, id: \.self) { day in
                     Text(day)
                         .scaledMono(9)
                         .foregroundStyle(Theme.muted)
-                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+            LazyVGrid(columns: monthColumns, spacing: 4) {
                 ForEach(Array(monthDays.enumerated()), id: \.offset) { _, date in
                     if let date {
                         dayCell(date)

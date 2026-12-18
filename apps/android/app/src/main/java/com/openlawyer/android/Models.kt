@@ -574,6 +574,43 @@ data class CaseSearchItem(
     val source: String = "中国裁判文书网",
 )
 
+data class HotTopicItem(
+    val id: String,
+    val platform: String,
+    val platformName: String,
+    val title: String,
+    val snippet: String = "",
+    val url: String = "",
+)
+
+data class HotTopicsResponse(
+    val ok: Boolean,
+    val text: String = "",
+    val hotTopics: List<HotTopicItem> = emptyList(),
+    val message: String = "",
+)
+
+fun parseHotTopicsResponse(root: JSONObject): HotTopicsResponse {
+    val arr = root.optJSONArray("hotTopics") ?: JSONArray()
+    val topics = (0 until arr.length()).mapNotNull { i ->
+        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+        HotTopicItem(
+            id = o.str("id", newId()),
+            platform = o.str("platform"),
+            platformName = o.str("platformName"),
+            title = o.str("title"),
+            snippet = o.str("snippet"),
+            url = o.str("url"),
+        )
+    }
+    return HotTopicsResponse(
+        ok = root.optBoolOr("ok", false),
+        text = root.str("text"),
+        hotTopics = topics,
+        message = root.str("message"),
+    )
+}
+
 data class CaseSearchRequest(
     val query: String = "",
     val limit: Int = 50,
