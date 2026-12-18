@@ -42,6 +42,24 @@ enum AppSection: String, CaseIterable, Identifiable {
     }
 }
 
+struct ModelProviderPreset: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let baseURL: String
+    let model: String
+}
+
+enum ModelProviderPresets {
+    static let all: [ModelProviderPreset] = [
+        ModelProviderPreset(
+            id: "opencode-go",
+            name: "OpenCode Go 订阅 · DeepSeek V4.1 Flash",
+            baseURL: "https://opencode.ai/zen/go/v1",
+            model: "deepseek-v4.1-flash"
+        )
+    ]
+}
+
 struct ChatTaskSummary: Identifiable, Hashable {
     let id: String
     let threadId: String
@@ -3411,7 +3429,8 @@ final class AppState: ObservableObject {
                     system: "你是一个连通性测试助手，只回复 OK。",
                     user: "ping"
                 )
-                self.modelTestResult = "连接成功 · \(reply.prefix(40))"
+                try? self.store.saveSettings(self.settings)
+                self.modelTestResult = "连接成功 · \(reply.prefix(40)) · 已自动保存"
             } catch {
                 self.modelTestResult = "连接失败 · \(error.localizedDescription)"
             }

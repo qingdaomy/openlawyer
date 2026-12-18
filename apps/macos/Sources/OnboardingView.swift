@@ -153,6 +153,20 @@ struct OnboardingView: View {
                 )
             }
 
+            HStack(spacing: 8) {
+                Text("快捷预设")
+                    .scaledFont(size: 10.5)
+                    .foregroundStyle(Theme.muted)
+                ForEach(ModelProviderPresets.all) { preset in
+                    Button(preset.name) {
+                        app.settings.baseURL = preset.baseURL
+                        app.settings.model = preset.model
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                }
+                Spacer()
+            }
+
             if let errorMessage {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Image(systemName: "exclamationmark.triangle.fill")

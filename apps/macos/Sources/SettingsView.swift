@@ -318,6 +318,21 @@ struct SettingsView: View {
                                  placeholder: "填写你的 API Key", secure: true)
                 }
 
+                HStack(spacing: 8) {
+                    Text("快捷预设")
+                        .scaledFont(size: 10.5)
+                        .foregroundStyle(Theme.muted)
+                    ForEach(ModelProviderPresets.all) { preset in
+                        Button(preset.name) {
+                            app.settings.baseURL = preset.baseURL
+                            app.settings.model = preset.model
+                            app.showToast("已填入 \(preset.name)，请填写对应的 API Key")
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                    }
+                    Spacer()
+                }
+
                 HStack(spacing: 10) {
                     Button("测试连接") { app.testModel() }
                         .buttonStyle(GhostButtonStyle())
