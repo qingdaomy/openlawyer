@@ -88,18 +88,39 @@ struct ChatView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(app.chatThread == "group" ? "群聊 · 总控" : (app.assistants.first { $0.id == app.chatThread }?.name ?? "单聊"))
-                    .scaledFont(size: 15, weight: .semibold)
-                    .foregroundStyle(Theme.text)
-                Text(app.chatThread == "group"
-                     ? "总控统一跟进 · @助理可点名 · 发送、发布、交付前都会先给你预览"
-                     : "只和该助理对话 · 反馈与任务留在这个线程")
-                    .scaledFont(size: 10)
-                    .foregroundStyle(Theme.muted)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                headerTitle
+                Spacer(minLength: 8)
+                headerControls
             }
-            Spacer()
+            VStack(alignment: .leading, spacing: 9) {
+                headerTitle
+                headerControls
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 14)
+    }
+
+    private var headerTitle: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(app.chatThread == "group" ? "群聊 · 总控" : (app.assistants.first { $0.id == app.chatThread }?.name ?? "单聊"))
+                .scaledFont(size: 15, weight: .semibold)
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(app.chatThread == "group"
+                 ? "总控统一跟进 · @助理可点名 · 发送、发布、交付前都会先给你预览"
+                 : "只和该助理对话 · 反馈与任务留在这个线程")
+                .scaledFont(size: 10)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var headerControls: some View {
+        HStack(spacing: 6) {
             Button {
                 app.startNewChatTask(threadId: app.chatThread)
             } label: {
@@ -140,8 +161,7 @@ struct ChatView: View {
                 }
             }
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 14)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func productionCard(_ production: AppState.ProductionState) -> some View {
@@ -481,6 +501,7 @@ struct ChatView: View {
                 Text(title)
                     .scaledFont(size: 11.5, weight: .semibold)
                     .foregroundStyle(Theme.text)
+                    .lineLimit(1)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -738,16 +759,17 @@ struct ChatView: View {
     private var composer: some View {
         VStack(spacing: 10) {
             if !quickPrompts.isEmpty {
-                HStack(spacing: 7) {
-                    ForEach(quickPrompts, id: \.self) { prompt in
-                        Button(prompt) {
-                            app.send(prompt, taskId: activeTask?.taskId)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(quickPrompts, id: \.self) { prompt in
+                            Button(prompt) {
+                                app.send(prompt, taskId: activeTask?.taskId)
+                            }
+                            .buttonStyle(GhostButtonStyle())
                         }
-                        .buttonStyle(GhostButtonStyle())
                     }
-                    Spacer()
+                    .padding(.horizontal, 22)
                 }
-                .padding(.horizontal, 22)
             }
 
             if let imagePreview {

@@ -120,6 +120,7 @@ struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaledFont(size: 13, weight: .semibold)
+            .lineLimit(1)
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(
@@ -134,6 +135,7 @@ struct GhostButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaledFont(size: 13, weight: .medium)
+            .lineLimit(1)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(
@@ -152,6 +154,7 @@ struct DangerButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaledFont(size: 12, weight: .medium)
+            .lineLimit(1)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(

@@ -176,6 +176,7 @@ final class AppState: ObservableObject {
     @Published var evidenceSeedRequest: String?
     @Published var knowledgeSearchSeed: String?
     @Published var openCalendarRequested = false
+    @Published var settingsScrollTarget: String?
     private let webServer = LocalWebServer()
     private var mcpClient: MCPClient?
     @Published var unreadThreads: Set<String> = []
@@ -798,6 +799,11 @@ final class AppState: ObservableObject {
     func openCalendar() {
         openCalendarRequested = true
         section = .dashboard
+    }
+
+    func openPersonalSettings() {
+        settingsScrollTarget = "profile"
+        section = .settings
     }
 
     func openContent(_ request: String? = nil) {

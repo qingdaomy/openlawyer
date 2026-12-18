@@ -45,6 +45,7 @@ struct WorkbenchQuickEntry: View {
                     .scaledFont(size: 12, weight: .medium)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 11)
@@ -910,6 +911,7 @@ struct WorkbenchKnowledgeSearchPanel: View {
 
 struct WorkbenchCommonSkillsPanel: View {
     @EnvironmentObject var app: AppState
+    @Environment(\.fontScale) private var fontScale
     @State private var detail: LegalDetailSelection?
 
     private let commonSkillIDs = [
@@ -954,7 +956,7 @@ struct WorkbenchCommonSkillsPanel: View {
             }
 
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 190), spacing: 9, alignment: .leading)],
+                columns: [GridItem(.adaptive(minimum: max(190, 190 * fontScale * 0.9)), spacing: 9, alignment: .leading)],
                 alignment: .leading,
                 spacing: 9
             ) {
@@ -985,6 +987,7 @@ struct WorkbenchCommonSkillsPanel: View {
                             .scaledFont(size: 11.5, weight: .medium)
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                         Text(skill.categoryName)
                             .scaledMono(9)
                             .foregroundStyle(Theme.muted)

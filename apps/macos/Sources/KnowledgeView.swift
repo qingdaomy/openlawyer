@@ -98,6 +98,7 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
 
 struct KnowledgeView: View {
     @EnvironmentObject var app: AppState
+    @Environment(\.fontScale) private var fontScale
     @State private var mode: KnowledgeMode = .skills
     @State private var docQuery = ""
     @State private var lawQuery = ""
@@ -105,7 +106,9 @@ struct KnowledgeView: View {
     @State private var showImportContracts = false
     @State private var sendingDocument: KnowledgeDocument?
 
-    private let gridColumns = [GridItem(.adaptive(minimum: 280), spacing: 12, alignment: .top)]
+    private var gridColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: max(280, 280 * fontScale * 0.85)), spacing: 12, alignment: .top)]
+    }
 
     var body: some View {
         ScrollView {
@@ -542,6 +545,7 @@ private struct KnowledgeModeTile: View {
     let countLabel: String
     let selected: Bool
     let action: () -> Void
+    @Environment(\.fontScale) private var fontScale
     @State private var hovering = false
 
     var body: some View {
@@ -569,14 +573,16 @@ private struct KnowledgeModeTile: View {
                     .scaledFont(size: 12, weight: selected ? .semibold : .medium)
                     .foregroundStyle(selected ? Theme.text : Theme.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 Text(mode.caption)
                     .scaledFont(size: 8.5)
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                     .padding(.top, 1)
             }
             .padding(9)
-            .frame(maxWidth: .infinity, minHeight: 78, maxHeight: 78, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: max(78, 78 * fontScale * 0.82), alignment: .topLeading)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(

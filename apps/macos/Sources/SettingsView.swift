@@ -4,6 +4,7 @@ import OpenLawyerCore
 
 struct SettingsView: View {
     @EnvironmentObject var app: AppState
+    @Environment(\.fontScale) private var fontScale
     @State private var showPairing = false
     @State private var practiceAreas = PracticeAreaStore.load()
     @State private var avatar = ProfileStore.loadAvatar()
@@ -31,14 +32,17 @@ struct SettingsView: View {
     @State private var imageProbing = false
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                PageHeader(title: "设置", subtitle: "模型、自动化与数据都留在本机")
+                PageHeader(title: "设置", subtitle: "个人资料、执业方向、模型、自动化与数据都留在本机")
 
+                profileCard
+                    .id("profile")
+                practiceCard
+                    .id("practice")
                 appearanceCard
                 fontSizeCard
-                profileCard
-                practiceCard
                 modelCard
                 caseSearchCard
                 automationCard
@@ -58,7 +62,25 @@ struct SettingsView: View {
             }
             .padding(24)
         }
-        .onAppear { syncOfficialDouyin() }
+        .onAppear {
+            syncOfficialDouyin()
+            if let target = app.settingsScrollTarget {
+                app.settingsScrollTarget = nil
+                DispatchQueue.main.async {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo(target == "practice" ? "practice" : "profile", anchor: .top)
+                    }
+                }
+            }
+        }
+        .onChange(of: app.settingsScrollTarget) { _, target in
+            guard let target else { return }
+            app.settingsScrollTarget = nil
+            withAnimation(.easeOut(duration: 0.2)) {
+                proxy.scrollTo(target == "practice" ? "practice" : "profile", anchor: .top)
+            }
+        }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .openLawyerAvatarChanged)) { _ in
             avatar = ProfileStore.loadAvatar()
         }
@@ -267,7 +289,7 @@ struct SettingsView: View {
                     .foregroundStyle(Theme.muted)
 
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 82), spacing: 6, alignment: .leading)],
+                    columns: [GridItem(.adaptive(minimum: max(82, 82 * fontScale * 0.95)), spacing: 6, alignment: .leading)],
                     alignment: .leading,
                     spacing: 6
                 ) {
@@ -377,6 +399,8 @@ struct SettingsView: View {
                     Text("检索浏览器")
                         .scaledFont(size: 11.5, weight: .medium)
                         .foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     Picker("", selection: Binding(
                         get: { app.wenshuBrowser },
                         set: { app.setWenshuBrowser($0) }
@@ -598,7 +622,9 @@ struct SettingsView: View {
                         Text(capability.label)
                             .scaledFont(size: 11, weight: .medium)
                             .foregroundStyle(Theme.text)
-                            .frame(width: 70, alignment: .leading)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .frame(minWidth: 70, alignment: .leading)
 
                         Picker("", selection: Binding(
                             get: { MediaProviderStore.selected(capability) },
@@ -643,7 +669,9 @@ struct SettingsView: View {
                         Text("API 地址")
                             .scaledFont(size: 10, weight: .medium)
                             .foregroundStyle(Theme.secondary)
-                            .frame(width: 52, alignment: .leading)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .frame(minWidth: 52, alignment: .leading)
                         TextField("https://你的-ComfyUI-API 或 http://100.x.x.x:8189", text: $imageEndpoint)
                             .textFieldStyle(.plain)
                             .scaledFont(size: 11)
@@ -663,7 +691,9 @@ struct SettingsView: View {
                         Text("API Key")
                             .scaledFont(size: 10, weight: .medium)
                             .foregroundStyle(Theme.secondary)
-                            .frame(width: 52, alignment: .leading)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .frame(minWidth: 52, alignment: .leading)
                         SecureField("可选：第三方服务商提供的 API Key / Token", text: $imageApiKey)
                             .textFieldStyle(.plain)
                             .scaledFont(size: 11)

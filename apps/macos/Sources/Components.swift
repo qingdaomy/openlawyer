@@ -40,6 +40,8 @@ struct TagChip: View {
     var body: some View {
         Text(text)
             .scaledMono(10)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .background(
@@ -164,18 +166,22 @@ struct PageHeader: View {
     }
 
     var body: some View {
-        HStack(alignment: .bottom) {
+        HStack(alignment: .bottom, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title)
                     .scaledFont(size: 24, weight: .semibold)
                     .foregroundStyle(Theme.text)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
                 Text(subtitle)
                     .scaledFont(size: 12.5)
                     .foregroundStyle(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            Spacer(minLength: 8)
             if let trailing {
                 trailing
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
     }
@@ -187,6 +193,8 @@ struct TrustPill: View {
     var body: some View {
         Text(level.label)
             .scaledMono(10)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .background(

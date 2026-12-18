@@ -17,11 +17,6 @@ struct InspectorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("上下文")
-                .scaledMono(9)
-                .foregroundStyle(Theme.muted)
-                .padding(.top, 18)
-
             switch app.section {
             case .clients:
                 contactDetail
@@ -33,6 +28,7 @@ struct InspectorView: View {
 
             Spacer(minLength: 0)
         }
+        .padding(.top, 16)
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.sidebar)
@@ -290,11 +286,14 @@ struct InspectorView: View {
             Text(label)
                 .scaledFont(size: 11)
                 .foregroundStyle(Theme.muted)
-                .frame(width: 42, alignment: .leading)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 42, alignment: .leading)
             Text(value)
                 .scaledFont(size: 11)
                 .foregroundStyle(Theme.text)
                 .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
     }
@@ -369,32 +368,66 @@ struct InspectorView: View {
 
     private var overview: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                if let avatar = ProfileStore.loadAvatar() {
-                    Image(nsImage: avatar)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 40, height: 40)
-                        .clipShape(Circle())
-                } else {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Theme.accent.opacity(0.14))
-                        .overlay(
-                            Image(systemName: "sparkles")
-                                .scaledFont(size: 16)
-                                .foregroundStyle(Theme.accent)
-                        )
-                        .frame(width: 40, height: 40)
+            Button {
+                app.openPersonalSettings()
+            } label: {
+                HStack(spacing: 10) {
+                    if let avatar = ProfileStore.loadAvatar() {
+                        Image(nsImage: avatar)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 42, height: 42)
+                            .clipShape(Circle())
+                    } else {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Theme.accent.opacity(0.14))
+                            .overlay(
+                                Image(systemName: "person.fill")
+                                    .scaledFont(size: 17)
+                                    .foregroundStyle(Theme.accent)
+                            )
+                            .frame(width: 42, height: 42)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(app.settings.lawyerName.isEmpty ? "律师" : app.settings.lawyerName)
+                            .scaledFont(size: 14, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                        Text(app.settings.firmName.isEmpty ? "本地工作区" : app.settings.firmName)
+                            .scaledMono(9)
+                            .foregroundStyle(Theme.muted)
+                        let areas = PracticeAreaStore.load().sorted()
+                        if !areas.isEmpty {
+                            Text(areas.prefix(3).joined(separator: " · "))
+                                .scaledFont(size: 9.5)
+                                .foregroundStyle(Theme.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    VStack(spacing: 2) {
+                        Image(systemName: "chevron.right")
+                            .scaledFont(size: 9, weight: .semibold)
+                            .foregroundStyle(Theme.muted)
+                        Text("个人设置")
+                            .scaledFont(size: 8.5)
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(app.settings.lawyerName)
-                        .scaledFont(size: 14, weight: .semibold)
-                        .foregroundStyle(Theme.text)
-                    Text(app.settings.firmName.isEmpty ? "本地工作区" : app.settings.firmName)
-                        .scaledMono(9)
-                        .foregroundStyle(Theme.muted)
-                }
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Theme.panel.opacity(0.55))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(Theme.border.opacity(0.7), lineWidth: 1)
+                )
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help("点击进入个人设置：个人资料、执业方向等")
 
             Divider().overlay(Theme.border)
 

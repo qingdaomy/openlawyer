@@ -4,6 +4,7 @@ import OpenLawyerCore
 
 struct WorkbenchSmartSearchHero: View {
     @EnvironmentObject var app: AppState
+    @Environment(\.fontScale) private var fontScale
     @State private var query = ""
     @State private var preferredAssistantID = "auto"
     @State private var isDropTargeted = false
@@ -59,136 +60,31 @@ struct WorkbenchSmartSearchHero: View {
                         .foregroundStyle(Theme.text)
                         .lineSpacing(4)
                         .lineLimit(2...4)
-                        .frame(minHeight: 62, alignment: .topLeading)
+                        .frame(minHeight: max(62, 62 * fontScale * 0.78), alignment: .topLeading)
                         .focused($focused)
                         .onSubmit { submit() }
                 }
 
-                HStack(spacing: 9) {
-                    Menu {
-                        Button {
-                            app.startNewChatTask(threadId: "group")
-                        } label: {
-                            Label("新任务对话", systemImage: "plus.bubble")
-                        }
-                        Button {
-                            app.openKnowledge("evidence")
-                        } label: {
-                            Label("证据阅卷", systemImage: "doc.text.viewfinder")
-                        }
-                        Button {
-                            app.openKnowledge("cases")
-                        } label: {
-                            Label("案例检索", systemImage: "building.columns.fill")
-                        }
-                    } label: {
-                        Image(systemName: "plus")
-                            .scaledFont(size: 14, weight: .semibold)
-                            .foregroundStyle(Theme.text)
-                            .frame(width: 30, height: 30)
-                            .background(Circle().fill(Theme.panelAlt))
-                            .overlay(Circle().stroke(Theme.border, lineWidth: 1))
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 9) {
+                        toolbarLeading
+                        Spacer(minLength: 8)
+                        toolbarStatus
+                        toolbarAssistantMenu
+                        toolbarSend
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("更多入口")
-
-                    Menu {
-                        Button("技能库") { app.openKnowledge("skills") }
-                        Button("专家工作流") { app.openKnowledge("experts") }
-                        Button("合同起草") { app.openKnowledge("contracts") }
-                        Button("法规检索") { app.openKnowledge("laws") }
-                        Button("证据阅卷") { app.openKnowledge("evidence") }
-                        Button("案例检索") { app.openKnowledge("cases") }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "wrench.and.screwdriver.fill")
-                                .scaledFont(size: 11, weight: .medium)
-                            Text("技能&应用")
-                                .scaledFont(size: 11.5, weight: .medium)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 9) {
+                            toolbarLeading
+                            Spacer(minLength: 8)
+                            toolbarSend
                         }
-                        .foregroundStyle(Theme.text)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panelAlt.opacity(0.9)))
+                        HStack(spacing: 8) {
+                            toolbarStatus
+                            Spacer(minLength: 6)
+                            toolbarAssistantMenu
+                        }
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-
-                    Spacer(minLength: 8)
-
-                    if preferredAssistantID != "auto" {
-                        HStack(spacing: 4) {
-                            Image(systemName: "person.fill")
-                                .scaledFont(size: 9)
-                            Text("指定：\(selectedAssistantName)")
-                                .scaledFont(size: 10, weight: .medium)
-                        }
-                        .foregroundStyle(Theme.accent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(Theme.accent.opacity(0.12)))
-                    } else if let preview = routePreview {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.triangle.branch")
-                                .scaledFont(size: 9)
-                            Text("识别为：\(preview.title)")
-                                .scaledFont(size: 10, weight: .medium)
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(Theme.accent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(Theme.accent.opacity(0.12)))
-                    } else {
-                        HStack(spacing: 4) {
-                            Image(systemName: "sparkles")
-                                .scaledFont(size: 9)
-                            Text("自动识别业务")
-                                .scaledFont(size: 10, weight: .medium)
-                        }
-                        .foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(Theme.panelAlt.opacity(0.85)))
-                    }
-
-                    Menu {
-                        Button("自动路由") { preferredAssistantID = "auto" }
-                        Divider()
-                        ForEach(app.assistants.filter(\.enabled)) { assistant in
-                            Button(assistant.name) { preferredAssistantID = assistant.id }
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "sparkles")
-                                .scaledFont(size: 10)
-                            Text(selectedAssistantName)
-                                .scaledFont(size: 11.5, weight: .medium)
-                            Image(systemName: "chevron.down")
-                                .scaledFont(size: 8, weight: .semibold)
-                        }
-                        .foregroundStyle(Theme.secondary)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-
-                    Button {
-                        submit()
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .scaledFont(size: 13, weight: .bold)
-                            .foregroundStyle(trimmed.isEmpty ? Theme.muted : Theme.onAccent)
-                            .frame(width: 34, height: 34)
-                            .background(Circle().fill(trimmed.isEmpty ? Theme.panelAlt : Theme.accent))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(trimmed.isEmpty)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .help("开始处理（⌘↩）")
                 }
                 .padding(.top, 8)
             }
@@ -231,6 +127,8 @@ struct WorkbenchSmartSearchHero: View {
                                     .scaledFont(size: 9.5)
                                 Text(item.label)
                                     .scaledFont(size: 10.5, weight: .medium)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             .foregroundStyle(Theme.secondary)
                             .padding(.horizontal, 10)
@@ -244,6 +142,146 @@ struct WorkbenchSmartSearchHero: View {
                 .padding(.vertical, 1)
             }
         }
+    }
+
+    @ViewBuilder
+    private var toolbarLeading: some View {
+        Menu {
+            Button {
+                app.startNewChatTask(threadId: "group")
+            } label: {
+                Label("新任务对话", systemImage: "plus.bubble")
+            }
+            Button {
+                app.openKnowledge("evidence")
+            } label: {
+                Label("证据阅卷", systemImage: "doc.text.viewfinder")
+            }
+            Button {
+                app.openKnowledge("cases")
+            } label: {
+                Label("案例检索", systemImage: "building.columns.fill")
+            }
+        } label: {
+            Image(systemName: "plus")
+                .scaledFont(size: 14, weight: .semibold)
+                .foregroundStyle(Theme.text)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(Theme.panelAlt))
+                .overlay(Circle().stroke(Theme.border, lineWidth: 1))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("更多入口")
+
+        Menu {
+            Button("技能库") { app.openKnowledge("skills") }
+            Button("专家工作流") { app.openKnowledge("experts") }
+            Button("合同起草") { app.openKnowledge("contracts") }
+            Button("法规检索") { app.openKnowledge("laws") }
+            Button("证据阅卷") { app.openKnowledge("evidence") }
+            Button("案例检索") { app.openKnowledge("cases") }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "wrench.and.screwdriver.fill")
+                    .scaledFont(size: 11, weight: .medium)
+                Text("技能&应用")
+                    .scaledFont(size: 11.5, weight: .medium)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panelAlt.opacity(0.9)))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private var toolbarStatus: some View {
+        if preferredAssistantID != "auto" {
+            HStack(spacing: 4) {
+                Image(systemName: "person.fill")
+                    .scaledFont(size: 9)
+                Text("指定：\(selectedAssistantName)")
+                    .scaledFont(size: 10, weight: .medium)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Theme.accent)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(Theme.accent.opacity(0.12)))
+            .fixedSize(horizontal: true, vertical: false)
+        } else if let preview = routePreview {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.triangle.branch")
+                    .scaledFont(size: 9)
+                Text("识别为：\(preview.title)")
+                    .scaledFont(size: 10, weight: .medium)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(Theme.accent)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(Theme.accent.opacity(0.12)))
+        } else {
+            HStack(spacing: 4) {
+                Image(systemName: "sparkles")
+                    .scaledFont(size: 9)
+                Text("自动识别业务")
+                    .scaledFont(size: 10, weight: .medium)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Theme.muted)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(Theme.panelAlt.opacity(0.85)))
+            .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    private var toolbarAssistantMenu: some View {
+        Menu {
+            Button("自动路由") { preferredAssistantID = "auto" }
+            Divider()
+            ForEach(app.assistants.filter(\.enabled)) { assistant in
+                Button(assistant.name) { preferredAssistantID = assistant.id }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "sparkles")
+                    .scaledFont(size: 10)
+                Text(selectedAssistantName)
+                    .scaledFont(size: 11.5, weight: .medium)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .scaledFont(size: 8, weight: .semibold)
+            }
+            .foregroundStyle(Theme.secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    private var toolbarSend: some View {
+        Button {
+            submit()
+        } label: {
+            Image(systemName: "arrow.up")
+                .scaledFont(size: 13, weight: .bold)
+                .foregroundStyle(trimmed.isEmpty ? Theme.muted : Theme.onAccent)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(trimmed.isEmpty ? Theme.panelAlt : Theme.accent))
+        }
+        .buttonStyle(.plain)
+        .disabled(trimmed.isEmpty)
+        .keyboardShortcut(.return, modifiers: .command)
+        .help("开始处理（⌘↩）")
     }
 
     private func submit() {

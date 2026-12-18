@@ -51,6 +51,8 @@ struct SidebarView: View {
                 Text("本地优先 · 助理团队")
                     .scaledMono(9)
                     .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
             }
             Spacer(minLength: 0)
         }
@@ -129,6 +131,7 @@ struct SidebarView: View {
                         .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
                 Spacer(minLength: 4)
                 if app.unreadThreads.contains(assistant.id) {

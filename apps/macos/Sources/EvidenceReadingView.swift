@@ -165,6 +165,7 @@ private enum EvidenceReadError: Error {
 
 struct EvidenceReadingView: View {
     @EnvironmentObject var app: AppState
+    @Environment(\.fontScale) private var fontScale
     @State private var caseType: EvidenceCaseType = .civil
     @State private var selectedMaterials: Set<EvidenceMaterial> = [.checklist]
     @State private var files: [EvidenceReadingFile] = []
@@ -372,7 +373,8 @@ struct EvidenceReadingView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 14)
-                .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .frame(height: max(88, 88 * fontScale * 0.95))
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(selected ? Theme.amber.opacity(0.08) : Theme.panel)
@@ -425,7 +427,8 @@ struct EvidenceReadingView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 14)
-                .frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .frame(height: max(82, 82 * fontScale * 0.95))
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(selected ? Theme.amber.opacity(0.08) : Theme.panel)

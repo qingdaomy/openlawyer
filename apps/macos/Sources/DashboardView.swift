@@ -3,12 +3,17 @@ import OpenLawyerCore
 
 struct DashboardView: View {
     @EnvironmentObject var app: AppState
+    @Environment(\.fontScale) private var fontScale
     @State private var showCalendar = false
     @State private var showApprovals = false
     @State private var quickText = ""
     @State private var showNewMatter = false
 
     private var calendar: Calendar { Calendar.current }
+
+    private var panelHeight: CGFloat {
+        max(292, 292 * fontScale * 0.9)
+    }
 
     private var greeting: String {
         let hour = calendar.component(.hour, from: Date())
@@ -175,11 +180,14 @@ struct DashboardView: View {
                 Text("\(greeting)，\(lawyerName)")
                     .scaledFont(size: 26, weight: .bold)
                     .foregroundStyle(Theme.text)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
                 Text(DailyEncouragement.phrase())
                     .scaledFont(size: 12)
                     .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            Spacer(minLength: 8)
             HStack(spacing: 6) {
                 Button {
                     app.showAddContact = true
@@ -196,6 +204,7 @@ struct DashboardView: View {
                 }
                 .buttonStyle(GhostButtonStyle())
             }
+            .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.top, 2)
     }
@@ -206,7 +215,7 @@ struct DashboardView: View {
                 .scaledFont(size: 11.5, weight: .semibold)
                 .foregroundStyle(Theme.secondary)
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 124), spacing: 12, alignment: .leading)],
+                columns: [GridItem(.adaptive(minimum: max(124, 124 * fontScale * 0.95)), spacing: 12, alignment: .leading)],
                 alignment: .leading,
                 spacing: 12
             ) {
@@ -344,7 +353,8 @@ struct DashboardView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 292, maxHeight: 292, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: panelHeight)
         .panel(padding: 18)
     }
 
@@ -392,7 +402,8 @@ struct DashboardView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 292, maxHeight: 292, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: panelHeight)
         .panel(padding: 18)
     }
 
@@ -452,7 +463,8 @@ struct DashboardView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 292, maxHeight: 292, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: panelHeight)
         .panel(padding: 18)
     }
 
@@ -468,7 +480,8 @@ struct DashboardView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 292, maxHeight: 292, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: panelHeight)
         .panel(padding: 18)
     }
 
