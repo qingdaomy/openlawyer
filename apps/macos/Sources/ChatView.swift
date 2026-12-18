@@ -12,10 +12,12 @@ struct ChatView: View {
     @State private var viewerTitle: String = ""
     @State private var mentionQuery: String?
     @State private var activeSkill: AppState.ChatComposerSeed?
+    @State private var showTaskHistory = false
+    @State private var taskDeleteTarget: ChatTaskSummary?
     @FocusState private var inputFocused: Bool
 
     private var activeTask: ChatTaskSnapshot? {
-        ChatTaskResolver.activeTask(in: app.threadMessages)
+        app.activeChatTaskSnapshot
     }
 
     private var quickPrompts: [String] {
@@ -53,6 +55,24 @@ struct ChatView: View {
                 activeSkill = nil
             }
         }
+        .sheet(isPresented: $showTaskHistory) {
+            ChatTaskHistorySheet(threadId: app.chatThread)
+                .environmentObject(app)
+        }
+        .alert("删除任务", isPresented: Binding(
+            get: { taskDeleteTarget != nil },
+            set: { if !$0 { taskDeleteTarget = nil } }
+        )) {
+            Button("取消", role: .cancel) { taskDeleteTarget = nil }
+            Button("删除", role: .destructive) {
+                if let target = taskDeleteTarget {
+                    app.deleteChatTask(threadId: target.threadId, taskId: target.taskId)
+                }
+                taskDeleteTarget = nil
+            }
+        } message: {
+            Text("确认删除任务「\(taskDeleteTarget?.title ?? "")」？删除后无法恢复。")
+        }
     }
 
     private var header: some View {
@@ -68,6 +88,22 @@ struct ChatView: View {
                     .foregroundStyle(Theme.muted)
             }
             Spacer()
+            Button {
+                app.startNewChatTask(threadId: app.chatThread)
+            } label: {
+                Label("新任务", systemImage: "plus")
+                    .scaledFont(size: 11, weight: .medium)
+            }
+            .buttonStyle(GhostButtonStyle())
+            .help("结束当前任务，开始一个新对话")
+            Button {
+                showTaskHistory = true
+            } label: {
+                Label("任务记录", systemImage: "tray.full")
+                    .scaledFont(size: 11, weight: .medium)
+            }
+            .buttonStyle(GhostButtonStyle())
+            .help("查看、归档或删除历史任务")
             if app.chatThread != "group" {
                 Button("群聊") { app.openChat(threadId: "group") }
                     .buttonStyle(GhostButtonStyle())
@@ -122,7 +158,25 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(app.threadMessages) { message in
+                    if app.visibleThreadMessages.isEmpty, !app.isThinking(in: app.chatThread) {
+                        VStack(spacing: 10) {
+                            Image(systemName: "plus.bubble")
+                                .scaledFont(size: 24, weight: .light)
+                                .foregroundStyle(Theme.muted)
+                            Text("开始一个新任务")
+                                .scaledFont(size: 14, weight: .semibold)
+                                .foregroundStyle(Theme.text)
+                            Text("当前对话只显示这一个任务。历史任务可在「任务记录」中随时打开、归档或删除。")
+                                .scaledFont(size: 10.5)
+                                .foregroundStyle(Theme.muted)
+                                .multilineTextAlignment(.center)
+                                .lineSpacing(3)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 90)
+                    }
+
+                    ForEach(app.visibleThreadMessages) { message in
                         messageRow(message)
                     }
 
@@ -141,10 +195,13 @@ struct ChatView: View {
                 .padding(.horizontal, 22)
                 .padding(.vertical, 18)
             }
-            .onChange(of: app.threadMessages.count) { _, _ in
+            .onChange(of: app.visibleThreadMessages.count) { _, _ in
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
+            }
+            .onChange(of: app.activeChatTaskId) { _, _ in
+                proxy.scrollTo("bottom", anchor: .bottom)
             }
             .onChange(of: app.isThinking) { _, _ in
                 withAnimation(.easeOut(duration: 0.2)) {
@@ -177,6 +234,29 @@ struct ChatView: View {
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
                             .stroke(Theme.accent.opacity(0.22), lineWidth: 1)
                     )
+                    .contextMenu {
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(message.text, forType: .string)
+                            app.showToast("已复制")
+                        } label: {
+                            Label("复制", systemImage: "doc.on.doc")
+                        }
+                        Divider()
+                        Button {
+                            archiveTask(containing: message)
+                        } label: {
+                            Label("归档此任务", systemImage: "archivebox")
+                        }
+                        Button(role: .destructive) {
+                            taskDeleteTarget = taskSummary(containing: message)
+                        } label: {
+                            Label("删除此任务", systemImage: "trash")
+                        }
+                    }
+                    .onLongPressGesture(minimumDuration: 0.65, maximumDistance: 8) {
+                        archiveTask(containing: message)
+                    }
 
                 lawyerAvatar
             }
@@ -231,6 +311,20 @@ struct ChatView: View {
                             } label: {
                                 Label("导出 PDF", systemImage: "doc.richtext")
                             }
+                            Divider()
+                            Button {
+                                archiveTask(containing: message)
+                            } label: {
+                                Label("归档此任务", systemImage: "archivebox")
+                            }
+                            Button(role: .destructive) {
+                                taskDeleteTarget = taskSummary(containing: message)
+                            } label: {
+                                Label("删除此任务", systemImage: "trash")
+                            }
+                        }
+                        .onLongPressGesture(minimumDuration: 0.65, maximumDistance: 8) {
+                            archiveTask(containing: message)
                         }
 
                     if let path = message.mediaPath {
@@ -302,6 +396,23 @@ struct ChatView: View {
                 Spacer(minLength: 60)
             }
         }
+    }
+
+    private func taskSummary(containing message: ChatMessage) -> ChatTaskSummary? {
+        let allThread = app.messages.filter { $0.threadId == message.threadId }
+        let taskId = ChatTaskResolver.resolvedTaskId(for: message, in: allThread)
+        return app.chatTasks(for: message.threadId, archived: false).first { $0.taskId == taskId }
+            ?? app.chatTasks(for: message.threadId, archived: true).first { $0.taskId == taskId }
+    }
+
+    private func archiveTask(containing message: ChatMessage) {
+        let allThread = app.messages.filter { $0.threadId == message.threadId }
+        let taskId = ChatTaskResolver.resolvedTaskId(for: message, in: allThread)
+        guard !app.isTaskArchived(threadId: message.threadId, taskId: taskId) else {
+            app.showToast("这个任务已经归档")
+            return
+        }
+        app.archiveChatTask(threadId: message.threadId, taskId: taskId)
     }
 
     private func requestContext(for message: ChatMessage) -> String? {

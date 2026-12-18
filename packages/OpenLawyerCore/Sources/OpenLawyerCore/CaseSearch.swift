@@ -342,6 +342,57 @@ public enum CaseSearchPrompt {
 }
 
 
+// MARK: - 检索关键词清洗（区分对话指令与检索条件）
+
+/// 模型或自然语言指令里常混入“帮我查一下/有没有类似案例/山东省近两年”等对话口语；
+/// 这些不是裁判文书网检索关键词，会导致全文检索失效，需要在执行前剥离。
+public enum CaseSearchQuerySanitizer {
+    private static let phrases: [String] = [
+        "帮我查一下", "帮我查询", "帮我检索", "帮我搜索", "帮我找一下", "帮我找",
+        "请你帮我", "请帮我", "帮我", "麻烦你", "麻烦", "请你", "请",
+        "我想知道", "我想查", "想查一下", "想了解", "告诉我", "请问", "问一下", "想问一下",
+        "查一下", "查一查", "查查", "找一下", "找一找", "找找", "搜一下", "搜一搜",
+        "检索一下", "检索", "搜索", "查找", "查询", "查", "找", "看看", "看一下",
+        "有没有类似", "有没有", "是否有", "是否为", "像这样的", "类似这种情况", "类似这种", "类似情况",
+        "类似于", "类似的", "类似", "这样的", "这种情况", "这种情形", "这种情况的", "这种",
+        "相关案例", "相关判决", "相关判例", "相关", "有关", "关于",
+        "判决案例", "裁判案例", "法院案例", "案例", "判例", "裁判文书网", "裁判文书", "法院判决", "判决书", "判决", "裁定书", "裁定",
+        "裁判口径", "口径", "怎么判", "如何判", "判几年", "量刑几年", "量刑", "可能构成", "构成什么罪", "是否构成", "构成",
+        "给我找", "找几篇", "找几个", "找一些", "几篇", "几个", "一些", "一下",
+        "请把", "请给出", "我想", "我要", "我想要", "可以吗", "行吗", "好吗"
+    ]
+    private static let stopTokens: Set<String> = [
+        "帮我", "请问", "一下", "有没有", "类似", "案例", "判例", "判决", "裁定", "情况", "这种", "相关", "有关",
+        "的", "了", "吗", "呢", "吧", "啊", "在", "里", "中", "里面", "和", "与", "及", "或", "或者",
+        "请", "找", "查", "看", "搜索", "检索", "查询", "告诉我"
+    ]
+
+    public static func sanitize(_ raw: String, cause: String? = nil) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
+        if let cause, !cause.isEmpty {
+            text = text.replacingOccurrences(of: cause, with: " ")
+        }
+        let punctuation = CharacterSet(charactersIn: "，,。；;、：:？?！!（）()【】[]{}<>《》\"'“”‘’\n\t")
+        text = text.components(separatedBy: punctuation).joined(separator: " ")
+        for phrase in phrases where text.contains(phrase) {
+            text = text.replacingOccurrences(of: phrase, with: " ")
+        }
+        var seen = Set<String>()
+        var tokens: [String] = []
+        for piece in text.split(whereSeparator: { $0.isWhitespace }) {
+            var token = String(piece).trimmingCharacters(in: .punctuationCharacters)
+            guard !token.isEmpty else { continue }
+            for tail in ["的", "了", "吗", "呢", "吧", "啊"] where token.count > tail.count && token.hasSuffix(tail) {
+                token.removeLast(tail.count)
+            }
+            guard !token.isEmpty, !stopTokens.contains(token) else { continue }
+            if seen.insert(token).inserted { tokens.append(token) }
+        }
+        return tokens.joined(separator: " ")
+    }
+}
+
 // MARK: - 模型工具调用：在对话/材料分析中按需检索裁判文书网
 
 public enum CaseSearchTool {
@@ -358,7 +409,9 @@ public enum CaseSearchTool {
 
     二、如何抽取检索条件
     - cause：规范案由或罪名全称（如“招摇撞骗罪”“民间借贷纠纷”）；不确定罪名时用最接近的规范罪名，不要生造。
-    - query：从案情/材料提炼争议焦点和关键事实词（2-4组，空格分隔），只写事实词，不写“案例、判决、分析、请问”等元词；不要把当事人真实姓名、身份证号、手机号、住址等敏感身份信息写进检索词。
+    - query：只从案情/材料提炼客观事实关键词（2-4个短词，用空格分隔，总长尽量不超过30字），例如“冒充 国企 高管 骗取 女性”。严禁把整句口语、提问、指令、语气词、罪名/案由、地域、时间、文书类型写进 query；不要把“帮我查一下、有没有类似、告诉我、这种情况、判决案例、裁判文书网、山东省、近两年、怎么判”等放进检索词——它们分别放到 cause/province/dateFrom 等字段或被丢弃。如果除罪名、地域、时间外没有明确事实关键词，query 必须为空字符串。
+      正确示例：用户问“告诉我招摇撞骗罪…冒充国企高管骗色…山东省近两年的判决…有没有类似案例”，应输出 {"query":"冒充 国企 高管 骗取 女性","cause":"招摇撞骗罪","province":"山东省","dateFrom":"…","dateTo":"…","caseType":"02"}；错误示例：{"query":"告诉我招摇撞骗罪有没有类似他的情况的判决案例山东省近两年"}。
+      不要把当事人真实姓名、身份证号、手机号、住址等敏感身份信息写进检索词。
     - 地域：用户说某省填 province（如“山东省”），说某市填 city（如“青岛市”“威海市”），明确法院填 courtName；用户没说地域就不要擅自限定地域（可全国检索或在回答中说明）。
     - 时间：以当前日期为准，“近两年”=今天往前推两年到今天；“今年/去年/YYYY年”转成 dateFrom/dateTo。用户没说时间就不要擅自限缩。
     - 类型：刑事案件一般 caseType=02，民事=03，行政=04；用户说“判决”可填 documentType=01，说“裁定”填 02，只说案例/裁判文书可省略。要找裁判说理可设 keywordScope=理由，一般情况用全文。
@@ -399,8 +452,10 @@ public enum CaseSearchTool {
 
     private static func request(from payload: Payload) -> CaseSearchRequest? {
         let limit = min(max(payload.limit ?? 10, 1), 30)
+        let rawCommand = (payload.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanCommand = CaseSearchQuerySanitizer.sanitize(rawCommand, cause: payload.cause)
         let request = CaseSearchRequest(
-            query: payload.query ?? "",
+            query: cleanCommand,
             limit: limit,
             keywordScope: payload.keywordScope,
             cause: payload.cause,
@@ -544,7 +599,7 @@ public extension CaseSearchIntent {
         }
         q = q.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.count < 2 { q = "" }
+        q = CaseSearchQuerySanitizer.sanitize(q, cause: cause)
         if q.isEmpty && cause == nil && province == nil && city == nil {
             return nil
         }
@@ -556,6 +611,190 @@ public extension CaseSearchIntent {
             city: city,
             dateFrom: dateRange?.from,
             dateTo: dateRange?.to
+        )
+    }
+
+    /// 解析检索框里直接输入的自然语言条件（日期范围、省份/城市、案由罪名、案号、法院、案件类型、文书类型等）。
+    public static func parseConditions(from raw: String, limit: Int = 50) -> CaseSearchRequest? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        var remaining = text
+        var dateFrom: String?
+        var dateTo: String?
+
+        func makeDate(_ y: String, _ m: String, _ d: String) -> String? {
+            guard let year = Int(y), let month = Int(m), let day = Int(d),
+                  (1900...2200).contains(year), (1...12).contains(month), (1...31).contains(day) else { return nil }
+            return String(format: "%04d-%02d-%02d", year, month, day)
+        }
+
+        let datePatterns: [(pattern: String, range: Bool)] = [
+            ("([0-9]{4})\\s*年\\s*([0-9]{1,2})\\s*月\\s*([0-9]{1,2})\\s*日?\\s*(?:至|到|—|–|~|～|-)\\s*([0-9]{4})\\s*年\\s*([0-9]{1,2})\\s*月\\s*([0-9]{1,2})\\s*日?", true),
+            ("([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})\\s*(?:至|到|—|–|~|～|-)\\s*([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})", true),
+            ("([0-9]{4})\\s*年\\s*([0-9]{1,2})\\s*月\\s*([0-9]{1,2})\\s*日?", false),
+            ("([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})", false)
+        ]
+        for item in datePatterns {
+            guard dateFrom == nil, let regex = try? NSRegularExpression(pattern: item.pattern) else { continue }
+            let ns = text as NSString
+            guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { continue }
+            if item.range {
+                guard match.numberOfRanges >= 7 else { continue }
+                let from = makeDate(ns.substring(with: match.range(at: 1)),
+                                    ns.substring(with: match.range(at: 2)),
+                                    ns.substring(with: match.range(at: 3)))
+                let to = makeDate(ns.substring(with: match.range(at: 4)),
+                                  ns.substring(with: match.range(at: 5)),
+                                  ns.substring(with: match.range(at: 6)))
+                guard let from, let to else { continue }
+                dateFrom = from
+                dateTo = to
+            } else {
+                guard match.numberOfRanges >= 4 else { continue }
+                guard let date = makeDate(ns.substring(with: match.range(at: 1)),
+                                          ns.substring(with: match.range(at: 2)),
+                                          ns.substring(with: match.range(at: 3))) else { continue }
+                dateFrom = date
+                dateTo = date
+            }
+            let matched = ns.substring(with: match.range)
+            remaining = remaining.replacingOccurrences(of: matched, with: " ")
+            break
+        }
+        if dateFrom == nil, let range = extractDateRange(from: text) {
+            dateFrom = range.from
+            dateTo = range.to
+        }
+        let relativeTokens = ["近两年", "近二年", "最近两年", "近2年", "近三年", "近3年", "近一年", "最近一年", "近半年", "最近半年", "今年", "去年", "前年"]
+        for token in relativeTokens where remaining.contains(token) {
+            remaining = remaining.replacingOccurrences(of: token, with: " ")
+        }
+
+        let provinceNames = [
+            "北京市", "天津市", "上海市", "重庆市", "河北省", "山西省", "内蒙古自治区",
+            "辽宁省", "吉林省", "黑龙江省", "江苏省", "浙江省", "安徽省", "福建省",
+            "江西省", "山东省", "河南省", "湖北省", "湖南省", "广东省", "广西壮族自治区",
+            "海南省", "四川省", "贵州省", "云南省", "西藏自治区", "陕西省", "甘肃省",
+            "青海省", "宁夏回族自治区", "新疆维吾尔自治区", "香港特别行政区", "澳门特别行政区",
+            "台湾省"
+        ]
+        let province = provinceNames.first { text.contains($0) }
+        var city: String?
+        if let regex = try? NSRegularExpression(pattern: "([\\u4e00-\\u9fa5]{2,4}市)") {
+            let excluded = ["城市", "全市", "本市", "该市", "各市", "都市", "超市", "市场", "市区", "市人", "市中级", "市高级"]
+            let ns = text as NSString
+            for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                let value = ns.substring(with: match.range(at: 1))
+                if !excluded.contains(where: { value.contains($0) || $0.contains(value) }) {
+                    city = value
+                    break
+                }
+            }
+        }
+        var courtName: String?
+        if let regex = try? NSRegularExpression(pattern: "([\\u4e00-\\u9fa5]{2,20}(?:人民法院|中级法院|高级法院|基层法院|海事法院|知识产权法院|金融法院|互联网法院))") {
+            let ns = text as NSString
+            if let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
+                courtName = ns.substring(with: match.range(at: 1))
+            }
+        }
+        var caseNo: String?
+        if let regex = try? NSRegularExpression(pattern: "[（(]\\s*[0-9]{4}\\s*[）)][^\\s，,。；;]{1,24}") {
+            let ns = text as NSString
+            if let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
+                caseNo = ns.substring(with: match.range).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        let cause = extractCause(from: text)
+        var caseType: String?
+        if let cause, cause.hasSuffix("罪") {
+            caseType = "02"
+        } else if let cause, cause.contains("纠纷") || cause == "劳动争议" || cause.contains("争议") {
+            caseType = "03"
+        }
+        if text.contains("刑事案件") || (text.contains("刑事") && cause?.hasSuffix("罪") == true) {
+            caseType = "02"
+        } else if text.contains("民事案件") || text.contains("民事") {
+            if caseType == nil { caseType = "03" }
+        } else if text.contains("行政案件") || text.contains("行政") {
+            caseType = "04"
+        }
+        var documentType: String?
+        if text.contains("判决书") || text.contains("判决") { documentType = "01" }
+        else if text.contains("裁定书") || text.contains("裁定") { documentType = "02" }
+        else if text.contains("调解书") || text.contains("调解") { documentType = "03" }
+        else if text.contains("决定书") || text.contains("决定") { documentType = "04" }
+        var courtLevel: String?
+        if courtName?.contains("最高人民法院") == true || text.contains("最高人民法院") {
+            courtLevel = "1"
+        } else if courtName?.contains("高级人民法院") == true || text.contains("高级法院") || text.contains("高院") {
+            courtLevel = "2"
+        } else if courtName?.contains("中级人民法院") == true || text.contains("中级法院") || text.contains("中院") {
+            courtLevel = "3"
+        } else if courtName?.contains("基层人民法院") == true || text.contains("基层法院") || text.contains("基层") {
+            courtLevel = "4"
+        }
+        var procedure: String?
+        let procedureMap: [(String, String)] = [
+            ("刑事一审", "0201"), ("刑事二审", "0202"), ("刑事审判监督", "0203"), ("刑事再审", "0207"),
+            ("民事一审", "0301"), ("民事二审", "0302"), ("民事审判监督", "0303"), ("民事再审", "0307"),
+            ("行政一审", "0401"), ("行政二审", "0402"), ("行政审判监督", "0403"), ("行政再审", "0407")
+        ]
+        for (name, code) in procedureMap where text.contains(name) {
+            procedure = code
+            break
+        }
+        if procedure == nil {
+            if text.contains("一审") {
+                procedure = caseType == "02" ? "0201" : (caseType == "04" ? "0401" : "0301")
+            } else if text.contains("二审") || text.contains("上诉") {
+                procedure = caseType == "02" ? "0202" : (caseType == "04" ? "0402" : "0302")
+            } else if text.contains("再审") {
+                procedure = caseType == "02" ? "0207" : (caseType == "04" ? "0407" : "0307")
+            }
+        }
+        var keywordScope: String?
+        if text.contains("裁判理由") || text.contains("理由部分") { keywordScope = "理由" }
+        else if text.contains("案件事实") || text.contains("事实部分") { keywordScope = "事实" }
+        else if text.contains("判决结果") { keywordScope = "判决结果" }
+
+        var removeTokens: [String] = [
+            "帮我查", "帮我", "请", "检索", "搜索", "查询", "查一下", "找一下", "查", "找",
+            "有没有", "类似", "相关", "关于", "有关", "案件", "案例", "判例", "判决书", "裁定书", "调解书",
+            "刑事", "民事", "行政", "一审", "二审", "再审", "上诉", "高级法院", "中级法院", "基层法院", "高院", "中院",
+            "裁判理由", "理由部分", "案件事实", "事实部分", "判决结果"
+        ]
+        if let province { removeTokens.append(province) }
+        if let city { removeTokens.append(city) }
+        if let courtName { removeTokens.append(courtName) }
+        if let caseNo { removeTokens.append(caseNo) }
+        if let cause { removeTokens.append(cause) }
+        for token in removeTokens where !token.isEmpty {
+            remaining = remaining.replacingOccurrences(of: token, with: " ")
+        }
+        let cleanedQuery = CaseSearchQuerySanitizer.sanitize(remaining, cause: cause)
+
+        let hasStructured = cause != nil || province != nil || city != nil || courtName != nil
+            || dateFrom != nil || caseNo != nil || documentType != nil || courtLevel != nil
+            || procedure != nil || keywordScope != nil
+            || (caseType != nil && (text.contains("刑事") || text.contains("民事") || text.contains("行政")))
+        guard hasStructured || cleanedQuery != text else { return nil }
+        guard hasStructured || !cleanedQuery.isEmpty else { return nil }
+        return CaseSearchRequest(
+            query: cleanedQuery,
+            limit: limit,
+            keywordScope: keywordScope,
+            cause: cause,
+            caseNo: caseNo,
+            courtName: courtName,
+            province: province,
+            city: city,
+            courtLevel: courtLevel,
+            caseType: caseType,
+            procedureType: procedure,
+            documentType: documentType,
+            dateFrom: dateFrom,
+            dateTo: dateTo
         )
     }
 

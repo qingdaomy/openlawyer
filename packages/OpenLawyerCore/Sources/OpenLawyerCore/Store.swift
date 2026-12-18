@@ -1,5 +1,17 @@
 import Foundation
 
+public struct ArchivedTaskRecord: Codable, Sendable, Hashable {
+    public let threadId: String
+    public let taskId: String
+    public let archivedAt: Date
+
+    public init(threadId: String, taskId: String, archivedAt: Date = Date()) {
+        self.threadId = threadId
+        self.taskId = taskId
+        self.archivedAt = archivedAt
+    }
+}
+
 public final class Store {
     public let db: Database
     public let path: String
@@ -175,6 +187,13 @@ public final class Store {
             url TEXT,
             contact_id TEXT NOT NULL DEFAULT '',
             created_at REAL NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS archived_tasks (
+            thread_id TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            archived_at REAL NOT NULL,
+            PRIMARY KEY (thread_id, task_id)
         );
         """)
 
@@ -789,6 +808,39 @@ public final class Store {
             message.createdAt, message.mediaPath, message.mediaKind, message.threadId,
             message.taskId, quickJSON
         ])
+    }
+
+    // MARK: - Archived chat tasks
+
+    public func archivedTasks() throws -> [ArchivedTaskRecord] {
+        try db.query("SELECT thread_id, task_id, archived_at FROM archived_tasks ORDER BY archived_at DESC") { row in
+            ArchivedTaskRecord(
+                threadId: row.string(0),
+                taskId: row.string(1),
+                archivedAt: row.date(2)
+            )
+        }
+    }
+
+    public func archiveTask(threadId: String, taskId: String) throws {
+        try db.run("""
+        INSERT OR REPLACE INTO archived_tasks (thread_id, task_id, archived_at)
+        VALUES (?, ?, ?)
+        """, [threadId, taskId, Date()])
+    }
+
+    public func unarchiveTask(threadId: String, taskId: String) throws {
+        try db.run("DELETE FROM archived_tasks WHERE thread_id = ? AND task_id = ?", [threadId, taskId])
+    }
+
+    public func deleteMessages(ids: [String]) throws {
+        guard !ids.isEmpty else { return }
+        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        try db.run("DELETE FROM messages WHERE id IN (\(placeholders))", ids)
+    }
+
+    public func deleteArchivedTask(threadId: String, taskId: String) throws {
+        try db.run("DELETE FROM archived_tasks WHERE thread_id = ? AND task_id = ?", [threadId, taskId])
     }
 
     // MARK: - Settings

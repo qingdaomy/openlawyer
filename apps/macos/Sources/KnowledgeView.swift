@@ -11,6 +11,7 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
     case contracts = "合同"
     case recipes = "配方"
     case runs = "出稿"
+    case evidence = "阅卷"
 
     var id: String { rawValue }
 
@@ -24,6 +25,7 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
         case .contracts: return "signature"
         case .recipes: return "square.stack.3d.up.fill"
         case .runs: return "clock.arrow.circlepath"
+        case .evidence: return "doc.text.viewfinder"
         }
     }
 
@@ -37,6 +39,7 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
         case .contracts: return "起草审查"
         case .recipes: return "复用交付"
         case .runs: return "历史成稿"
+        case .evidence: return "证据阅卷"
         }
     }
 
@@ -50,6 +53,7 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
         case .contracts: return Theme.amber
         case .recipes: return Theme.red
         case .runs: return Theme.secondary
+        case .evidence: return Theme.accent
         }
     }
 
@@ -71,6 +75,8 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
             return "把常用场景固化为可复用的交付流程"
         case .runs:
             return "每一次出稿都可追溯、可复核"
+        case .evidence:
+            return "整理证据材料、梳理案件事实、辅助案件分析"
         }
     }
 
@@ -84,6 +90,7 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
         case "contracts", "合同": self = .contracts
         case "recipes", "配方": self = .recipes
         case "runs", "出稿", "出稿记录": self = .runs
+        case "evidence", "阅卷", "证据阅卷", "证据": self = .evidence
         default: return nil
         }
     }
@@ -118,8 +125,13 @@ struct KnowledgeView: View {
         .onAppear {
             LegalKnowledge.ensureInstalled()
             applyKnowledgeRequest()
+            applyKnowledgeSeed()
         }
-        .onChange(of: app.knowledgeRequest) { _, _ in applyKnowledgeRequest() }
+        .onChange(of: app.knowledgeRequest) { _, _ in
+            applyKnowledgeRequest()
+            applyKnowledgeSeed()
+        }
+        .onChange(of: app.knowledgeSearchSeed) { _, _ in applyKnowledgeSeed() }
         .sheet(isPresented: $showImportContracts) {
             ImportContractsSheet()
                 .environmentObject(app)
@@ -165,7 +177,7 @@ struct KnowledgeView: View {
             ForEach(KnowledgeMode.allCases) { item in
                 KnowledgeModeTile(
                     mode: item,
-                    countLabel: item == .cases ? "在线" : "\(count(for: item))",
+                    countLabel: item == .cases ? "在线" : (item == .evidence ? "AI" : "\(count(for: item))"),
                     selected: mode == item
                 ) {
                     withAnimation(.easeOut(duration: 0.16)) {
@@ -186,6 +198,7 @@ struct KnowledgeView: View {
         case .contracts: return app.contractTemplates.count
         case .recipes: return app.recipes.count
         case .runs: return app.runs.count
+        case .evidence: return 0
         }
     }
 
@@ -210,6 +223,8 @@ struct KnowledgeView: View {
             recipesSection
         case .runs:
             runsSection
+        case .evidence:
+            EvidenceReadingView()
         }
     }
 
@@ -505,6 +520,18 @@ struct KnowledgeView: View {
               let requested = KnowledgeMode(request: raw) else { return }
         mode = requested
         app.knowledgeRequest = nil
+        if requested == .laws, let seed = app.knowledgeSearchSeed {
+            app.knowledgeSearchSeed = nil
+            lawQuery = seed
+            lawResults = LegalKnowledge.search(seed)
+        }
+    }
+
+    private func applyKnowledgeSeed() {
+        guard mode == .laws, let seed = app.knowledgeSearchSeed else { return }
+        app.knowledgeSearchSeed = nil
+        lawQuery = seed
+        lawResults = LegalKnowledge.search(seed)
     }
 }
 

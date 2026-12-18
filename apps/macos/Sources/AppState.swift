@@ -42,10 +42,24 @@ enum AppSection: String, CaseIterable, Identifiable {
     }
 }
 
+struct ChatTaskSummary: Identifiable, Hashable {
+    let id: String
+    let threadId: String
+    let taskId: String
+    let title: String
+    let preview: String
+    let updatedAt: Date
+    let messageCount: Int
+    let isArchived: Bool
+}
+
 @MainActor
 final class AppState: ObservableObject {
     @Published var section: AppSection = .dashboard
     @Published var chatThread: String = "group"
+    /// 每个线程当前选中的任务；空字符串表示“新任务”（尚未发送第一条消息）。
+    @Published var chatTaskSelection: [String: String] = [:]
+    @Published var archivedTaskKeys: Set<String> = []
     @Published var assistants: [Assistant] = []
     @Published var contacts: [Contact] = []
     @Published var documents: [KnowledgeDocument] = []
@@ -138,6 +152,9 @@ final class AppState: ObservableObject {
     @Published var wenshuBrowser: String = UserDefaults.standard.string(forKey: "openlawyer.wenshu_browser") ?? "system"
     @Published var quickActions: [QuickActionItem] = QuickActionsStore.load()
     @Published var contentRequest: String?
+    @Published var evidenceSeedRequest: String?
+    @Published var knowledgeSearchSeed: String?
+    @Published var openCalendarRequested = false
     private let webServer = LocalWebServer()
     private var mcpClient: MCPClient?
     @Published var unreadThreads: Set<String> = []
@@ -713,6 +730,8 @@ final class AppState: ObservableObject {
         knownMessageIDs = Set(loadedMessages.map(\.id))
         didLoadMessages = true
         messages = loadedMessages
+        let archived = (try? store.archivedTasks()) ?? []
+        archivedTaskKeys = Set(archived.map { archiveKey(threadId: $0.threadId, taskId: $0.taskId) })
         settings = (try? store.loadSettings()) ?? .default
         teamConfigured = (try? store.teamConfigured()) ?? false
 
@@ -738,15 +757,251 @@ final class AppState: ObservableObject {
         section = .knowledge
     }
 
+    func openLawSearch(seed: String? = nil) {
+        knowledgeSearchSeed = seed
+        openKnowledge("laws")
+    }
+
+    func openEvidenceReading(seed: String? = nil) {
+        evidenceSeedRequest = seed
+        openKnowledge("evidence")
+    }
+
+    func openCalendar() {
+        openCalendarRequested = true
+        section = .dashboard
+    }
+
     func openContent(_ request: String? = nil) {
         contentRequest = request
         section = .content
+    }
+
+    /// 开启一个独立新任务并把输入发送到指定线程（用于工作台智能搜索）。
+    func sendInNewTask(thread: String, text: String) {
+        chatTaskSelection[thread] = ""
+        chatThread = thread
+        section = .chat
+        unreadThreads.remove(thread)
+        send(text, imageData: nil, thread: thread, echoUserMessage: true)
+    }
+
+    /// 工作台第一智能搜索：识别律师工作意图并路由到对应业务模块/助理。
+    func executeSmartSearch(_ raw: String, preferredAssistantID: String? = nil) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        if let preferred = preferredAssistantID, !preferred.isEmpty, preferred != "auto" {
+            let assistant = assistants.first { $0.id == preferred || $0.roleKey == preferred }
+            sendInNewTask(thread: assistant?.id ?? preferred, text: text)
+            return
+        }
+        guard let route = SmartSearchRouter.route(for: text) else { return }
+        switch route.destination {
+        case .evidenceReading:
+            let seed = (text == "证据阅卷" || text == "阅卷") ? nil : text
+            openEvidenceReading(seed: seed)
+        case .caseSearch:
+            let thread = assistants.first { $0.roleKey == "document" }?.id ?? "document"
+            sendInNewTask(thread: thread, text: text)
+        case .document:
+            let thread = assistants.first { $0.roleKey == "document" }?.id ?? "document"
+            sendInNewTask(thread: thread, text: text)
+        case .contractStudio:
+            let actionWords = ["起草", "撰写", "生成", "审查", "修改", "写一份", "写个"]
+            if actionWords.contains(where: { text.contains($0) }) {
+                let thread = assistants.first { $0.roleKey == "document" }?.id ?? "document"
+                sendInNewTask(thread: thread, text: text)
+            } else {
+                openKnowledge(route.target ?? "contracts")
+            }
+        case .lawSearch:
+            let cleaned = SmartSearchRouter.cleanedLawQuery(from: text)
+            openLawSearch(seed: cleaned.isEmpty ? text : cleaned)
+        case .contentTask:
+            let thread = assistants.first { $0.roleKey == "content" }?.id ?? "content"
+            sendInNewTask(thread: thread, text: text)
+        case .contentOverview:
+            openContent(nil)
+        case .calendar:
+            let actionWords = ["新增", "添加", "新建", "安排", "预约", "提醒", "记一下", "帮我约", "改成", "删除", "取消", "面谈", "开庭", "开会"]
+            if actionWords.contains(where: { text.contains($0) }) {
+                sendInNewTask(thread: "group", text: text)
+            } else {
+                openCalendar()
+            }
+        case .clients:
+            let actionWords = ["新增", "添加", "新建", "记录联系", "更新", "改成", "删除", "维护周期", "维护天数", "联系"]
+            if actionWords.contains(where: { text.contains($0) }) {
+                sendInNewTask(thread: "group", text: text)
+            } else {
+                section = .clients
+            }
+        case .deliverables:
+            if ["生成", "做", "制作"].contains(where: { text.contains($0) }) {
+                let thread = assistants.first { $0.roleKey == "content" }?.id ?? "content"
+                sendInNewTask(thread: thread, text: text)
+            } else {
+                section = .deliverables
+            }
+        case .knowledge:
+            openKnowledge(route.target ?? "skills")
+        case .chat, .general:
+            sendInNewTask(thread: "group", text: text)
+        }
     }
 
     func openChat(threadId: String) {
         chatThread = threadId
         section = .chat
         unreadThreads.remove(threadId)
+        chatTaskSelection.removeValue(forKey: threadId)
+    }
+
+    // MARK: - Chat tasks (new task / archive / delete)
+
+    private func archiveKey(threadId: String, taskId: String) -> String {
+        "\(threadId)|\(taskId)"
+    }
+
+    func isTaskArchived(threadId: String, taskId: String) -> Bool {
+        archivedTaskKeys.contains(archiveKey(threadId: threadId, taskId: taskId))
+    }
+
+    private func allThreadMessages(_ threadId: String) -> [ChatMessage] {
+        messages.filter { $0.threadId == threadId }
+    }
+
+    private func resolvedTaskId(for message: ChatMessage, in threadMessages: [ChatMessage]) -> String {
+        ChatTaskResolver.resolvedTaskId(for: message, in: threadMessages)
+    }
+
+    /// 当前线程的任务摘要列表（按最近更新时间倒序）。
+    func chatTasks(for threadId: String, archived: Bool) -> [ChatTaskSummary] {
+        let all = allThreadMessages(threadId)
+        guard !all.isEmpty else { return [] }
+        var order: [String] = []
+        var seen = Set<String>()
+        for message in all {
+            let taskId = resolvedTaskId(for: message, in: all)
+            if seen.insert(taskId).inserted { order.append(taskId) }
+        }
+        var result: [ChatTaskSummary] = []
+        for taskId in order {
+            guard let snapshot = ChatTaskResolver.task(taskId: taskId, in: all) else { continue }
+            let isArchived = isTaskArchived(threadId: threadId, taskId: taskId)
+            guard isArchived == archived else { continue }
+            let firstText = snapshot.request.text
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanTitle = firstText.isEmpty ? "未命名任务" : String(firstText.prefix(34))
+            let last = snapshot.messages.last
+            let previewText = (last?.text ?? "")
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            result.append(ChatTaskSummary(
+                id: taskId,
+                threadId: threadId,
+                taskId: taskId,
+                title: cleanTitle,
+                preview: String(previewText.prefix(64)),
+                updatedAt: last?.createdAt ?? snapshot.request.createdAt,
+                messageCount: snapshot.messages.count,
+                isArchived: isArchived
+            ))
+        }
+        return result.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// 当前正在查看的任务 ID；没有选中时回退到最新未归档任务。
+    var activeChatTaskId: String? {
+        let thread = chatThread
+        if let selected = chatTaskSelection[thread] {
+            if selected.isEmpty { return nil }
+            if !isTaskArchived(threadId: thread, taskId: selected),
+               ChatTaskResolver.task(taskId: selected, in: allThreadMessages(thread)) != nil {
+                return selected
+            }
+        }
+        return chatTasks(for: thread, archived: false).first?.taskId
+    }
+
+    var activeChatTaskSnapshot: ChatTaskSnapshot? {
+        guard let taskId = activeChatTaskId else { return nil }
+        return ChatTaskResolver.task(taskId: taskId, in: allThreadMessages(chatThread))
+    }
+
+    /// 只展示当前任务的消息，不再把历史任务堆在同一个长对话里。
+    var visibleThreadMessages: [ChatMessage] {
+        activeChatTaskSnapshot?.messages ?? []
+    }
+
+    func nonArchivedThreadMessages(_ threadId: String) -> [ChatMessage] {
+        let all = allThreadMessages(threadId)
+        return all.filter { message in
+            let taskId = resolvedTaskId(for: message, in: all)
+            return !isTaskArchived(threadId: threadId, taskId: taskId)
+        }
+    }
+
+    func activeThreadMessages(excludingArchived: Bool = true) -> [ChatMessage] {
+        excludingArchived ? nonArchivedThreadMessages(chatThread) : allThreadMessages(chatThread)
+    }
+
+    func startNewChatTask(threadId: String? = nil) {
+        let thread = threadId ?? chatThread
+        chatTaskSelection[thread] = ""
+        chatThread = thread
+        section = .chat
+        unreadThreads.remove(thread)
+    }
+
+    func openChatTask(threadId: String, taskId: String) {
+        chatThread = threadId
+        section = .chat
+        unreadThreads.remove(threadId)
+        chatTaskSelection[threadId] = taskId
+    }
+
+    func archiveChatTask(threadId: String, taskId: String) {
+        let wasCurrent = chatThread == threadId && activeChatTaskId == taskId
+        do {
+            try store.archiveTask(threadId: threadId, taskId: taskId)
+        } catch {
+            showToast("归档失败：\(error.localizedDescription)")
+            return
+        }
+        archivedTaskKeys.insert(archiveKey(threadId: threadId, taskId: taskId))
+        if wasCurrent {
+            chatTaskSelection[threadId] = ""
+        }
+        showToast("任务已归档")
+    }
+
+    func deleteChatTask(threadId: String, taskId: String) {
+        let wasCurrent = chatThread == threadId && activeChatTaskId == taskId
+        let all = allThreadMessages(threadId)
+        let ids = all.filter { resolvedTaskId(for: $0, in: all) == taskId }.map(\.id)
+        do {
+            try store.deleteMessages(ids: ids)
+            try? store.deleteArchivedTask(threadId: threadId, taskId: taskId)
+        } catch {
+            showToast("删除失败：\(error.localizedDescription)")
+            return
+        }
+        let removed = Set(ids)
+        messages.removeAll { removed.contains($0.id) }
+        archivedTaskKeys.remove(archiveKey(threadId: threadId, taskId: taskId))
+        if wasCurrent || chatTaskSelection[threadId] == taskId {
+            chatTaskSelection[threadId] = ""
+        }
+        showToast("任务已删除")
+    }
+
+    func restoreChatTask(threadId: String, taskId: String) {
+        try? store.unarchiveTask(threadId: threadId, taskId: taskId)
+        archivedTaskKeys.remove(archiveKey(threadId: threadId, taskId: taskId))
+        openChatTask(threadId: threadId, taskId: taskId)
+        showToast("已恢复到对话")
     }
 
     // MARK: - Right sidebar quick actions
@@ -869,14 +1124,32 @@ final class AppState: ObservableObject {
         let base64 = imageData?.base64EncodedString()
 
         let thread = overrideThread
-        let threadMessages = messages.filter { $0.threadId == thread }
+        let rawThreadMessages = messages.filter { $0.threadId == thread }
+        let threadMessages = rawThreadMessages.filter { message in
+            let tId = ChatTaskResolver.resolvedTaskId(for: message, in: rawThreadMessages)
+            return !isTaskArchived(threadId: thread, taskId: tId)
+        }
+        let explicitNewTask = chatTaskSelection[thread] == ""
+        let activeMessages: [ChatMessage] = {
+            if let selected = chatTaskSelection[thread], !selected.isEmpty,
+               let snapshot = ChatTaskResolver.task(taskId: selected, in: threadMessages) {
+                return snapshot.messages
+            }
+            if let latest = chatTasks(for: thread, archived: false).first?.taskId,
+               let snapshot = ChatTaskResolver.task(taskId: latest, in: threadMessages) {
+                return snapshot.messages
+            }
+            return []
+        }()
         let scopedTaskId: String? = {
             if let explicit = explicitTaskId?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
                 return explicit
             }
-            return ChatTaskResolver.resolveTaskId(for: trimmed, in: threadMessages, assistants: assistants)
+            if explicitNewTask { return nil }
+            return ChatTaskResolver.resolveTaskId(for: trimmed, in: activeMessages, assistants: assistants)
         }()
         let taskId = scopedTaskId ?? UUID().uuidString
+        chatTaskSelection[thread] = taskId
         let userMessageId = scopedTaskId == nil ? taskId : UUID().uuidString
         let userMessage = ChatMessage(
             id: userMessageId,
@@ -954,12 +1227,12 @@ final class AppState: ObservableObject {
             let preferred: String? = {
                 if thread != "group" { return thread }
                 if let explicit = self.preferredAssistantId(in: prompt) { return explicit }
-                let threadMessages = self.messages.filter { $0.threadId == thread }
+                let threadMessages = self.nonArchivedThreadMessages(thread)
                 return ChatTaskResolver.lastAssistantId(forTaskId: taskId, in: threadMessages)
             }()
             let history = ChatTaskResolver.history(
                 for: taskId,
-                in: self.messages.filter { $0.threadId == thread },
+                in: self.nonArchivedThreadMessages(thread),
                 excludingMessageId: userMessageId
             )
             let result = await orchestrator.respondDetailed(

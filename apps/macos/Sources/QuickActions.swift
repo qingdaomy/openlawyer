@@ -79,7 +79,8 @@ enum QuickActionLibrary {
         candidate("knowledge:documents", "我的文档", "doc.text.fill", category: "知识", kind: "knowledge", target: "documents", subtitle: "范本、合同与个人文书"),
         candidate("knowledge:contracts", "合同起草", "signature", category: "知识", kind: "knowledge", target: "contracts", subtitle: "合同模板、起草与审查"),
         candidate("knowledge:recipes", "交付配方", "square.stack.3d.up.fill", category: "知识", kind: "knowledge", target: "recipes", subtitle: "可复用的常用交付流程"),
-        candidate("knowledge:runs", "出稿记录", "clock.arrow.circlepath", category: "知识", kind: "knowledge", target: "runs", subtitle: "历史成稿与执行记录")
+        candidate("knowledge:runs", "出稿记录", "clock.arrow.circlepath", category: "知识", kind: "knowledge", target: "runs", subtitle: "历史成稿与执行记录"),
+        candidate("knowledge:evidence", "证据阅卷", "doc.text.viewfinder", category: "知识", kind: "knowledge", target: "evidence", subtitle: "上传证据材料，生成证据清单与时间轴")
     ]
 
     static let contentCandidates: [QuickActionCandidate] = [

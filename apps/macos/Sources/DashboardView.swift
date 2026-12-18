@@ -55,30 +55,9 @@ struct DashboardView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                PageHeader(
-                    title: "\(greeting)，\(lawyerName)",
-                    subtitle: BriefBuilder.displayDate()
-                ) {
-                    HStack(spacing: 6) {
-                        Button {
-                            app.showAddContact = true
-                        } label: {
-                            Label("新增客户", systemImage: "person.badge.plus")
-                                .scaledFont(size: 11.5, weight: .medium)
-                        }
-                        .buttonStyle(GhostButtonStyle())
+                dashboardHeader
 
-                        Button {
-                            showCalendar = true
-                        } label: {
-                            Label("日历", systemImage: "calendar")
-                                .scaledFont(size: 11.5, weight: .medium)
-                        }
-                        .buttonStyle(GhostButtonStyle())
-                    }
-                }
-
-                quickCapture
+                WorkbenchSmartSearchHero()
 
                 quickEntries
 
@@ -158,6 +137,67 @@ struct DashboardView: View {
             AddMatterSheet(contact: app.selectedContact)
                 .environmentObject(app)
         }
+        .onAppear {
+            if app.openCalendarRequested {
+                app.openCalendarRequested = false
+                showCalendar = true
+            }
+        }
+        .onChange(of: app.openCalendarRequested) { _, requested in
+            if requested {
+                app.openCalendarRequested = false
+                showCalendar = true
+            }
+        }
+    }
+
+    private var dashboardHeader: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Group {
+                if let avatar = ProfileStore.loadAvatar() {
+                    Image(nsImage: avatar)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    ZStack {
+                        Circle().fill(Theme.accent.opacity(0.16))
+                        Image(systemName: "person.fill")
+                            .scaledFont(size: 22, weight: .medium)
+                            .foregroundStyle(Theme.accent)
+                    }
+                }
+            }
+            .frame(width: 52, height: 52)
+            .clipShape(Circle())
+            .overlay(Circle().stroke(Theme.accent.opacity(0.25), lineWidth: 1))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(greeting)，\(lawyerName)")
+                    .scaledFont(size: 26, weight: .bold)
+                    .foregroundStyle(Theme.text)
+                Text(DailyEncouragement.phrase())
+                    .scaledFont(size: 12)
+                    .foregroundStyle(Theme.muted)
+            }
+            Spacer()
+            HStack(spacing: 6) {
+                Button {
+                    app.showAddContact = true
+                } label: {
+                    Label("新增客户", systemImage: "person.badge.plus")
+                        .scaledFont(size: 11.5, weight: .medium)
+                }
+                .buttonStyle(GhostButtonStyle())
+                Button {
+                    showCalendar = true
+                } label: {
+                    Label("日历", systemImage: "calendar")
+                        .scaledFont(size: 11.5, weight: .medium)
+                }
+                .buttonStyle(GhostButtonStyle())
+            }
+        }
+        .padding(.top, 2)
     }
 
     private var quickEntries: some View {

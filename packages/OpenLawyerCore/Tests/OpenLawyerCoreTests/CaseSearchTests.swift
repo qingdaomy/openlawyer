@@ -11,6 +11,25 @@ final class CaseSearchTests: XCTestCase {
         XCTAssertNotNil(request?.dateTo)
     }
 
+    func testParsesSearchBoxNaturalLanguageConditions() {
+        let parsed = CaseSearchIntent.parseConditions(from: "2019年1月1日至2026年12月18日 山东省 诈骗罪")
+        XCTAssertEqual(parsed?.dateFrom, "2019-01-01")
+        XCTAssertEqual(parsed?.dateTo, "2026-12-18")
+        XCTAssertEqual(parsed?.province, "山东省")
+        XCTAssertEqual(parsed?.cause, "诈骗罪")
+        XCTAssertEqual(parsed?.caseType, "02")
+        XCTAssertEqual(parsed?.query, "")
+    }
+
+    func testParsesCityAndCivilCause() {
+        let parsed = CaseSearchIntent.parseConditions(from: "青岛市 民间借贷纠纷 近两年")
+        XCTAssertEqual(parsed?.city, "青岛市")
+        XCTAssertEqual(parsed?.cause, "民间借贷纠纷")
+        XCTAssertEqual(parsed?.caseType, "03")
+        XCTAssertNotNil(parsed?.dateFrom)
+        XCTAssertNotNil(parsed?.dateTo)
+    }
+
     func testParsesMultipleToolDirectives() {
         let raw = """
         CASE_SEARCH: {"query":"冒充 国企 高管 骗取 女性","cause":"招摇撞骗罪","province":"山东省","dateFrom":"2024-12-18","dateTo":"2026-12-18","caseType":"02","documentType":"01","limit":10}

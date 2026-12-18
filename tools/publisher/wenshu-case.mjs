@@ -81,6 +81,44 @@ for (let i = 0; i < argv.length; i++) {
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// 清洗模型/自然语言带入的口语指令，避免把整句对话当成全文关键词。
+const QUERY_STOP_PHRASES = [
+  '帮我查一下', '帮我查询', '帮我检索', '帮我搜索', '帮我找一下', '帮我找', '请你帮我', '请帮我', '帮我',
+  '我想知道', '我想查', '想查一下', '想了解', '告诉我', '请问', '问一下', '想问一下',
+  '查一下', '查一查', '查查', '找一下', '找一找', '找找', '搜一下', '搜一搜', '检索一下', '检索', '搜索', '查找', '查询',
+  '有没有类似', '有没有', '是否有', '是否为', '像这样的', '类似这种情况', '类似这种', '类似情况', '类似于', '类似的', '类似',
+  '这样的', '这种情况', '这种情形', '这种', '相关案例', '相关判决', '相关判例', '相关', '有关', '关于',
+  '判决案例', '裁判案例', '法院案例', '案例', '判例', '裁判文书网', '裁判文书', '法院判决', '判决书', '判决', '裁定书', '裁定',
+  '裁判口径', '口径', '怎么判', '如何判', '判几年', '量刑几年', '量刑', '可能构成', '构成什么罪', '是否构成', '构成',
+  '找几篇', '找几个', '找一些', '几篇', '几个', '一些', '一下', '请把', '请给出', '可以吗', '行吗', '好吗'
+];
+const QUERY_STOP_TOKENS = new Set([
+  '帮我', '请问', '一下', '有没有', '类似', '案例', '判例', '判决', '裁定', '情况', '这种', '相关', '有关',
+  '的', '了', '吗', '呢', '吧', '啊', '在', '里', '中', '里面', '和', '与', '及', '或', '或者',
+  '请', '找', '查', '看', '搜索', '检索', '查询', '告诉我'
+]);
+function sanitizeQuery(raw, cause) {
+  let text = String(raw || '').trim();
+  if (!text) return '';
+  if (cause) text = text.split(String(cause)).join(' ');
+  text = text.replace(/[，,。；;、：:？?！!（）()【】[\]{}<>《》"'“”‘’\n\t]/g, ' ');
+  for (const phrase of QUERY_STOP_PHRASES) {
+    if (text.includes(phrase)) text = text.split(phrase).join(' ');
+  }
+  const seen = new Set();
+  const tokens = [];
+  for (let piece of text.split(/\s+/)) {
+    piece = piece.replace(/^[\p{P}]+|[\p{P}]+$/gu, '').trim();
+    if (!piece) continue;
+    for (const tail of ['的', '了', '吗', '呢', '吧', '啊']) {
+      if (piece.length > tail.length && piece.endsWith(tail)) piece = piece.slice(0, -tail.length);
+    }
+    if (!piece || QUERY_STOP_TOKENS.has(piece)) continue;
+    if (!seen.has(piece)) { seen.add(piece); tokens.push(piece); }
+  }
+  return tokens.join(' ');
+}
+
 function print(value) {
   process.stdout.write(JSON.stringify(value) + '\n', () => process.exit(0));
 }
@@ -244,6 +282,22 @@ async function bodyText(page) {
   return await page.locator('body').innerText({ timeout: 3000 }).catch(() => '');
 }
 
+// 裁判文书网会把上一次检索条件缓存在 localStorage；条件变更时必须先清空，
+// 避免旧条件（案由/法院/日期等）叠加到新检索里导致结果错误。
+const WENSHU_SEARCH_STORAGE_KEYS = [
+  '$listPageSearchItem', '$listparams', 'wenshuListInfo', '$isRefreshPage', '$refreshPageTime', 'params'
+];
+async function installSearchStateReset(page) {
+  await page.addInitScript((keys) => {
+    try { keys.forEach((k) => localStorage.removeItem(k)); } catch {}
+  }, WENSHU_SEARCH_STORAGE_KEYS).catch(() => {});
+}
+async function clearSearchState(page) {
+  await page.evaluate((keys) => {
+    try { keys.forEach((k) => localStorage.removeItem(k)); } catch {}
+  }, WENSHU_SEARCH_STORAGE_KEYS).catch(() => {});
+}
+
 async function main() {
   if (args.help) {
     print({ ok: true, usage: 'wenshu-case.mjs --browser <system|edge|chrome|brave|arc|chromium|vivaldi|opera> --query 关键词 [--limit 5] | --open' });
@@ -252,6 +306,7 @@ async function main() {
   const browser = await connect();
   const cfg = activeBrowser();
   const page = await getPage(browser);
+  await installSearchStateReset(page);
 
   if (args.open) {
     await openSearchPage(page);
@@ -380,7 +435,9 @@ async function main() {
     }
     return {};
   })();
-  const query = String(rawParams.query || args.query || '').trim();
+  const rawQuery = String(rawParams.query || args.query || '').trim();
+  const causeForSanitize = String(rawParams.cause || '').trim();
+  const query = sanitizeQuery(rawQuery, causeForSanitize);
   const limit = Math.max(1, Math.min(Number(rawParams.limit || args.limit || 10), 100));
   const scopeMap = {
     '全文': 's21', 'full': 's21',
@@ -455,6 +512,7 @@ async function main() {
   let causeResolved = null;
   let regionResolved = null;
   if (causeName || provinceName || cityName) {
+    await clearSearchState(page);
     try {
       await page.goto(SEARCH_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
     } catch {}
@@ -556,6 +614,7 @@ async function main() {
   const pageId = 'ol' + Date.now() + Math.floor(Math.random() * 100000);
   const targetURL = qs ? `${SEARCH_URL}?pageId=${pageId}&${qs}` : `${SEARCH_URL}?pageId=${pageId}`;
   page.setDefaultNavigationTimeout(30000);
+  await clearSearchState(page);
   try {
     await page.goto(targetURL, { waitUntil: 'domcontentloaded', timeout: 30000 });
   } catch {}

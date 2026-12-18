@@ -114,6 +114,8 @@ struct CaseSearchPanel: View {
     @State private var caseName = ""
     @State private var caseNo = ""
     @State private var courtName = ""
+    @State private var province = ""
+    @State private var city = ""
     @State private var courtLevel = ""
     @State private var caseType = ""
     @State private var procedureType = ""
@@ -155,7 +157,7 @@ struct CaseSearchPanel: View {
     }
 
     private var activeFilterCount: Int {
-        let values = [cause, caseName, caseNo, courtName, courtLevel, caseType, procedureType,
+        let values = [cause, caseName, caseNo, courtName, province, city, courtLevel, caseType, procedureType,
                       documentType, dateFrom, dateTo, caseLevel, publicType, judge, party,
                       lawFirm, lawyer, legalBasis]
         var count = values.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
@@ -179,7 +181,7 @@ struct CaseSearchPanel: View {
                 Image(systemName: "magnifyingglass")
                     .scaledFont(size: 12, weight: .medium)
                     .foregroundStyle(Theme.amber)
-                TextField("输入关键词，或展开高级检索按案由、案号、法院等筛选…", text: $query)
+                TextField("输入关键词，或直接输入：2019年1月1日至2026年12月18日 山东省 诈骗罪", text: $query)
                     .textFieldStyle(.plain)
                     .scaledFont(size: 12.5)
                     .foregroundStyle(Theme.text)
@@ -342,6 +344,8 @@ struct CaseSearchPanel: View {
                 textField("案件名称", text: $caseName, placeholder: "案件名称关键词")
                 textField("案号", text: $caseNo, placeholder: "如：（2025）最高法民申3442号")
                 textField("法院名称", text: $courtName, placeholder: "如：最高人民法院")
+                textField("省份", text: $province, placeholder: "如：山东省")
+                textField("城市", text: $city, placeholder: "如：青岛市")
                 optionPicker("法院层级", selection: $courtLevel, options: courtLevels)
                 optionPicker("案件类型", selection: $caseType, options: caseTypes)
                 optionPicker("审判程序", selection: $procedureType, options: procedures)
@@ -399,6 +403,7 @@ struct CaseSearchPanel: View {
     private func clearAdvanced() {
         keywordScope = "全文"
         cause = ""; caseName = ""; caseNo = ""; courtName = ""
+        province = ""; city = ""
         courtLevel = ""; caseType = ""; procedureType = ""; documentType = ""
         dateFrom = ""; dateTo = ""; caseLevel = ""; publicType = ""
         judge = ""; party = ""; lawFirm = ""; lawyer = ""; legalBasis = ""
@@ -487,8 +492,59 @@ struct CaseSearchPanel: View {
         }
     }
 
+    /// 识别检索框里直接输入的自然语言条件，并自动回填到高级检索字段。
+    private func applySmartConditionsIfNeeded() {
+        let raw = trimmedQuery
+        guard !raw.isEmpty, let parsed = CaseSearchIntent.parseConditions(from: raw) else { return }
+        let structuredValues = [
+            parsed.cause, parsed.caseNo, parsed.courtName, parsed.province, parsed.city,
+            parsed.courtLevel, parsed.caseType, parsed.procedureType, parsed.documentType,
+            parsed.dateFrom, parsed.dateTo, parsed.keywordScope
+        ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let queryChanged = parsed.query != raw
+        guard !structuredValues.isEmpty || queryChanged else { return }
+
+        if let value = parsed.keywordScope, !value.isEmpty { keywordScope = value }
+        if let value = parsed.cause, !value.isEmpty { cause = value }
+        if let value = parsed.caseNo, !value.isEmpty { caseNo = value }
+        if let value = parsed.courtName, !value.isEmpty { courtName = value }
+        if let value = parsed.province, !value.isEmpty { province = value }
+        if let value = parsed.city, !value.isEmpty { city = value }
+        if let value = parsed.courtLevel, !value.isEmpty { courtLevel = value }
+        if let value = parsed.caseType, !value.isEmpty { caseType = value }
+        if let value = parsed.procedureType, !value.isEmpty { procedureType = value }
+        if let value = parsed.documentType, !value.isEmpty { documentType = value }
+        if let value = parsed.dateFrom, !value.isEmpty { dateFrom = value }
+        if let value = parsed.dateTo, !value.isEmpty { dateTo = value }
+        if queryChanged { query = parsed.query }
+
+        var summary: [String] = []
+        if let value = parsed.cause, !value.isEmpty { summary.append("案由：\(value)") }
+        if let value = parsed.province, !value.isEmpty { summary.append(value) }
+        if let value = parsed.city, !value.isEmpty { summary.append(value) }
+        if let value = parsed.dateFrom, !value.isEmpty {
+            summary.append("\(value) 至 \(parsed.dateTo ?? value)")
+        }
+        if let value = parsed.courtName, !value.isEmpty { summary.append("法院：\(value)") }
+        if let value = parsed.caseNo, !value.isEmpty { summary.append("案号：\(value)") }
+        if let value = parsed.caseType, !value.isEmpty {
+            let label = caseTypes.first { $0.0 == value }?.1 ?? value
+            summary.append(label)
+        }
+        if let value = parsed.documentType, !value.isEmpty {
+            let label = documentTypes.first { $0.0 == value }?.1 ?? value
+            summary.append(label)
+        }
+        if !summary.isEmpty {
+            withAnimation(.easeOut(duration: 0.16)) { showAdvanced = true }
+            app.showToast("已识别检索条件：" + summary.joined(separator: " · "))
+        }
+    }
+
     private func runSearch() {
-        guard hasAnyFilter, !loading else { return }
+        guard !loading else { return }
+        applySmartConditionsIfNeeded()
+        guard hasAnyFilter else { return }
         loading = true
         searched = true
         needLogin = false
@@ -503,6 +559,8 @@ struct CaseSearchPanel: View {
             caseName: caseName.trimmingCharacters(in: .whitespacesAndNewlines),
             caseNo: caseNo.trimmingCharacters(in: .whitespacesAndNewlines),
             courtName: courtName.trimmingCharacters(in: .whitespacesAndNewlines),
+            province: province.trimmingCharacters(in: .whitespacesAndNewlines),
+            city: city.trimmingCharacters(in: .whitespacesAndNewlines),
             courtLevel: courtLevel,
             caseType: caseType,
             procedureType: procedureType,
@@ -541,6 +599,8 @@ struct CaseSearchPanel: View {
         if let cause = request.cause, !cause.isEmpty { parts.append("案由：\(cause)") }
         if let no = request.caseNo, !no.isEmpty { parts.append("案号：\(no)") }
         if let court = request.courtName, !court.isEmpty { parts.append("法院：\(court)") }
+        if let province = request.province, !province.isEmpty { parts.append(province) }
+        if let city = request.city, !city.isEmpty { parts.append(city) }
         if let name = request.caseName, !name.isEmpty { parts.append("案件名称：\(name)") }
         return parts.isEmpty ? "高级检索" : parts.joined(separator: " · ")
     }
