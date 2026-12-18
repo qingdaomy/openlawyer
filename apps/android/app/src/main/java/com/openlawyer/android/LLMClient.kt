@@ -37,7 +37,16 @@ object LLMClient {
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val text = stream?.bufferedReader()?.use(BufferedReader::readText) ?: ""
         connection.disconnect()
-        if (code !in 200..299) throw LLMException("模型返回 $code：${text.take(160)}")
+        if (code !in 200..299) {
+            val message = when (code) {
+                401 -> "模型 API Key 与接口地址不匹配或已失效（401），请核对接口地址和 API Key"
+                403 -> "模型拒绝访问（403），请检查 API Key 权限或模型开通状态"
+                404 -> "模型接口或模型名称不存在（404），请检查接口地址与模型名称"
+                429 -> "模型请求过于频繁或额度不足（429），请稍后重试"
+                else -> "模型返回 $code：${text.take(160)}"
+            }
+            throw LLMException(message)
+        }
         val root = JSONObject(text)
         val choices = root.optJSONArray("choices")
         val content = choices?.optJSONObject(0)?.optJSONObject("message")?.optString("content") ?: ""

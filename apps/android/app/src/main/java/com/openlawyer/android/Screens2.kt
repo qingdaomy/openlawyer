@@ -125,7 +125,7 @@ private fun ClientRow(contact: Contact, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AddContactSheet(state: AndroidState, onDismiss: () -> Unit) {
+fun AddContactSheet(state: AndroidState, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var company by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }

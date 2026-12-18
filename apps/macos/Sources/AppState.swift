@@ -44,7 +44,7 @@ enum AppSection: String, CaseIterable, Identifiable {
 
 @MainActor
 final class AppState: ObservableObject {
-    @Published var section: AppSection = .chat
+    @Published var section: AppSection = .dashboard
     @Published var chatThread: String = "group"
     @Published var assistants: [Assistant] = []
     @Published var contacts: [Contact] = []
@@ -82,6 +82,7 @@ final class AppState: ObservableObject {
     }
     @Published var toast: String?
     @Published var contentDraft = ""
+    @Published var topicsGenerating = false
     @Published var chatSeed: ChatComposerSeed?
     @Published var modelTestResult = ""
 
@@ -487,16 +488,29 @@ final class AppState: ObservableObject {
                 "--phone", request.phone, "--email", request.email, "--outDir", site.path
             ])
             guard ok, let url = self.webServer.start(directory: site) else { return nil }
+            let poster = Self.makeH5PosterSync(
+                url: url,
+                title: request.title,
+                subtitle: request.subtitle,
+                firm: request.firm,
+                areas: request.areas
+            )
+            let posterPath = poster?.path
+            let warning = self.webServer.lastError
             DispatchQueue.main.async {
-                self.recordDeliverable(type: "h5", title: request.title, url: url)
+                self.recordDeliverable(type: "h5", title: request.title, path: posterPath, url: url)
+                let addressNote = self.webServer.isPublic ? "Tailscale 公网 HTTPS" : "Tailscale HTTPS/本地地址"
+                let extra = warning.map { "\n注意：\($0)" } ?? ""
                 self.appendAssistantMessage(ChatMessage(
                     role: "assistant",
                     assistantId: "content",
-                    text: "对外 H5 已上线：\(url)",
+                    text: "对外 H5 已上线（\(addressNote)）：\n\(url)\n\n已生成带二维码的海报，可在交付物里查看或下载。\(extra)",
+                    mediaPath: posterPath,
+                    mediaKind: posterPath == nil ? nil : "image",
                     threadId: "group"
                 ))
             }
-            return url
+            return H5DeliverableResult(url: url, posterPath: posterPath)
         }
 
         HubServer.shared.h5StopHandler = {
@@ -810,7 +824,11 @@ final class AppState: ObservableObject {
             return
         }
 
-        if let outcome = WorkbenchActions.handle(text: trimmed, store: store) {
+        if let outcome = WorkbenchActions.handle(
+            text: trimmed,
+            store: store,
+            defaultContactId: thread == "client" ? selectedContactID : nil
+        ) {
             let replyMessage = ChatMessage(
                 role: "assistant",
                 assistantId: outcome.assistantId,
@@ -826,9 +844,12 @@ final class AppState: ObservableObject {
         }
 
         Task {
-            let preferred = thread == "group"
-                ? (self.preferredAssistantId(in: prompt) ?? self.implicitContentAssistant(in: prompt))
-                : thread
+            let preferred: String? = {
+                if thread != "group" { return thread }
+                if let explicit = self.preferredAssistantId(in: prompt) { return explicit }
+                let threadMessages = self.messages.filter { $0.threadId == thread }
+                return ChatTaskResolver.lastAssistantId(forTaskId: taskId, in: threadMessages)
+            }()
             let history = ChatTaskResolver.history(
                 for: taskId,
                 in: self.messages.filter { $0.threadId == thread },
@@ -990,23 +1011,27 @@ final class AppState: ObservableObject {
         appendAssistantMessage(ChatMessage(
             role: "assistant",
             assistantId: "content",
-            text: "好，我生成一页对外展示 H5，完成后把可演示地址发给你。",
+            text: "好，我生成一页对外展示 H5，并通过 Tailscale 公网地址发布，同时做一张带二维码的海报。",
             threadId: thread,
             taskId: taskId,
             quickReplies: []
         ))
         Task {
-            let url = await makeH5Site(title: title, subtitle: subtitle, name: lawyer, firm: firm, areas: areas)
+            let result = await makeH5Site(title: title, subtitle: subtitle, name: lawyer, firm: firm, areas: areas)
             await MainActor.run {
-                if let url {
-                    self.h5URL = url
+                if let result {
+                    self.h5URL = result.url
                     self.h5Running = true
-                    self.recordDeliverable(type: "h5", title: "对外 H5", url: url)
-                    self.finishWorkflow(id: "h5", result: "已启动：\(url)", announce: false)
+                    self.recordDeliverable(type: "h5", title: "对外 H5", path: result.poster?.path, url: result.url)
+                    self.finishWorkflow(id: "h5", result: "已启动：\(result.url)", announce: false)
+                    let addressNote = self.webServer.isPublic ? "Tailscale 公网 HTTPS" : "Tailscale HTTPS/本地地址"
+                    let warning = self.webServer.lastError.map { "\n注意：\($0)" } ?? ""
                     self.appendAssistantMessage(ChatMessage(
                         role: "assistant",
                         assistantId: "content",
-                        text: "H5 已生成并启动，对外演示地址：\n\(url)",
+                        text: "对外 H5 已生成并启动（\(addressNote)）：\n\(result.url)\n\n已生成带二维码的海报，可在交付物里查看或下载。\(warning)",
+                        mediaPath: result.poster?.path,
+                        mediaKind: result.poster == nil ? nil : "image",
                         threadId: thread,
                         taskId: taskId,
                         quickReplies: ["再改一版", "先这样"]
@@ -1040,7 +1065,11 @@ final class AppState: ObservableObject {
         return ok && FileManager.default.fileExists(atPath: out.path) ? out : nil
     }
 
-    private func makeH5Site(title: String, subtitle: String, name: String, firm: String, areas: String) async -> String? {
+    private func makeH5Site(title: String,
+                            subtitle: String,
+                            name: String,
+                            firm: String,
+                            areas: String) async -> (url: String, poster: URL?)? {
         guard let script = deliverableScript("make-h5.mjs") else { return nil }
         let site = deliverablesDirectory.appendingPathComponent("site", isDirectory: true)
         let ok = await Task.detached(priority: .userInitiated) {
@@ -1050,8 +1079,37 @@ final class AppState: ObservableObject {
                 "--outDir", site.path
             ])
         }.value
-        guard ok else { return nil }
-        return webServer.start(directory: site)
+        guard ok, let url = webServer.start(directory: site) else { return nil }
+        let poster = await makeH5Poster(url: url, title: title, subtitle: subtitle, firm: firm, areas: areas)
+        return (url, poster)
+    }
+
+    private func makeH5Poster(url: String,
+                              title: String,
+                              subtitle: String,
+                              firm: String,
+                              areas: String) async -> URL? {
+        await Task.detached(priority: .userInitiated) {
+            Self.makeH5PosterSync(url: url, title: title, subtitle: subtitle, firm: firm, areas: areas)
+        }.value
+    }
+
+    nonisolated private static func makeH5PosterSync(url: String,
+                                                     title: String,
+                                                     subtitle: String,
+                                                     firm: String,
+                                                     areas: String) -> URL? {
+        let prompt = areas.isEmpty ? title : "\(title) \(areas)"
+        guard let background = LocalMediaRenderer.generateImage(prompt: prompt, source: nil) else {
+            return nil
+        }
+        return LocalMediaRenderer.composeCover(
+            background: background,
+            title: title,
+            subtitle: subtitle,
+            footer: firm,
+            qrPayload: url
+        )
     }
 
     private func handleMediaIntent(_ text: String, imageData: Data?, thread: String, taskId: String) -> Bool {
@@ -2193,10 +2251,14 @@ final class AppState: ObservableObject {
 
     // MARK: - Content
 
-    func generateTopics(scheduled: Bool = false) {
+    func generateTopics(scheduled: Bool = false, openChat: Bool = true) {
         let taskId = UUID().uuidString
         beginTask(taskId, thread: "group")
+        topicsGenerating = true
         Task {
+            defer {
+                self.topicsGenerating = false
+            }
             let areas = PracticeAreaStore.load()
             let areaText = areas.isEmpty ? "通用法律" : areas.sorted().joined(separator: "、")
             let hotResults = await WebSearch.search("\(areaText) 法律 热点 新闻", limit: 5)
@@ -2225,7 +2287,7 @@ final class AppState: ObservableObject {
             self.contentDraft = reply
             self.endTask(taskId)
 
-            if !scheduled {
+            if !scheduled && openChat {
                 self.openChat(threadId: "group")
             }
             self.showToast(scheduled ? "定时选题已生成" : "内容助理已生成 3 个选题")
@@ -2337,20 +2399,21 @@ final class AppState: ObservableObject {
                 ])
             }.value
             await MainActor.run {
-                guard result else {
+                guard result, let url = self.webServer.start(directory: site) else {
                     self.finishWorkflow(id: "h5", result: "生成失败")
                     self.showToast("H5 生成失败")
                     return
                 }
-                if let url = self.webServer.start(directory: site) {
-                    self.h5URL = url
-                    self.h5Running = true
-                    self.recordDeliverable(type: "h5", title: "对外 H5", url: url)
+                self.h5URL = url
+                self.h5Running = true
+                Task { @MainActor in
+                    let poster = await self.makeH5Poster(
+                        url: url, title: title, subtitle: subtitle, firm: firm, areas: areas
+                    )
+                    self.recordDeliverable(type: "h5", title: "对外 H5", path: poster?.path, url: url)
                     self.finishWorkflow(id: "h5", result: "已启动：\(url)")
-                    self.showToast("H5 已启动：\(url)")
-                } else {
-                    self.finishWorkflow(id: "h5", result: "生成成功但服务启动失败")
-                    self.showToast("H5 已生成，但本地服务启动失败")
+                    let label = self.webServer.isPublic ? "Tailscale 公网 HTTPS" : "Tailscale HTTPS/本地地址"
+                    self.showToast("H5 已启动（\(label)）：\(url)")
                 }
             }
         }

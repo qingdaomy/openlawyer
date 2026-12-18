@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CoreImage
 import CoreText
 import ImageIO
 import Foundation
@@ -225,7 +226,8 @@ enum LocalMediaRenderer {
     static func composeCover(background: URL,
                              title: String,
                              subtitle: String,
-                             footer: String = "") -> URL? {
+                             footer: String = "",
+                             qrPayload: String? = nil) -> URL? {
         guard let source = CGImageSourceCreateWithURL(background as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return nil
@@ -301,6 +303,51 @@ enum LocalMediaRenderer {
                      canvasHeight: canvasH)
         }
 
+        if let qrPayload, !qrPayload.isEmpty, let qrImage = makeQRCodeImage(qrPayload) {
+            let qrSize = min(CGFloat(width) * 0.19, canvasH * 0.16)
+            let pad = CGFloat(width) * 0.014
+            let captionFont = CGFloat(width) * 0.026
+            let captionHeight = captionFont * 1.35
+            let gap = CGFloat(width) * 0.008
+            let cardW = qrSize + pad * 2
+            let cardH = pad + qrSize + gap + captionHeight + pad
+            let cardX = CGFloat(width) - margin - cardW
+            let cardTop = canvasH * 0.685
+            let cardRect = CGRect(x: cardX,
+                                  y: canvasH - cardTop - cardH,
+                                  width: cardW,
+                                  height: cardH)
+            let cardPath = CGPath(roundedRect: cardRect,
+                                  cornerWidth: pad,
+                                  cornerHeight: pad,
+                                  transform: nil)
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -6), blur: 18,
+                          color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.38))
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.97))
+            ctx.addPath(cardPath)
+            ctx.fillPath()
+            ctx.restoreGState()
+
+            let qrRect = CGRect(x: cardX + pad,
+                                y: cardRect.maxY - pad - qrSize,
+                                width: qrSize,
+                                height: qrSize)
+            ctx.interpolationQuality = .none
+            ctx.draw(qrImage, in: qrRect)
+            ctx.interpolationQuality = .default
+
+            drawText("扫码查看 H5",
+                     x: cardX + pad,
+                     top: cardTop + pad + qrSize + gap,
+                     width: qrSize,
+                     fontSize: captionFont,
+                     weight: .semibold,
+                     color: CGColor(red: 0.07, green: 0.09, blue: 0.13, alpha: 1),
+                     context: ctx,
+                     canvasHeight: canvasH)
+        }
+
         guard let composed = ctx.makeImage() else { return nil }
         try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         let url = outputDirectory.appendingPathComponent("poster-\(Int(Date().timeIntervalSince1970)).png")
@@ -309,6 +356,18 @@ enum LocalMediaRenderer {
         }
         CGImageDestinationAddImage(dest, composed, nil)
         return CGImageDestinationFinalize(dest) ? url : nil
+    }
+
+    /// Generate a local QR code image without any third-party service.
+    private static func makeQRCodeImage(_ payload: String) -> CGImage? {
+        guard let data = payload.data(using: .utf8),
+              let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(data, forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
+        let context = CIContext(options: nil)
+        return context.createCGImage(scaled, from: scaled.extent)
     }
 
     private static func drawAspectFill(_ image: CGImage, in rect: CGRect, context: CGContext) {

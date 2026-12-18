@@ -1,7 +1,7 @@
 import SwiftUI
 import OpenLawyerCore
 
-private enum MobileKnowledgeMode: String, CaseIterable, Identifiable {
+enum MobileKnowledgeMode: String, CaseIterable, Identifiable {
     case skills = "技能"
     case experts = "专家"
     case laws = "法规"
@@ -39,9 +39,18 @@ private enum MobileKnowledgeMode: String, CaseIterable, Identifiable {
         case .laws: return MTheme.teal
         }
     }
+
+    init?(request: String) {
+        switch request {
+        case "skills", "技能": self = .skills
+        case "experts", "专家": self = .experts
+        case "laws", "法规": self = .laws
+        default: return nil
+        }
+    }
 }
 
-private enum MobileLegalSelection: Identifiable {
+enum MobileLegalSelection: Identifiable {
     case skill(LegalSkill)
     case expert(LegalExpert)
 
@@ -111,6 +120,15 @@ struct MobileKnowledge: View {
 
     private let lawExamples = ["竞业限制", "试用期", "房屋租赁", "民间借贷"]
 
+    init(initialMode: String? = nil, initialQuery: String? = nil) {
+        if let initialMode, let parsed = MobileKnowledgeMode(request: initialMode) {
+            _mode = State(initialValue: parsed)
+        }
+        if let initialQuery {
+            _query = State(initialValue: initialQuery)
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 13) {
@@ -134,6 +152,11 @@ struct MobileKnowledge: View {
         .navigationTitle("知识库")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .onAppear {
+            if mode == .laws && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !searched {
+                searchLaws()
+            }
+        }
         .onChange(of: mode) { _, _ in
             query = ""
             category = ""
@@ -704,7 +727,7 @@ private struct MobileMetaPill: View {
 
 // MARK: - Detail
 
-private struct MobileLegalDetailView: View {
+struct MobileLegalDetailView: View {
     @EnvironmentObject var state: MobileState
     @State private var selection: MobileLegalSelection
     @State private var copied = false

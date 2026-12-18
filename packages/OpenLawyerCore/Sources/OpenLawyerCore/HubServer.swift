@@ -277,6 +277,15 @@ public struct H5Request: Codable, Sendable {
     }
 }
 
+public struct H5DeliverableResult: Sendable {
+    public let url: String
+    public let posterPath: String?
+    public init(url: String, posterPath: String? = nil) {
+        self.url = url
+        self.posterPath = posterPath
+    }
+}
+
 public struct DeliverableResponse: Codable, Sendable {
     public let ok: Bool
     public let path: String?
@@ -385,6 +394,16 @@ public struct ContractTemplatesPayload: Codable, Sendable {
     }
 }
 
+public struct SettingsUpdateRequest: Codable, Sendable {
+    public let settings: AppSettings
+    public let syncModel: Bool
+
+    public init(settings: AppSettings, syncModel: Bool = false) {
+        self.settings = settings
+        self.syncModel = syncModel
+    }
+}
+
 public struct ChatRequest: Codable, Sendable {
     public let text: String
     public let messageId: String?
@@ -471,7 +490,7 @@ public final class HubServer {
     public var messageHandler: ((ChatRequest) -> Bool)?
     public var posterHandler: ((PosterRequest) -> String?)?
     public var pptHandler: ((PPTRequest) -> String?)?
-    public var h5Handler: ((H5Request) -> String?)?
+    public var h5Handler: ((H5Request) -> H5DeliverableResult?)?
     public var h5StopHandler: (() -> Void)?
     public var contractSendHandler: ((ContractSendRequest) -> String?)?
 
@@ -615,6 +634,29 @@ public final class HubServer {
         }
 
         switch (request.method, request.path) {
+        case ("GET", "/api/profile/avatar"):
+            guard let data = ProfileAvatarStore.loadData(), !data.isEmpty else {
+                respondError(connection, status: 404, message: "尚未设置头像")
+                return
+            }
+            respondRaw(connection, status: 200, data: data, contentType: "image/png")
+
+        case ("POST", "/api/profile/avatar"):
+            guard let body = try? JSONDecoder().decode(AvatarUploadRequest.self, from: request.body),
+                  let data = Data(base64Encoded: body.imageBase64),
+                  !data.isEmpty,
+                  data.count <= 5_000_000 else {
+                respondError(connection, status: 400, message: "头像图片格式不正确或过大")
+                return
+            }
+            guard ProfileAvatarStore.save(data: data) else {
+                respondError(connection, status: 500, message: "头像保存失败")
+                return
+            }
+            NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
+            NotificationCenter.default.post(name: .openLawyerAvatarChanged, object: nil)
+            respondJSON(connection, status: 200, value: ["ok": true])
+
         case ("GET", "/api/bootstrap"):
             let settings = (try? store.loadSettings()) ?? .default
             var safeSettings = settings
@@ -665,8 +707,9 @@ public final class HubServer {
             guard let body = try? JSONDecoder().decode(H5Request.self, from: request.body) else {
                 respondError(connection, status: 400, message: "请求格式错误"); return
             }
-            if let url = h5Handler?(body) {
-                respondEncodable(connection, status: 200, value: DeliverableResponse(ok: true, url: url))
+            if let result = h5Handler?(body) {
+                respondEncodable(connection, status: 200,
+                                 value: DeliverableResponse(ok: true, path: result.posterPath, url: result.url))
             } else {
                 respondEncodable(connection, status: 200, value: DeliverableResponse(ok: false, message: "H5 生成失败"))
             }
@@ -829,7 +872,11 @@ public final class HubServer {
                 ))
             }
 
-            if skillUse == nil, let outcome = WorkbenchActions.handle(text: body.text, store: store) {
+            if skillUse == nil, let outcome = WorkbenchActions.handle(
+                text: body.text,
+                store: store,
+                defaultContactId: body.contactId
+            ) {
                 let replyMessage = ChatMessage(
                     role: "assistant",
                     assistantId: outcome.assistantId,
@@ -890,12 +937,16 @@ public final class HubServer {
                 let skillContext = skillUse.flatMap {
                     LegalSkillLibrary.promptContext(kind: $0.kind, id: $0.id)
                 }
+                let taskPreferred = ChatTaskResolver.lastAssistantId(forTaskId: taskId, in: threadMessages)
+                let preferred: String? = skillUse != nil
+                    ? "document"
+                    : (body.assistantId ?? taskPreferred)
                 let (assistant, reply) = await orchestrator.respond(
                     to: skillUse?.promptText ?? body.text,
                     history: history,
                     imageBase64: body.imageBase64,
                     mimeType: body.mimeType ?? "image/jpeg",
-                    preferredAssistantId: skillUse != nil ? "document" : body.assistantId,
+                    preferredAssistantId: preferred,
                     skillContext: skillContext
                 )
                 let replyMessage = ChatMessage(
@@ -933,27 +984,48 @@ public final class HubServer {
             }
 
         case ("POST", "/api/settings"):
-            guard var incoming = try? JSONDecoder().decode(AppSettings.self, from: request.body) else {
+            let decoder = JSONDecoder()
+            let incoming: AppSettings
+            let syncModel: Bool
+            if let envelope = try? decoder.decode(SettingsUpdateRequest.self, from: request.body) {
+                incoming = envelope.settings
+                syncModel = envelope.syncModel
+            } else if let direct = try? decoder.decode(AppSettings.self, from: request.body) {
+                incoming = direct
+                syncModel = true
+            } else {
                 respondError(connection, status: 400, message: "请求格式错误")
                 return
             }
-            var current = (try? store.loadSettings()) ?? .default
-            if incoming.apiKey.isEmpty {
-                incoming.apiKey = current.apiKey
+            var merged = (try? store.loadSettings()) ?? .default
+            merged.lawyerName = incoming.lawyerName
+            merged.firmName = incoming.firmName
+            merged.autoPublish = incoming.autoPublish
+            merged.dailyIntelLimit = incoming.dailyIntelLimit
+            if let areas = incoming.practiceAreas {
+                merged.practiceAreas = areas
             }
-            if incoming.practiceAreas == nil {
-                incoming.practiceAreas = current.practiceAreas
+            // 手机只改个人资料时不得覆盖 Mac 上的模型配置；只有明确提交模型设置才合并。
+            if syncModel {
+                if !incoming.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    merged.baseURL = incoming.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if !incoming.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    merged.model = incoming.model.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if !incoming.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    merged.apiKey = incoming.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
             }
-            if incoming.baseURL.isEmpty { incoming.baseURL = current.baseURL }
-            if incoming.model.isEmpty { incoming.model = current.model }
             do {
-                try store.saveSettings(incoming)
-                if let areas = incoming.practiceAreas {
+                try store.saveSettings(merged)
+                if let areas = merged.practiceAreas {
                     UserDefaults.standard.set(areas, forKey: "openlawyer.practice_areas")
                 }
-                current = incoming
                 NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
-                respondEncodable(connection, status: 200, value: current)
+                var safe = merged
+                safe.apiKey = ""
+                respondEncodable(connection, status: 200, value: safe)
             } catch {
                 respondError(connection, status: 500, message: error.localizedDescription)
             }

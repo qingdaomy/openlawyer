@@ -1,10 +1,9 @@
 import AppKit
+import OpenLawyerCore
 
 enum ProfileStore {
     static var avatarURL: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("OpenLawyer/avatar.png")
+        ProfileAvatarStore.url
     }
 
     static func loadAvatar() -> NSImage? {
@@ -24,6 +23,7 @@ enum ProfileStore {
         )
         do {
             try png.write(to: url)
+            NotificationCenter.default.post(name: .openLawyerAvatarChanged, object: nil)
             return true
         } catch {
             return false

@@ -42,7 +42,10 @@ enum Toolbox {
     static func installIfNeeded() {
         let manager = FileManager.default
         let probe = supportRoot.appendingPathComponent("publisher/multi-publish.mjs").path
-        if manager.fileExists(atPath: probe) { return }
+        if manager.fileExists(atPath: probe) {
+            syncDeliverablesScripts()
+            return
+        }
         guard let source = repoTools else { return }
 
         try? manager.createDirectory(at: supportRoot, withIntermediateDirectories: true)
@@ -61,6 +64,27 @@ enum Toolbox {
             }
         }
         manager.createFile(atPath: marker.path, contents: Data())
+        syncDeliverablesScripts()
+    }
+
+    /// Keep updated deliverable scripts in sync with the installed helper bundle.
+    static func syncDeliverablesScripts() {
+        guard let source = repoTools?.appendingPathComponent("deliverables", isDirectory: true) else { return }
+        let target = supportRoot.appendingPathComponent("deliverables", isDirectory: true)
+        let manager = FileManager.default
+        for name in ["make-h5.mjs", "make-ppt.mjs"] {
+            let from = source.appendingPathComponent(name)
+            let to = target.appendingPathComponent(name)
+            guard manager.fileExists(atPath: from.path) else { continue }
+            if let fromData = try? Data(contentsOf: from),
+               let toData = try? Data(contentsOf: to),
+               fromData == toData {
+                continue
+            }
+            try? manager.createDirectory(at: target, withIntermediateDirectories: true)
+            try? manager.removeItem(at: to)
+            try? manager.copyItem(at: from, to: to)
+        }
     }
 
     /// Resolves a helper path, preferring the installed copy.

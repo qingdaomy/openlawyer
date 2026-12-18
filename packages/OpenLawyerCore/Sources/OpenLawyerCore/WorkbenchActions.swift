@@ -21,6 +21,7 @@ public enum WorkbenchActions {
         guard !raw.isEmpty else { return nil }
 
         if let outcome = handleAddClient(raw, store: store) { return outcome }
+        if let outcome = handleUpdateContact(raw, store: store) { return outcome }
         if let outcome = handleFollowupCycle(raw, store: store) { return outcome }
         if let outcome = handleRecordContact(raw, store: store, defaultContactId: defaultContactId) { return outcome }
         if let outcome = handleAddMatter(raw, store: store, defaultContactId: defaultContactId) { return outcome }
@@ -31,7 +32,7 @@ public enum WorkbenchActions {
     // MARK: - Client
 
     private static func handleAddClient(_ text: String, store: Store) -> WorkbenchOutcome? {
-        let triggers = ["新增客户", "添加客户", "新建客户", "录入客户", "加客户", "新建一个客户", "添加一个客户"]
+        let triggers = ["新增客户", "添加客户", "新建客户", "录入客户", "加客户", "加个客户", "加一个客户", "新建一个客户", "添加一个客户"]
         guard let trigger = triggers.first(where: { text.contains($0) }) else { return nil }
         guard let range = text.range(of: trigger) else { return nil }
         let rest = String(text[range.upperBound...])
@@ -99,6 +100,65 @@ public enum WorkbenchActions {
         } catch {
             return nil
         }
+    }
+
+
+    private static func handleUpdateContact(_ text: String, store: Store) -> WorkbenchOutcome? {
+        let contacts = (try? store.contacts()) ?? []
+        guard let contact = matchContact(in: text, contacts: contacts) else { return nil }
+        var updated = contact
+        var changes: [String] = []
+
+        if text.contains("电话") || text.contains("手机") {
+            if let phone = firstMatch(in: text, pattern: "1[3-9]\\d{9}") {
+                updated.phone = phone
+                changes.append("电话")
+            }
+        }
+        if text.contains("邮箱") || text.contains("邮件") {
+            if let email = firstMatch(in: text, pattern: "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}") {
+                updated.email = email
+                changes.append("邮箱")
+            }
+        }
+        if text.contains("微信") {
+            if let wechat = firstMatch(
+                in: text,
+                pattern: "(?:微信号?|wechat)\\s*(?:是|为|改成|改为|更新为|记一下|记成)?\\s*([A-Za-z][A-Za-z0-9_-]{3,29})",
+                group: 1
+            ) {
+                updated.wechat = wechat
+                changes.append("微信")
+            }
+        }
+        guard !changes.isEmpty else { return nil }
+        updated.updatedAt = Date()
+        do {
+            try store.updateContact(updated)
+            try? store.addActivity(ClientActivity(
+                contactId: updated.id,
+                kind: "note",
+                title: "更新客户资料",
+                detail: "更新了\(changes.joined(separator: "、"))"
+            ))
+            return WorkbenchOutcome(
+                assistantId: "client",
+                reply: "已更新「\(updated.name)」的\(changes.joined(separator: "、"))。"
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    private static func firstMatch(in text: String, pattern: String, group: Int = 0) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let ns = text as NSString
+        guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              match.numberOfRanges > group else { return nil }
+        let range = match.range(at: group)
+        guard range.location != NSNotFound else { return nil }
+        let value = ns.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
     }
 
     private static func defaultCycle(for text: String) -> Int {
@@ -257,7 +317,7 @@ public enum WorkbenchActions {
     ) -> WorkbenchOutcome? {
         let date = parseDate(from: text)
         let time = parseTime(from: text)
-        let scheduleKeywords = ["日程", "安排", "预约", "面谈", "开会", "会议", "开庭", "约见", "见面", "会见", "谈一下", "沟通一下", "提醒我", "记一下"]
+        let scheduleKeywords = ["日程", "安排", "预约", "面谈", "开会", "会议", "开庭", "约见", "见面", "会见", "谈一下", "沟通一下", "提醒我", "提醒", "记一下", "别忘", "法院", "检察院", "仲裁", "提交", "立案", "取证", "签字", "签合同", "调解", "谈判", "拜访", "出差", "材料"]
         guard date != nil || time != nil else { return nil }
         guard scheduleKeywords.contains(where: { text.contains($0) }) else { return nil }
         // 问题句不作为日程写入
@@ -459,7 +519,7 @@ public enum WorkbenchActions {
         let removeTokens = [
             "上午", "下午", "傍晚", "晚上", "中午", "早上", "早晨", "夜里",
             "今天", "明天", "后天", "大后天", "今日", "明日",
-            "帮我", "给我", "请", "麻烦", "记一下", "记下", "添加", "新建", "创建", "安排", "预约",
+            "帮我", "给我", "请", "麻烦", "记一下", "记下", "提醒", "别忘", "记得", "之前", "以前", "截止", "添加", "新建", "创建", "安排", "预约",
             "一个", "一下", "日程", "提醒我", "在日历里", "日历里", "日历", "有空"
         ]
         for token in removeTokens {

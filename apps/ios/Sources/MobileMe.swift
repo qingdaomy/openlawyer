@@ -1,95 +1,75 @@
 import SwiftUI
+import UIKit
+import PhotosUI
 import OpenLawyerCore
 
 struct MobileMe: View {
     @EnvironmentObject var state: MobileState
 
-    @State private var lawyerName = ""
-    @State private var firmName = ""
-    @State private var practiceAreas: Set<String> = Set(
-        UserDefaults.standard.stringArray(forKey: "openlawyer.practice_areas")
-        ?? UserDefaults.standard.string(forKey: "practiceArea").map { [$0] }
-        ?? []
-    )
     @State private var assistantNames: [String: String] = [:]
+    @State private var avatarItem: PhotosPickerItem?
 
-    private let areas = [
-        "劳动纠纷", "婚姻家事", "公司商事", "刑事辩护",
-        "知识产权", "房产纠纷", "债权债务", "交通事故",
-        "继承", "行政诉讼", "企业顾问", "合规"
-    ]
+    private var displayName: String {
+        let trimmed = state.settings.lawyerName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "律师" : trimmed
+    }
+
+    private var displayFirm: String {
+        let trimmed = state.settings.firmName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "未填写律所" : trimmed
+    }
+
+    private var practiceAreas: [String] {
+        (state.settings.practiceAreas
+            ?? UserDefaults.standard.stringArray(forKey: "openlawyer.practice_areas")
+            ?? []).sorted()
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     HStack(spacing: 12) {
-                        ZStack {
-                            Circle()
-                                .fill(MTheme.accentSoft)
-                            Text(String((lawyerName.isEmpty ? "律" : lawyerName).prefix(1)))
-                                .scaledFont(size: 22, weight: .semibold)
-                                .foregroundStyle(MTheme.accent)
-                        }
-                        .frame(width: 54, height: 54)
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(lawyerName.isEmpty ? "律师" : lawyerName)
-                                .scaledFont(size: 16, weight: .semibold)
-                                .foregroundStyle(MTheme.text)
-                            Text(firmName.isEmpty ? "未填写律所" : firmName)
-                                .scaledFont(size: 11)
-                                .foregroundStyle(MTheme.secondary)
-                            Text(practiceAreas.isEmpty ? "未选择执业方向" : practiceAreas.sorted().joined(separator: " · "))
-                                .scaledFont(size: 9)
-                                .foregroundStyle(MTheme.purple)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                    }
-                }
-                .listRowBackground(MTheme.panel)
-
-                Section("个人资料") {
-                    TextField("称呼", text: $lawyerName)
-                    TextField("律所 / 团队", text: $firmName)
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text("执业方向（可多选）")
-                            .scaledFont(size: 11)
-                            .foregroundStyle(MTheme.secondary)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 6)], spacing: 6) {
-                            ForEach(areas, id: \.self) { area in
-                                Button {
-                                    if practiceAreas.contains(area) {
-                                        practiceAreas.remove(area)
-                                    } else {
-                                        practiceAreas.insert(area)
-                                    }
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        if practiceAreas.contains(area) {
-                                            Image(systemName: "checkmark")
-                                                .scaledFont(size: 8, weight: .bold)
-                                        }
-                                        Text(area)
-                                            .scaledFont(size: 10)
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 6)
-                                    .frame(maxWidth: .infinity)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .fill(practiceAreas.contains(area) ? MTheme.accent.opacity(0.16) : MTheme.panelAlt)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .stroke(practiceAreas.contains(area) ? MTheme.accent.opacity(0.4) : MTheme.border, lineWidth: 1)
-                                    )
-                                    .foregroundStyle(practiceAreas.contains(area) ? MTheme.text : MTheme.secondary)
+                        PhotosPicker(selection: $avatarItem, matching: .images) {
+                            ZStack {
+                                if let image = state.avatarImage {
+                                    Image(uiImage: image)
+                                        .resizable()
+                                        .scaledToFill()
+                                } else {
+                                    Circle()
+                                        .fill(MTheme.accentSoft)
+                                    Text(String(displayName.prefix(1)))
+                                        .scaledFont(size: 22, weight: .semibold)
+                                        .foregroundStyle(MTheme.accent)
                                 }
-                                .buttonStyle(.plain)
                             }
+                            .frame(width: 54, height: 54)
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(MTheme.border, lineWidth: 1))
                         }
+                        .buttonStyle(.plain)
+
+                        NavigationLink {
+                            MobileProfileEdit()
+                                .environmentObject(state)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(displayName)
+                                    .scaledFont(size: 16, weight: .semibold)
+                                    .foregroundStyle(MTheme.text)
+                                Text(displayFirm)
+                                    .scaledFont(size: 11)
+                                    .foregroundStyle(MTheme.secondary)
+                                Text(practiceAreas.isEmpty ? "未选择执业方向" : practiceAreas.joined(separator: " · "))
+                                    .scaledFont(size: 9)
+                                    .foregroundStyle(MTheme.purple)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .listRowBackground(MTheme.panel)
@@ -182,28 +162,27 @@ struct MobileMe: View {
                 }
             }
             .onAppear(perform: load)
+            .task { await state.loadAvatarFromHub() }
+            .onChange(of: avatarItem) { _, item in
+                guard let item else { return }
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self),
+                       let image = UIImage(data: data) {
+                        await MainActor.run {
+                            state.updateAvatar(image)
+                            avatarItem = nil
+                        }
+                    }
+                }
+            }
         }
     }
 
     private func load() {
-        lawyerName = state.settings.lawyerName
-        firmName = state.settings.firmName
-        practiceAreas = Set(
-            UserDefaults.standard.stringArray(forKey: "openlawyer.practice_areas")
-            ?? state.settings.practiceAreas
-            ?? UserDefaults.standard.string(forKey: "practiceArea").map { [$0] }
-            ?? []
-        )
         assistantNames = Dictionary(uniqueKeysWithValues: state.assistants.map { ($0.id, $0.name) })
     }
 
     private func save() {
-        state.settings.lawyerName = lawyerName
-        state.settings.firmName = firmName
-        UserDefaults.standard.set(Array(practiceAreas).sorted(), forKey: "openlawyer.practice_areas")
-        state.settings.practiceAreas = Array(practiceAreas).sorted()
-        state.saveSettings()
-
         for assistant in state.assistants {
             let name = (assistantNames[assistant.id] ?? assistant.name)
                 .trimmingCharacters(in: .whitespacesAndNewlines)

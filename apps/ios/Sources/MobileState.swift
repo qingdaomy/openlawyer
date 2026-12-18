@@ -11,7 +11,7 @@ enum MobileTab: Hashable {
 
 @MainActor
 final class MobileState: ObservableObject {
-    @Published var tab: MobileTab = .chat
+    @Published var tab: MobileTab = .dashboard
     @Published var chatThread: String = "group"
     @Published var assistants: [Assistant] = []
     @Published var contacts: [Contact] = []
@@ -53,6 +53,9 @@ final class MobileState: ObservableObject {
     @Published var unreadThreads: Set<String> = []
     @Published var deliverables: [DeliverableItem] = []
     @Published var chatSeed: ChatComposerSeed?
+    @Published var contentDraft = ""
+    @Published var topicsGenerating = false
+    @Published var avatarImage: UIImage?
     @Published var openDocumentChat = false
 
     struct ChatComposerSeed: Identifiable, Equatable {
@@ -80,6 +83,9 @@ final class MobileState: ObservableObject {
         reload()
         if brief == nil {
             brief = BriefBuilder.build(store: loaded, settings: settings)
+        }
+        if let data = localAvatarData(), let image = UIImage(data: data) {
+            avatarImage = image
         }
         if !hubURL.isEmpty && !hubToken.isEmpty {
             connectHub()
@@ -156,6 +162,159 @@ final class MobileState: ObservableObject {
         chatSeed = ChatComposerSeed(threadId: thread, skillKind: kind, skillId: id, skillName: name)
         openDocumentChat = true
         tab = .chat
+    }
+
+    /// 工作台直接生成今日选题：优先走 Mac Hub，其次使用本机已配置模型。
+    func generateTopics() {
+        guard !topicsGenerating else { return }
+        topicsGenerating = true
+        let contentAssistant = assistants.first { $0.roleKey == "content" }
+        let contentId = contentAssistant?.id ?? "content"
+        let areas = (UserDefaults.standard.stringArray(forKey: "openlawyer.practice_areas")
+            ?? settings.practiceAreas
+            ?? []).sorted()
+        let areaText = areas.isEmpty ? "通用法律" : areas.joined(separator: "、")
+        let prompt = """
+        我的执业方向是：\(areaText)。
+
+        请给出今天 3 个短视频选题。每个选题包含：
+        强钩子标题（不超过 20 字）、切入角度、核心事实、引用法条、合规边界。
+        选题要能抓人，但不得编造案件或承诺结果。
+        """
+        Task {
+            do {
+                let reply: String
+                if hubConnected, let client = HubClient(baseURL: hubURL, token: hubToken) {
+                    let taskId = UUID().uuidString
+                    let response = try await client.send(
+                        text: prompt,
+                        messageId: UUID().uuidString,
+                        imageBase64: nil,
+                        mimeType: "text/plain",
+                        assistantId: contentId,
+                        threadId: "group",
+                        contactId: nil,
+                        taskId: taskId
+                    )
+                    reply = response.text
+                } else if settings.isModelConfigured {
+                    let (_, text) = await orchestrator.respond(
+                        to: prompt,
+                        preferredAssistantId: contentId
+                    )
+                    reply = text
+                } else {
+                    await MainActor.run {
+                        self.topicsGenerating = false
+                        self.show(ToastText: "请先在设置中配置模型，或连接 Mac")
+                    }
+                    return
+                }
+                let trimmedReply = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmedReply.hasPrefix("模型调用失败")
+                    || trimmedReply.hasPrefix("模型未配置")
+                    || trimmedReply.contains("模型 API Key 无效")
+                    || trimmedReply.contains("模型返回 401") {
+                    await MainActor.run {
+                        self.topicsGenerating = false
+                        self.show(ToastText: trimmedReply)
+                    }
+                    return
+                }
+                let clean = ContentText.sanitizeAssistantReply(reply, lawyerName: settings.lawyerName)
+                await MainActor.run {
+                    self.contentDraft = clean
+                    self.topicsGenerating = false
+                    self.show(ToastText: "内容助理已生成 3 个选题")
+                }
+            } catch {
+                await MainActor.run {
+                    self.topicsGenerating = false
+                    self.show(ToastText: "选题生成失败：\(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    // MARK: - Lawyer avatar
+
+    private var avatarFileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("OpenLawyer/avatar.png")
+    }
+
+    private func localAvatarData() -> Data? {
+        try? Data(contentsOf: avatarFileURL)
+    }
+
+    private func saveLocalAvatar(_ data: Data) {
+        let url = avatarFileURL
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// 优先同步本机尚未上传的头像，否则从 Mac 读取头像并缓存到本机。
+    func loadAvatarFromHub() async {
+        guard let client = hubClient else { return }
+        let dirty = UserDefaults.standard.bool(forKey: "openlawyer.avatar_dirty")
+        if dirty, let data = localAvatarData() {
+            do {
+                try await client.updateProfileAvatar(data: data)
+                UserDefaults.standard.set(false, forKey: "openlawyer.avatar_dirty")
+                return
+            } catch {
+                return
+            }
+        }
+        do {
+            let data = try await client.profileAvatar()
+            guard let image = UIImage(data: data) else { return }
+            saveLocalAvatar(data)
+            avatarImage = image
+        } catch {
+            // Mac 尚未设置头像或暂时离线时，保留本机头像。
+        }
+    }
+
+    func updateAvatar(_ image: UIImage) {
+        let maxSide: CGFloat = 512
+        let ratio = min(1, maxSide / max(image.size.width, image.size.height, 1))
+        let target = CGSize(width: max(1, image.size.width * ratio), height: max(1, image.size.height * ratio))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let resized = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        guard let data = resized.pngData() ?? resized.jpegData(compressionQuality: 0.9) else {
+            show(ToastText: "头像处理失败")
+            return
+        }
+        saveLocalAvatar(data)
+        avatarImage = resized
+        guard hubConnected, let client = hubClient else {
+            UserDefaults.standard.set(true, forKey: "openlawyer.avatar_dirty")
+            show(ToastText: "头像已保存，连接 Mac 后会同步")
+            return
+        }
+        Task {
+            do {
+                try await client.updateProfileAvatar(data: data)
+                await MainActor.run {
+                    UserDefaults.standard.set(false, forKey: "openlawyer.avatar_dirty")
+                    self.show(ToastText: "头像已更新并同步到 Mac")
+                }
+            } catch {
+                await MainActor.run {
+                    UserDefaults.standard.set(true, forKey: "openlawyer.avatar_dirty")
+                    self.show(ToastText: "头像已保存在本机，同步 Mac 失败")
+                }
+            }
+        }
     }
 
     var lastWork: (assistant: Assistant?, message: ChatMessage)? {
@@ -520,7 +679,7 @@ final class MobileState: ObservableObject {
         }
     }
 
-    func saveSettings() {
+    func saveSettings(syncModel: Bool = false) {
         try? store.saveSettings(settings)
         guard let client = hubClient else {
             show(ToastText: "设置已保存")
@@ -529,10 +688,12 @@ final class MobileState: ObservableObject {
         let snapshot = settings
         Task {
             do {
-                let saved = try await client.saveSettings(snapshot)
+                let saved = try await client.saveSettings(snapshot, syncModel: syncModel)
                 await MainActor.run {
                     self.settings.lawyerName = saved.lawyerName
                     self.settings.firmName = saved.firmName
+                    self.settings.baseURL = saved.baseURL
+                    self.settings.model = saved.model
                     show(ToastText: "设置已同步到 Mac")
                 }
             } catch {
@@ -599,6 +760,7 @@ final class MobileState: ObservableObject {
                 await self.loadContracts()
                 await self.loadMetrics()
                 await self.loadDeliverables()
+                await self.loadAvatarFromHub()
                 self.show(ToastText: "已连接 Mac")
             } catch {
                 self.hubConnected = false
@@ -666,6 +828,7 @@ final class MobileState: ObservableObject {
             await loadMetrics()
             await loadDeliverables()
             await loadContracts()
+            await loadAvatarFromHub()
         }
     }
 
@@ -700,8 +863,14 @@ final class MobileState: ObservableObject {
         messages = loaded
         settings.lawyerName = payload.settings.lawyerName
         settings.firmName = payload.settings.firmName
+        settings.baseURL = payload.settings.baseURL
+        settings.model = payload.settings.model
+        settings.apiKey = ""
         settings.autoPublish = payload.settings.autoPublish
         settings.dailyIntelLimit = payload.settings.dailyIntelLimit
+        if let areas = payload.settings.practiceAreas {
+            settings.practiceAreas = areas
+        }
     }
 
     func show(ToastText message: String) {

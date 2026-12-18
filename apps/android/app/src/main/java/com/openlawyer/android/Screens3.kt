@@ -1,6 +1,8 @@
 package com.openlawyer.android
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,11 +41,19 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun MeScreen(state: AndroidState) {
-    var lawyerName by remember { mutableStateOf(state.settings.lawyerName) }
-    var firmName by remember { mutableStateOf(state.settings.firmName) }
-    val practiceAreas = remember { mutableStateListOf<String>().apply { addAll(state.settings.practiceAreas ?: emptyList()) } }
     val assistantNames = remember { mutableStateMapOf<String, String>().apply { state.assistants.forEach { put(it.id, it.name) } } }
-    val areas = listOf("劳动纠纷", "婚姻家事", "公司商事", "刑事辩护", "知识产权", "房产纠纷", "债权债务", "交通事故", "继承", "行政诉讼", "企业顾问", "合规")
+    val context = LocalContext.current
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            if (bytes != null) state.updateAvatar(bytes) else state.showToast("读取图片失败")
+        }
+    }
+    val displayName = state.settings.lawyerName.trim().ifEmpty { "律师" }
+    val displayFirm = state.settings.firmName.trim().ifEmpty { "未填写律所" }
+    val practiceAreas = (state.settings.practiceAreas ?: emptyList()).sorted()
+
+    LaunchedEffect(Unit) { state.loadAvatarFromHub() }
 
     LaunchedEffect(state.assistants.size) {
         state.assistants.forEach { if (!assistantNames.containsKey(it.id)) assistantNames[it.id] = it.name }
@@ -52,12 +62,6 @@ fun MeScreen(state: AndroidState) {
     Column(Modifier.fillMaxSize().background(MTheme.bg)) {
         OLTopBar(title = "我的", trailing = {
             TopTextButton("保存") {
-                state.settings = state.settings.copy(
-                    lawyerName = lawyerName,
-                    firmName = firmName,
-                    practiceAreas = practiceAreas.sorted()
-                )
-                state.saveSettings()
                 state.assistants.forEach { assistant ->
                     val name = (assistantNames[assistant.id] ?: assistant.name).trim()
                     if (name.isNotEmpty() && name != assistant.name) state.renameAssistant(assistant, name)
@@ -68,55 +72,48 @@ fun MeScreen(state: AndroidState) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Profile card
             Row(
                 Modifier.fillMaxWidth().mCard(padding = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(Modifier.size(54.dp).clip(CircleShape).background(MTheme.accentSoft), contentAlignment = Alignment.Center) {
-                    Text((if (lawyerName.isEmpty()) "律" else lawyerName).take(1), color = MTheme.accent, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(lawyerName.ifEmpty { "律师" }, color = MTheme.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text(firmName.ifEmpty { "未填写律所" }, color = MTheme.secondary, fontSize = 11.sp)
-                    Text(
-                        if (practiceAreas.isEmpty()) "未选择执业方向" else practiceAreas.sorted().joinToString(" · "),
-                        color = MTheme.purple, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            FormSection("个人资料") {
-                FormTextField(lawyerName, { lawyerName = it }, "称呼")
-                FormDivider()
-                FormTextField(firmName, { firmName = it }, "律所 / 团队")
-                FormDivider()
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("执业方向（可多选）", color = MTheme.secondary, fontSize = 11.sp)
-                    areas.chunked(3).forEach { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            row.forEach { area ->
-                                val selected = practiceAreas.contains(area)
-                                Row(
-                                    Modifier.weight(1f).clip(RoundedCornerShape(7.dp))
-                                        .background(if (selected) MTheme.accent.copy(alpha = 0.16f) else MTheme.panelAlt)
-                                        .border(1.dp, if (selected) MTheme.accent.copy(alpha = 0.4f) else MTheme.border, RoundedCornerShape(7.dp))
-                                        .clickable { if (selected) practiceAreas.remove(area) else practiceAreas.add(area) }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    if (selected) {
-                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = MTheme.text, modifier = Modifier.size(10.dp))
-                                        Spacer(Modifier.width(3.dp))
-                                    }
-                                    Text(area, color = if (selected) MTheme.text else MTheme.secondary, fontSize = 10.sp, maxLines = 1)
-                                }
-                            }
-                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                Box(
+                    Modifier.size(58.dp).clickable { avatarPicker.launch("image/*") },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier.size(54.dp).clip(CircleShape).background(MTheme.accentSoft)
+                            .border(1.dp, MTheme.border, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val bmp = state.avatarBitmap
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmapCompat(),
+                                contentDescription = "律师头像",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(displayName.take(1), color = MTheme.accent, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
+                }
+                Row(
+                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                        .clickable { state.push(Route.ProfileEdit) }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(displayName, color = MTheme.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text(displayFirm, color = MTheme.secondary, fontSize = 11.sp)
+                        Text(
+                            if (practiceAreas.isEmpty()) "未选择执业方向" else practiceAreas.joinToString(" · "),
+                            color = MTheme.purple, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = "个人资料", tint = MTheme.muted, modifier = Modifier.size(16.dp))
                 }
             }
 
@@ -142,7 +139,7 @@ fun MeScreen(state: AndroidState) {
             FormSection("律师工作") {
                 FormActionRow("海报 / PPT / 对外 H5", "square.stack.3d.up", MTheme.text) { state.push(Route.Deliverables) }
                 FormDivider()
-                FormActionRow("法律知识库", "books.vertical", MTheme.text) { state.push(Route.Knowledge) }
+                FormActionRow("法律知识库", "books.vertical", MTheme.text) { state.push(Route.Knowledge()) }
                 FormDivider()
                 FormActionRow("合同配方与远程起草", "doc.text", MTheme.text) { state.push(Route.Contracts) }
                 FormDivider()
@@ -177,7 +174,7 @@ fun SettingsScreen(state: AndroidState) {
     val s = state.settings
     Column(Modifier.fillMaxSize().background(MTheme.bg)) {
         OLTopBar(title = "设置", onBack = { state.pop() }, trailing = {
-            TopTextButton("保存") { state.saveSettings() }
+            TopTextButton("保存") { state.saveSettings(syncModel = true) }
         })
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
@@ -364,7 +361,7 @@ fun DeliverablesScreen(state: AndroidState) {
             DeliverableAction("rectangle.on.rectangle", MTheme.accent, "做一份介绍 PPT", "用个人资料生成 16:9 律师介绍演示文稿", enabled, 0.35f) {
                 askDeliverable(state, "帮我做一份律师个人介绍 PPT，用我的姓名、律所、执业方向和服务内容。")
             }
-            DeliverableAction("safari", MTheme.green, "做一个对外展示 H5", "生成可演示页面，通过 Mac 和 Tailscale 打开", enabled, 0.35f) {
+            DeliverableAction("safari", MTheme.green, "做一个对外展示 H5", "生成 Tailscale 公网 HTTPS 页面，并配一张带二维码的海报", enabled, 0.35f) {
                 askDeliverable(state, "帮我做一个对外展示的律师个人 H5 页面，带服务方向、服务流程和联系方式。")
             }
             if (state.deliverables.isNotEmpty()) {
@@ -375,8 +372,9 @@ fun DeliverablesScreen(state: AndroidState) {
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
                         val path = item.path
-                        if (item.type == "poster" && path != null) {
-                            RemoteImage(path = path, state = state, width = 44.dp, height = 56.dp)
+                        val isImageDeliverable = (item.type == "poster" || item.type == "h5") && !path.isNullOrEmpty()
+                        if (isImageDeliverable) {
+                            RemoteImage(path = path!!, state = state, width = 54.dp, height = 68.dp)
                         } else {
                             SymbolIcon(if (item.type == "h5") "safari" else "doc.richtext", MTheme.accent, 18.dp)
                         }
@@ -389,22 +387,31 @@ fun DeliverablesScreen(state: AndroidState) {
                             }
                         }
                         val url = item.url
-                        if (!url.isNullOrEmpty()) {
-                            Text("打开", color = MTheme.accent, fontSize = 10.sp, modifier = Modifier.clickable {
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { state.showToast("无法打开链接") }
-                            }.padding(6.dp))
-                        } else if (!path.isNullOrEmpty()) {
-                            BorderedActionButton("下载", {
-                                scope.launch {
-                                    val client = state.currentHubClient() ?: return@launch
-                                    val bytes = runCatching { HubApi.downloadMedia(client.first, client.second, path) }.getOrNull()
-                                    if (bytes == null) state.showToast("下载失败")
-                                    else {
-                                        val ext = path.substringAfterLast('.', "bin")
-                                        shareBytes(context, bytes, "deliverable-${System.currentTimeMillis()}.$ext", if (ext == "pdf") "application/pdf" else "application/octet-stream")
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (!url.isNullOrEmpty()) {
+                                Text("打开 H5", color = MTheme.accent, fontSize = 10.sp, modifier = Modifier.clickable {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { state.showToast("无法打开链接") }
+                                }.padding(4.dp))
+                            }
+                            if (!path.isNullOrEmpty()) {
+                                BorderedActionButton(if (item.type == "h5") "海报" else "下载", {
+                                    scope.launch {
+                                        val client = state.currentHubClient() ?: return@launch
+                                        val bytes = runCatching { HubApi.downloadMedia(client.first, client.second, path) }.getOrNull()
+                                        if (bytes == null) state.showToast("下载失败")
+                                        else {
+                                            val ext = path.substringAfterLast('.', "bin")
+                                            val mime = when (ext.lowercase()) {
+                                                "png" -> "image/png"
+                                                "jpg", "jpeg" -> "image/jpeg"
+                                                "pdf" -> "application/pdf"
+                                                else -> "application/octet-stream"
+                                            }
+                                            shareBytes(context, bytes, "deliverable-${System.currentTimeMillis()}.$ext", mime)
+                                        }
                                     }
-                                }
-                            }, tint = MTheme.accent)
+                                }, tint = MTheme.accent)
+                            }
                         }
                     }
                 }

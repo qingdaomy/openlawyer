@@ -240,7 +240,7 @@ struct MobileSettings: View {
 
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("保存") { state.saveSettings() }
+                Button("保存") { state.saveSettings(syncModel: true) }
             }
         }
     }

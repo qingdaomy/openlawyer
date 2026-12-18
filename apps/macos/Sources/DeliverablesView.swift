@@ -86,7 +86,7 @@ struct DeliverablesView: View {
             Spacer()
 
             if let path = item.path, !path.isEmpty {
-                Button("打开") {
+                Button(item.type == "h5" ? "打开海报" : "打开") {
                     NSWorkspace.shared.open(URL(fileURLWithPath: path))
                 }
                 .buttonStyle(GhostButtonStyle())
@@ -109,7 +109,7 @@ struct DeliverablesView: View {
 
     @ViewBuilder
     private func thumbnail(_ item: DeliverableItem) -> some View {
-        if item.type == "poster",
+        if (item.type == "poster" || item.type == "h5"),
            let path = item.path,
            let image = NSImage(contentsOfFile: path) {
             Image(nsImage: image)

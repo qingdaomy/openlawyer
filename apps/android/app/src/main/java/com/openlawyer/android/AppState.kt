@@ -2,6 +2,10 @@ package com.openlawyer.android
 
 import android.content.Context
 import android.net.Uri
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
+import java.io.File
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -23,18 +27,26 @@ enum class MobileTab(val title: String) {
     ME("我的"),
 }
 
+enum class WorkbenchSection(val label: String, val symbol: String) {
+    OVERVIEW("今日概览", "square.grid.2x2.fill"),
+    CONTENT("内容获客", "megaphone.fill"),
+    KNOWLEDGE("知识与技能", "books.vertical.fill"),
+    SCHEDULE("今日安排", "calendar.badge.clock"),
+}
+
 sealed class Route {
     data class Chat(val assistantId: String, val isGroup: Boolean) : Route()
     data object Approvals : Route()
     data class ClientDetail(val contactId: String) : Route()
     data object Deliverables : Route()
-    data object Knowledge : Route()
+    data class Knowledge(val mode: String? = null, val query: String? = null) : Route()
     data class LegalDetail(val kind: String, val id: String) : Route()
     data object Contracts : Route()
     data class ContractDetail(val template: HubContractTemplate) : Route()
     data object Calendar : Route()
     data object Metrics : Route()
     data object Settings : Route()
+    data object ProfileEdit : Route()
     data object WorkTimeline : Route()
 }
 
@@ -52,7 +64,7 @@ class AndroidState(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     // Navigation
-    var tab by mutableStateOf(MobileTab.CHAT)
+    var tab by mutableStateOf(MobileTab.DASHBOARD)
     val routeStack = mutableStateListOf<Route>()
 
     // Workbench data
@@ -68,6 +80,7 @@ class AndroidState(context: Context) {
     var appearance by mutableStateOf(AppAppearance.from(prefs.getString("openlawyer.appearance", null)))
     var teamConfigured by mutableStateOf(false)
 
+    val workbenchSections = mutableStateListOf<WorkbenchSection>()
     var chatThread by mutableStateOf("group")
     val pendingTasks = mutableStateMapOf<String, String>()
     val isThinking: Boolean get() = pendingTasks.isNotEmpty()
@@ -89,6 +102,9 @@ class AndroidState(context: Context) {
     val unreadThreads = mutableStateListOf<String>()
     var deliverables by mutableStateOf<List<DeliverableItem>>(emptyList())
     var chatSeed by mutableStateOf<ChatComposerSeed?>(null)
+    var contentDraft by mutableStateOf("")
+    var topicsGenerating by mutableStateOf(false)
+    var avatarBitmap by mutableStateOf<Bitmap?>(null)
 
     private val knownMessageIDs = mutableSetOf<String>()
     private var didLoadMessages = false
@@ -103,6 +119,11 @@ class AndroidState(context: Context) {
             if (areas != null) settings = settings.copy(practiceAreas = areas.sorted())
         }
         loadLocal()
+        loadWorkbenchOrder()
+        val localAvatar = runCatching {
+            if (avatarFile().exists()) BitmapFactory.decodeFile(avatarFile().absolutePath) else null
+        }.getOrNull()
+        if (localAvatar != null) avatarBitmap = localAvatar
         if (brief == null) brief = buildBrief()
         if (hubURL.isNotEmpty() && hubToken.isNotEmpty()) connectHub()
     }
@@ -141,6 +162,177 @@ class AndroidState(context: Context) {
         tab = MobileTab.CHAT
         routeStack.clear()
         push(Route.Chat(thread, false))
+    }
+
+    /// 工作台直接生成今日选题：优先走 Mac Hub，其次使用本机已配置模型。
+    fun generateTopics() {
+        if (topicsGenerating) return
+        topicsGenerating = true
+        val contentId = assistants.firstOrNull { it.roleKey == "content" }?.id ?: "content"
+        val areas = (settings.practiceAreas ?: prefs.getStringSet("openlawyer.practice_areas", null)?.toList() ?: emptyList()).sorted()
+        val areaText = if (areas.isEmpty()) "通用法律" else areas.joinToString("、")
+        val prompt = """
+            我的执业方向是：$areaText。
+
+            请给出今天 3 个短视频选题。每个选题包含：
+            强钩子标题（不超过 20 字）、切入角度、核心事实、引用法条、合规边界。
+            选题要能抓人，但不得编造案件或承诺结果。
+        """.trimIndent()
+        scope.launch {
+            try {
+                val reply = if (hubConnected) {
+                    HubApi.send(
+                        baseUrl = hubURL,
+                        token = hubToken,
+                        text = prompt,
+                        messageId = newId(),
+                        assistantId = contentId,
+                        threadId = "group",
+                        taskId = newId(),
+                    ).text
+                } else if (settings.isModelConfigured) {
+                    LLMClient.complete(
+                        settings,
+                        "你是律师的内容主编，负责短视频选题。只输出 3 个选题，不写免责声明，不编造案件或承诺结果。",
+                        prompt,
+                    )
+                } else {
+                    topicsGenerating = false
+                    showToast("请先在设置中配置模型，或连接 Mac")
+                    return@launch
+                }
+                val trimmedReply = reply.trim()
+                if (trimmedReply.startsWith("模型调用失败") ||
+                    trimmedReply.startsWith("模型未配置") ||
+                    trimmedReply.contains("模型 API Key 无效") ||
+                    trimmedReply.contains("模型返回 401")) {
+                    topicsGenerating = false
+                    showToast(trimmedReply)
+                    return@launch
+                }
+                contentDraft = sanitizeTopics(reply)
+                topicsGenerating = false
+                showToast("内容助理已生成 3 个选题")
+            } catch (e: Exception) {
+                topicsGenerating = false
+                showToast("选题生成失败：${e.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    private fun sanitizeTopics(text: String): String {
+        var result = text.trim()
+        val name = settings.lawyerName.trim()
+        if (name.isNotEmpty()) {
+            result = result.replace(Regex("^" + Regex.escape(name) + "[，,：:\\s]*"), "")
+        }
+        val patterns = listOf(
+            "(?:这个|该)?标题已(?:经)?锁定\\s*[：:]?\\s*",
+            "(?:这个|该)?标题锁定\\s*[：:]?\\s*",
+            "(?:文案|内容)已(?:经)?锁定\\s*[：:]?\\s*",
+        )
+        patterns.forEach { pattern -> result = result.replace(Regex(pattern), "") }
+        result = result.replace(Regex("^[，,：:\\s]+"), "")
+        return result.trim()
+    }
+
+    private fun loadWorkbenchOrder() {
+        val saved = prefs.getString("openlawyer.workbench_order", "")
+            ?.split(",")
+            ?.mapNotNull { name -> WorkbenchSection.entries.firstOrNull { it.name == name } }
+            ?: emptyList()
+        workbenchSections.clear()
+        saved.distinct().forEach { workbenchSections.add(it) }
+        WorkbenchSection.entries.forEach { if (!workbenchSections.contains(it)) workbenchSections.add(it) }
+    }
+
+    private fun saveWorkbenchOrder() {
+        prefs.edit().putString("openlawyer.workbench_order", workbenchSections.joinToString(",") { it.name }).apply()
+    }
+
+    fun moveWorkbenchSection(from: Int, to: Int) {
+        if (from !in workbenchSections.indices) return
+        val target = to.coerceIn(0, workbenchSections.lastIndex)
+        if (from == target) return
+        val item = workbenchSections.removeAt(from)
+        workbenchSections.add(target, item)
+        saveWorkbenchOrder()
+    }
+
+    // MARK: - Lawyer avatar
+
+    private fun avatarFile(): File = File(appContext.filesDir, "avatar.png")
+
+    private fun saveLocalAvatar(bytes: ByteArray) {
+        runCatching { avatarFile().writeBytes(bytes) }
+    }
+
+    /// 优先同步本机尚未上传的头像，否则从 Mac 读取头像并缓存到本机。
+    fun loadAvatarFromHub() {
+        if (hubURL.isBlank() || hubToken.isBlank()) return
+        val dirty = prefs.getBoolean("avatar_dirty", false)
+        val localBytes = runCatching { if (avatarFile().exists()) avatarFile().readBytes() else null }.getOrNull()
+        scope.launch {
+            if (dirty && localBytes != null) {
+                try {
+                    HubApi.updateAvatar(hubURL, hubToken, localBytes)
+                    prefs.edit().putBoolean("avatar_dirty", false).apply()
+                } catch (_: Exception) {
+                }
+                return@launch
+            }
+            try {
+                val bytes = HubApi.profileAvatar(hubURL, hubToken)
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@launch
+                saveLocalAvatar(bytes)
+                avatarBitmap = bitmap
+            } catch (_: Exception) {
+                // Mac 尚未设置头像或暂时离线时，保留本机头像。
+            }
+        }
+    }
+
+    fun updateAvatar(imageBytes: ByteArray) {
+        val original = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+        if (original == null) {
+            showToast("头像处理失败")
+            return
+        }
+        val maxSide = 512
+        val ratio = minOf(1f, maxSide.toFloat() / maxOf(original.width, original.height, 1))
+        val scaled = if (ratio < 1f) {
+            Bitmap.createScaledBitmap(
+                original,
+                maxOf(1, (original.width * ratio).toInt()),
+                maxOf(1, (original.height * ratio).toInt()),
+                true,
+            )
+        } else original
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
+        var bytes = out.toByteArray()
+        if (bytes.size > 4_500_000) {
+            val jpeg = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 88, jpeg)
+            bytes = jpeg.toByteArray()
+        }
+        saveLocalAvatar(bytes)
+        avatarBitmap = scaled
+        if (!hubConnected) {
+            prefs.edit().putBoolean("avatar_dirty", true).apply()
+            showToast("头像已保存，连接 Mac 后会同步")
+            return
+        }
+        scope.launch {
+            try {
+                HubApi.updateAvatar(hubURL, hubToken, bytes)
+                prefs.edit().putBoolean("avatar_dirty", false).apply()
+                showToast("头像已更新并同步到 Mac")
+            } catch (e: Exception) {
+                prefs.edit().putBoolean("avatar_dirty", true).apply()
+                showToast("头像已保存在本机，同步 Mac 失败")
+            }
+        }
     }
 
     // MARK: - Local persistence
@@ -679,7 +871,7 @@ class AndroidState(context: Context) {
         }
     }
 
-    fun saveSettings() {
+    fun saveSettings(syncModel: Boolean = false) {
         saveLocalSettings()
         if (!hubConnected) {
             showToast("设置已保存")
@@ -688,10 +880,12 @@ class AndroidState(context: Context) {
         val snapshot = settings
         scope.launch {
             try {
-                val saved = HubApi.saveSettings(hubURL, hubToken, snapshot)
+                val saved = HubApi.saveSettings(hubURL, hubToken, snapshot, syncModel = syncModel)
                 settings = settings.copy(
                     lawyerName = saved.lawyerName,
                     firmName = saved.firmName,
+                    baseURL = saved.baseURL,
+                    model = saved.model,
                     autoPublish = saved.autoPublish,
                     dailyIntelLimit = saved.dailyIntelLimit,
                 )
@@ -741,6 +935,7 @@ class AndroidState(context: Context) {
                 loadContracts()
                 loadMetrics()
                 loadDeliverables()
+                loadAvatarFromHub()
                 showToast("已连接 Mac")
             } catch (e: Exception) {
                 hubConnected = false
@@ -833,8 +1028,12 @@ class AndroidState(context: Context) {
         settings = settings.copy(
             lawyerName = payload.settings.lawyerName,
             firmName = payload.settings.firmName,
+            baseURL = payload.settings.baseURL,
+            model = payload.settings.model,
+            apiKey = "",
             autoPublish = payload.settings.autoPublish,
             dailyIntelLimit = payload.settings.dailyIntelLimit,
+            practiceAreas = payload.settings.practiceAreas ?: settings.practiceAreas,
         )
         saveLocalSettings()
     }

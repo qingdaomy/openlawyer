@@ -9,6 +9,23 @@ struct DashboardView: View {
     @State private var showNewMatter = false
 
     private var calendar: Calendar { Calendar.current }
+
+    private var greeting: String {
+        let hour = calendar.component(.hour, from: Date())
+        switch hour {
+        case 5..<11: return "上午好"
+        case 11..<13: return "中午好"
+        case 13..<18: return "下午好"
+        case 18..<23: return "晚上好"
+        default: return "夜深了"
+        }
+    }
+
+    private var lawyerName: String {
+        let trimmed = app.settings.lawyerName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "律师" : trimmed
+    }
+
     private var todayEvents: [WorkEvent] {
         app.events
             .filter { $0.status != "cancelled" && calendar.isDate($0.start, inSameDayAs: Date()) }
@@ -37,10 +54,10 @@ struct DashboardView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 24) {
                 PageHeader(
-                    title: "今日工作台",
-                    subtitle: "\(BriefBuilder.displayDate()) · \(app.settings.lawyerName)"
+                    title: "\(greeting)，\(lawyerName)",
+                    subtitle: BriefBuilder.displayDate()
                 ) {
                     HStack(spacing: 6) {
                         Button {
@@ -63,7 +80,9 @@ struct DashboardView: View {
 
                 quickCapture
 
-                HStack(spacing: 12) {
+                quickEntries
+
+                HStack(spacing: 14) {
                     Button { showCalendar = true } label: {
                         StatCard(value: "\(todayEvents.count)", label: "今日日程",
                                  symbol: "calendar", tint: Theme.teal)
@@ -90,23 +109,39 @@ struct DashboardView: View {
                     .buttonStyle(.plain)
                 }
 
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 340), spacing: 14, alignment: .top)],
-                    alignment: .leading,
-                    spacing: 14
-                ) {
-                    todayPanel
-                    maintenancePanel
-                    mattersPanel
-                    approvalPanel
+                VStack(alignment: .leading, spacing: 14) {
+                    WorkbenchSectionTitle(title: "内容获客", symbol: "megaphone.fill", tint: Theme.amber)
+                    WorkbenchMediaDataPanel()
+                    WorkbenchTopicsPanel()
+                    WorkbenchLeadsPanel()
                 }
 
-                if !app.runs.isEmpty {
-                    runPanel
+                VStack(alignment: .leading, spacing: 14) {
+                    WorkbenchSectionTitle(title: "知识与技能", symbol: "books.vertical.fill", tint: Theme.teal)
+                    WorkbenchKnowledgeSearchPanel()
+                    WorkbenchCommonSkillsPanel()
                 }
 
                 if !app.workflows.filter({ $0.status == "pending" }).isEmpty {
                     workflowPanel
+                }
+
+                VStack(alignment: .leading, spacing: 14) {
+                    WorkbenchSectionTitle(title: "今日工作", symbol: "calendar.badge.clock", tint: Theme.teal)
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 340), spacing: 18, alignment: .top)],
+                        alignment: .leading,
+                        spacing: 18
+                    ) {
+                        todayPanel
+                        approvalPanel
+                        maintenancePanel
+                        mattersPanel
+                    }
+                }
+
+                if !app.runs.isEmpty {
+                    runPanel
                 }
             }
             .padding(24)
@@ -122,6 +157,38 @@ struct DashboardView: View {
         .sheet(isPresented: $showNewMatter) {
             AddMatterSheet(contact: app.selectedContact)
                 .environmentObject(app)
+        }
+    }
+
+    private var quickEntries: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("快捷入口")
+                .scaledFont(size: 11.5, weight: .semibold)
+                .foregroundStyle(Theme.secondary)
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 124), spacing: 12, alignment: .leading)],
+                alignment: .leading,
+                spacing: 12
+            ) {
+                WorkbenchQuickEntry(title: "问助理", symbol: "bubble.left.and.bubble.right.fill", tint: Theme.accent) {
+                    app.openChat(threadId: "group")
+                }
+                WorkbenchQuickEntry(title: "客户与事项", symbol: "person.crop.rectangle.stack.fill", tint: Theme.green) {
+                    app.section = .clients
+                }
+                WorkbenchQuickEntry(title: "日历", symbol: "calendar", tint: Theme.teal) {
+                    showCalendar = true
+                }
+                WorkbenchQuickEntry(title: "知识中心", symbol: "books.vertical.fill", tint: Theme.purple) {
+                    app.section = .knowledge
+                }
+                WorkbenchQuickEntry(title: "内容发布", symbol: "play.rectangle.fill", tint: Theme.amber) {
+                    app.section = .content
+                }
+                WorkbenchQuickEntry(title: "交付物", symbol: "square.stack.3d.up.fill", tint: Theme.red) {
+                    app.section = .deliverables
+                }
+            }
         }
     }
 
@@ -180,7 +247,7 @@ struct DashboardView: View {
                 EmptyHint(symbol: "calendar", title: "今天没有日程",
                           detail: "在日历里新建，或直接对工作台说“明天上午 10 点和张先生面谈”")
             } else {
-                ForEach(todayEvents) { event in
+                ForEach(todayEvents.prefix(4)) { event in
                     HStack(alignment: .top, spacing: 9) {
                         Button {
                             app.toggleEventDone(event)
@@ -237,7 +304,8 @@ struct DashboardView: View {
                 }
             }
         }
-        .panel()
+        .frame(maxWidth: .infinity, minHeight: 292, maxHeight: 292, alignment: .topLeading)
+        .panel(padding: 18)
     }
 
     private var maintenancePanel: some View {
@@ -249,7 +317,7 @@ struct DashboardView: View {
                 EmptyHint(symbol: "person.2", title: "本周没有到期维护",
                           detail: "客户维护周期到期后会自动出现在这里，不再发通知打扰")
             } else {
-                ForEach(maintenanceContacts.prefix(8)) { contact in
+                ForEach(maintenanceContacts.prefix(4)) { contact in
                     HStack(alignment: .center, spacing: 9) {
                         Button {
                             app.selectedContactID = contact.id
@@ -284,7 +352,8 @@ struct DashboardView: View {
                 }
             }
         }
-        .panel()
+        .frame(maxWidth: .infinity, minHeight: 292, maxHeight: 292, alignment: .topLeading)
+        .panel(padding: 18)
     }
 
     private var mattersPanel: some View {
@@ -303,7 +372,7 @@ struct DashboardView: View {
                 EmptyHint(symbol: "briefcase", title: "暂无在办事项",
                           detail: "在客户页为客户建立事项，关联日程、期限和产出")
             } else {
-                ForEach(activeMatters.prefix(8)) { matter in
+                ForEach(activeMatters.prefix(4)) { matter in
                     Button {
                         if !matter.contactId.isEmpty {
                             app.selectedContactID = matter.contactId
@@ -343,7 +412,8 @@ struct DashboardView: View {
                 }
             }
         }
-        .panel()
+        .frame(maxWidth: .infinity, minHeight: 292, maxHeight: 292, alignment: .topLeading)
+        .panel(padding: 18)
     }
 
     private var approvalPanel: some View {
@@ -353,12 +423,13 @@ struct DashboardView: View {
                 EmptyHint(symbol: "checkmark.seal", title: "没有待处理事项",
                           detail: "需要你确认的发布、发送等动作会出现在这里")
             } else {
-                ForEach(app.pendingApprovals.prefix(5)) { approval in
+                ForEach(app.pendingApprovals.prefix(3)) { approval in
                     ApprovalRow(approval: approval)
                 }
             }
         }
-        .panel()
+        .frame(maxWidth: .infinity, minHeight: 292, maxHeight: 292, alignment: .topLeading)
+        .panel(padding: 18)
     }
 
     private var workflowPanel: some View {

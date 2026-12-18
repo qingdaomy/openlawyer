@@ -93,6 +93,15 @@ public enum ChatTaskResolver {
         return task(taskId: taskId, in: threadMessages)
     }
 
+    /// 同一任务里最近一次回复的助理，用于让追问继续交给同一位助理。
+    public static func lastAssistantId(forTaskId taskId: String, in threadMessages: [ChatMessage]) -> String? {
+        threadMessages.last { message in
+            message.role == "assistant"
+                && resolvedTaskId(for: message, in: threadMessages) == taskId
+                && !(message.assistantId ?? "").isEmpty
+        }?.assistantId
+    }
+
     /// 根据输入内容查找它要接续的已有任务。
     /// 优先精确命中某个任务最新回复提供的快捷回复，其次处理片头片尾与确认类短回复。
     public static func resolveTaskId(

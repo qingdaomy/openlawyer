@@ -57,6 +57,9 @@ struct SettingsView: View {
             .padding(24)
         }
         .onAppear { syncOfficialDouyin() }
+        .onReceive(NotificationCenter.default.publisher(for: .openLawyerAvatarChanged)) { _ in
+            avatar = ProfileStore.loadAvatar()
+        }
         .sheet(isPresented: $showPairing) {
             PairingSheet()
                 .environmentObject(app)

@@ -95,6 +95,7 @@ public final class Orchestrator {
         }.joined(separator: "\n")
 
         let webContext = await webSearchContext(for: text)
+        let snapshot = workspaceSnapshot(settings: settings)
         let user = """
         最近对话：
         \(context.isEmpty ? "（无）" : context)
@@ -109,7 +110,7 @@ public final class Orchestrator {
             do {
                 let reply = try await llm.complete(
                     settings: settings,
-                    system: systemPrompt(for: preferred) + skillBlock,
+                    system: systemPrompt(for: preferred, snapshot: snapshot) + skillBlock,
                     user: user,
                     imageBase64: imageBase64,
                     mimeType: mimeType,
@@ -124,7 +125,7 @@ public final class Orchestrator {
         do {
             let raw = try await llm.complete(
                 settings: settings,
-                system: routerPrompt(settings) + skillBlock,
+                system: routerPrompt(settings, snapshot: snapshot) + skillBlock,
                 user: user,
                 imageBase64: imageBase64,
                 mimeType: mimeType,
@@ -133,7 +134,22 @@ public final class Orchestrator {
             let parsed = parseRoute(raw, fallback: fallback)
             let all = (try? store.assistants()) ?? []
             let assistant = all.first { $0.roleKey == parsed.roleKey } ?? fallback
-            return (assistant, finalizeReply(parsed.reply, for: assistant, lawyerName: settings.lawyerName))
+            if let action = parsed.action,
+               let command = parsed.command,
+               !command.isEmpty,
+               action != "none" {
+                if let outcome = WorkbenchActions.handle(text: command, store: store) {
+                    let actionAssistant = all.first { $0.roleKey == outcome.assistantId } ?? assistant
+                    return (actionAssistant, outcome.reply)
+                }
+                if parsed.reply.isEmpty {
+                    return (assistant, "这项操作还缺少关键信息，能再补充一下客户、时间或具体内容吗？")
+                }
+            }
+            let replyText = parsed.reply.isEmpty
+                ? "我没太确定，能再具体说一下需求吗？"
+                : parsed.reply
+            return (assistant, finalizeReply(replyText, for: assistant, lawyerName: settings.lawyerName))
         } catch {
             return (fallback, modelError(error.localizedDescription))
         }
@@ -248,15 +264,97 @@ public final class Orchestrator {
         return String(query.prefix(80))
     }
 
-    private func routerPrompt(_ settings: AppSettings) -> String {
-        return """
-        你是 OpenLawyer 的总控路由器，服务对象是一名中国执业律师。
+    private func workspaceSnapshot(settings: AppSettings) -> String {
+        let calendar = Calendar.current
+        let now = Date()
+        let stamp = DateFormatter()
+        stamp.locale = Locale(identifier: "zh_CN")
+        stamp.dateFormat = "yyyy年M月d日 EEEE HH:mm"
+        let eventTime = DateFormatter()
+        eventTime.locale = Locale(identifier: "zh_CN")
+        eventTime.dateFormat = "M月d日 HH:mm"
 
-        先判断律师最新指令属于哪位助理，第一行必须只输出：
+        let events = ((try? store.events()) ?? [])
+            .filter { $0.status != "cancelled" }
+            .sorted { $0.start < $1.start }
+        let todayEvents = events.filter { calendar.isDateInToday($0.start) }
+        let upcoming = events.filter { $0.start > now && !calendar.isDateInToday($0.start) }.prefix(4)
+        let matters = ((try? store.matters()) ?? []).filter(\.isActive)
+        let approvals = ((try? store.approvals()) ?? []).filter(\.isPending)
+        let contacts = (try? store.contacts()) ?? []
+        let weekEnd = calendar.date(byAdding: .day, value: 7, to: calendar.startOfDay(for: now)) ?? now
+        let dueContacts = contacts
+            .filter { contact in
+                guard let next = contact.nextFollowupAt else { return false }
+                return next <= weekEnd
+            }
+            .sorted { ($0.nextFollowupAt ?? .distantFuture) < ($1.nextFollowupAt ?? .distantFuture) }
+
+        let todayText = todayEvents.isEmpty
+            ? "无"
+            : todayEvents.prefix(5).map { "\(eventTime.string(from: $0.start)) \($0.title)" }.joined(separator: "；")
+        let upcomingText = upcoming.isEmpty
+            ? "无"
+            : upcoming.map { "\(eventTime.string(from: $0.start)) \($0.title)" }.joined(separator: "；")
+        let mattersText = matters.isEmpty
+            ? "无"
+            : matters.prefix(5).map { matter in
+                let contact = contacts.first { $0.id == matter.contactId }?.name ?? ""
+                return "\(contact.isEmpty ? "" : "\(contact) · ")\(matter.title)（\(matter.stage)）"
+            }.joined(separator: "；")
+        let approvalsText = approvals.isEmpty
+            ? "无"
+            : approvals.prefix(4).map(\.title).joined(separator: "；")
+        let dueText = dueContacts.isEmpty
+            ? "无"
+            : dueContacts.prefix(4).map { contact in
+                let next = contact.nextFollowupAt.map { eventTime.string(from: $0) } ?? "未定"
+                return "\(contact.name)（下次 \(next)）"
+            }.joined(separator: "；")
+        let areas = (settings.practiceAreas ?? []).filter { !$0.isEmpty }
+        let areaText = areas.isEmpty ? "未填写" : areas.joined(separator: "、")
+
+        return """
+        当前时间：\(stamp.string(from: now))
+        律师：\(settings.lawyerName)    律所：\(settings.firmName.isEmpty ? "未填写" : settings.firmName)
+        执业方向：\(areaText)
+        今日日程：\(todayText)
+        接下来日程：\(upcomingText)
+        本周待维护客户：\(dueText)
+        在办事项：\(mattersText)
+        待审批（\(approvals.count)）：\(approvalsText)
+        客户总数：\(contacts.count)
+        """
+    }
+
+    private func routerPrompt(_ settings: AppSettings, snapshot: String) -> String {
+        return """
+        你是 OpenLawyer 的工作助理总控，服务对象是一名中国执业律师。
+
+        当前工作台快照：
+        \(snapshot)
+
+        先判断律师最新指令属于哪位助理，并按下面的头部格式输出：
         ROLE:<key>
+        ACTION:<none|add_contact|record_contact|update_contact|add_matter|add_schedule|set_followup_cycle>
+        COMMAND:<需要执行时的标准中文指令；ACTION 为 none 时留空>
         key 只能是 chief / content / client / document / schedule / intel。
 
-        第二行开始，以该助理身份用简体中文回复。规则：
+        头部之后，以该助理身份用简体中文回复。规则：
+        - 不要只看关键词，要结合整句话、最近对话和当前工作台快照判断律师真正要完成什么。
+        - 如果律师丢来的是日常事务（新增客户、记录联系、新建事项、安排日程/提醒、修改客户维护周期），
+          并且关键信息齐全，必须选择 ACTION 并给出 COMMAND，让本地工作台真正落库；不要只在回复里口头答应。
+        - ACTION 只能用上面列出的值，且 COMMAND 必须能被本地规则执行，例如：
+          新增客户 → "新增客户，张伟，某某科技公司，每 30 天维护，在谈"
+          记录联系 → "记录联系 张伟：沟通合同进度"
+          更新联系方式 → "把张伟的电话改成 13800138000" 或 "把张伟的邮箱改成 zhang@example.com"
+          新建事项 → "新增事项 张伟 劳动合同纠纷"
+          安排日程 → "明天下午 3 点和张伟面谈" 或 "周五上午 10 点提醒我提交证据目录"
+          修改维护周期 → "把张伟的维护周期改成每 15 天"
+        - 信息不全（没说是哪位客户、没有日期/时间、事项不明）时不要猜，不要输出 ACTION，
+          用一句话简短追问缺失信息；也不要编造日期、客户或案件。
+        - 普通咨询、闲聊、写文案、法律分析、方案讨论一律 ACTION:none。
+        - 一句话包含多个意图时，用 chief 先拆解成 2-4 步并只执行第一步或追问确认，不要擅自批量落库。
         - 选题、文案、视频、成片、发布、评论、抖音、视频号、小红书、快手、多平台 → content
         - 客户、名片、线索、跟进、交付、回访、客户方案、报价、演示 → client
         - 文书、合同、律师函、意见书、起草、审查、范本、配方、法条、法律依据 → document
@@ -301,26 +399,66 @@ public final class Orchestrator {
         """
     }
 
-    private func parseRoute(_ raw: String, fallback: Assistant) -> (roleKey: String, reply: String) {
+    func parseRoute(
+        _ raw: String,
+        fallback: Assistant
+    ) -> (roleKey: String, reply: String, action: String?, command: String?) {
         let lines = raw.components(separatedBy: "\n")
-        guard let first = lines.first,
-              first.hasPrefix("ROLE:"),
-              lines.count > 1 else {
-            return (fallback.roleKey, raw.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-
-        let key = String(first.replacingOccurrences(of: "ROLE:", with: ""))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var roleKey = fallback.roleKey
+        var action: String?
+        var command: String?
+        var replyLines: [String] = []
+        var sawHeader = false
         let allowed = ["chief", "content", "client", "document", "schedule", "intel"]
-        guard allowed.contains(key) else {
-            return (fallback.roleKey, lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let upper = trimmed.uppercased()
+            if upper.hasPrefix("ROLE:") {
+                sawHeader = true
+                let key = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if allowed.contains(key) { roleKey = key }
+                continue
+            }
+            if upper.hasPrefix("ACTION:") {
+                sawHeader = true
+                let value = String(trimmed.dropFirst(7))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
+                if !value.isEmpty, value != "none", value != "无" {
+                    action = value
+                } else {
+                    action = nil
+                }
+                continue
+            }
+            if upper.hasPrefix("COMMAND:") {
+                sawHeader = true
+                let value = String(trimmed.dropFirst(8))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                command = value.isEmpty ? nil : value
+                continue
+            }
+            if upper.hasPrefix("REPLY:") {
+                sawHeader = true
+                replyLines.append(String(trimmed.dropFirst(6)).trimmingCharacters(in: .whitespaces))
+                continue
+            }
+            if !sawHeader && trimmed.isEmpty { continue }
+            if !replyLines.isEmpty || !trimmed.isEmpty {
+                replyLines.append(line)
+            }
         }
 
-        let reply = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        return (key, reply.isEmpty ? raw : reply)
+        let reply = replyLines.joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !sawHeader {
+            return (fallback.roleKey, raw.trimmingCharacters(in: .whitespacesAndNewlines), nil, nil)
+        }
+        return (roleKey, reply, action, command)
     }
 
-    private func systemPrompt(for assistant: Assistant) -> String {
+    private func systemPrompt(for assistant: Assistant, snapshot: String) -> String {
         let role: String
         switch assistant.roleKey {
         case "content":
@@ -361,6 +499,8 @@ public final class Orchestrator {
         \(role)
 
         当前工作数据：客户 \(contacts) 位，待审批 \(pending) 条。
+        当前工作台快照：
+        \(snapshot)
         请用简体中文回答，语气专业、克制、直接。不要使用 Markdown 标题符号。
         不要以律师姓名或“王律师”等称呼开头；不要写“标题已锁定”“文案已锁定”等流程状态词。
         提到标题时只写标题本身，不加称呼、状态或说明。

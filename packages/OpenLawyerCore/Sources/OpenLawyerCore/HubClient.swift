@@ -139,12 +139,36 @@ public struct HubClient: Sendable {
         return data
     }
 
+    public func profileAvatar() async throws -> Data {
+        let url = baseURL.appendingPathComponent("api/profile/avatar")
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw HubError.http((response as? HTTPURLResponse)?.statusCode ?? 0, "")
+        }
+        return data
+    }
+
+    public func updateProfileAvatar(data: Data) async throws {
+        _ = try await post(
+            "/api/profile/avatar",
+            body: AvatarUploadRequest(imageBase64: data.base64EncodedString()),
+            as: EmptyResponse.self
+        )
+    }
+
     public func updateAssistant(_ assistant: Assistant) async throws -> Assistant {
         try await post("/api/assistants/update", body: assistant, as: Assistant.self)
     }
 
-    public func saveSettings(_ settings: AppSettings) async throws -> AppSettings {
-        try await post("/api/settings", body: settings, as: AppSettings.self)
+    public func saveSettings(_ settings: AppSettings, syncModel: Bool = false) async throws -> AppSettings {
+        try await post(
+            "/api/settings",
+            body: SettingsUpdateRequest(settings: settings, syncModel: syncModel),
+            as: AppSettings.self
+        )
     }
 
     public func searchLegal(query: String) async throws -> [LegalSearchResult] {

@@ -17,7 +17,19 @@ public enum LLMError: Error, LocalizedError {
         case .missingModel: return "尚未填写模型名称"
         case .missingAPIKey: return "尚未填写模型 API Key"
         case .invalidURL: return "模型地址格式不正确"
-        case .http(let code, let body): return "模型返回 \(code)：\(body.prefix(160))"
+        case .http(let code, let body):
+            switch code {
+            case 401:
+                return "模型 API Key 与接口地址不匹配或已失效（401），请核对接口地址和 API Key"
+            case 403:
+                return "模型拒绝访问（403），请检查 API Key 权限或模型开通状态"
+            case 404:
+                return "模型接口或模型名称不存在（404），请检查接口地址与模型名称"
+            case 429:
+                return "模型请求过于频繁或额度不足（429），请稍后重试"
+            default:
+                return "模型返回 \(code)：\(body.prefix(160))"
+            }
         case .empty: return "模型返回为空"
         case .decoding: return "模型响应解析失败"
         }

@@ -4,8 +4,27 @@ import OpenLawyerCore
 struct MobileDashboard: View {
     @EnvironmentObject var state: MobileState
     @State private var showApprovals = false
+    @State private var showAddContact = false
+    @State private var sectionOrder = MobileWorkbenchOrderStore.load()
+    @State private var showOrderEditor = false
 
     private var calendar: Calendar { Calendar.current }
+
+    private var greeting: String {
+        let hour = calendar.component(.hour, from: Date())
+        switch hour {
+        case 5..<11: return "上午好"
+        case 11..<13: return "中午好"
+        case 13..<18: return "下午好"
+        case 18..<23: return "晚上好"
+        default: return "夜深了"
+        }
+    }
+
+    private var lawyerName: String {
+        let trimmed = state.settings.lawyerName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "律师" : trimmed
+    }
 
     private var todayEvents: [WorkEvent] {
         state.events
@@ -35,162 +54,304 @@ struct MobileDashboard: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("今日工作入口")
-                        .scaledFont(size: 13, weight: .semibold)
-                        .foregroundStyle(MTheme.text)
+                VStack(alignment: .leading, spacing: 22) {
+                    greetingHeader
+                    quickEntries
 
-                    VStack(spacing: 9) {
-                        NavigationLink {
-                            MobileCalendarView()
-                                .environmentObject(state)
-                        } label: {
-                            DashboardEntryCard(
-                                symbol: "calendar",
-                                tint: MTheme.teal,
-                                title: "今日日程",
-                                detail: nextEvent.map {
-                                    "\($0.start.formatted(date: .omitted, time: .shortened)) · \($0.title)"
-                                } ?? "今天没有安排，点开查看完整日历",
-                                badge: "\(todayEvents.count) 项"
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            state.tab = .clients
-                        } label: {
-                            DashboardEntryCard(
-                                symbol: "person.crop.circle.badge.clock",
-                                tint: maintenanceContacts.contains(where: { $0.isFollowupDue }) ? MTheme.amber : MTheme.green,
-                                title: "本周待维护客户",
-                                detail: maintenanceContacts.first.map {
-                                    "\($0.name) · 下次 \(($0.nextFollowupAt ?? Date()).formatted(date: .abbreviated, time: .omitted))"
-                                } ?? "本周没有到期维护",
-                                badge: "\(maintenanceContacts.count) 位"
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            state.tab = .clients
-                        } label: {
-                            DashboardEntryCard(
-                                symbol: "briefcase",
-                                tint: MTheme.accent,
-                                title: "在办事项",
-                                detail: activeMatters.first?.title ?? "暂无在办事项，在客户页建立",
-                                badge: "\(activeMatters.count) 件"
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            showApprovals = true
-                        } label: {
-                            DashboardEntryCard(
-                                symbol: "checkmark.shield",
-                                tint: MTheme.amber,
-                                title: "待处理事项",
-                                detail: state.pending.first?.title ?? "没有待处理事项",
-                                badge: "\(state.pending.count) 条"
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    if !todayEvents.isEmpty {
-                        Text("今日日程")
-                            .scaledFont(size: 13, weight: .semibold)
-                            .foregroundStyle(MTheme.text)
-                            .padding(.top, 2)
-
-                        VStack(spacing: 8) {
-                            ForEach(todayEvents) { event in
-                                HStack(alignment: .top, spacing: 10) {
-                                    Button {
-                                        var updated = event
-                                        updated.status = event.isDone ? "scheduled" : "done"
-                                        state.updateEvent(updated)
-                                    } label: {
-                                        Image(systemName: event.isDone ? "checkmark.circle.fill" : "circle")
-                                            .scaledFont(size: 15)
-                                            .foregroundStyle(event.isDone ? MTheme.green : MTheme.muted)
-                                    }
-                                    .buttonStyle(.plain)
-
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(event.title)
-                                            .scaledFont(size: 12.5, weight: .medium)
-                                            .foregroundStyle(event.isDone ? MTheme.muted : MTheme.text)
-                                            .strikethrough(event.isDone)
-                                        HStack(spacing: 6) {
-                                            Text("\(event.start.formatted(date: .omitted, time: .shortened))–\(event.end.formatted(date: .omitted, time: .shortened))")
-                                                .scaledMono(9)
-                                                .foregroundStyle(MTheme.secondary)
-                                            if let contact = state.contacts.first(where: { $0.id == event.contactId }) {
-                                                Text(contact.name)
-                                                    .scaledFont(size: 10)
-                                                    .foregroundStyle(MTheme.accent)
-                                            }
-                                        }
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .mCard(padding: 11)
-                            }
-                        }
-                    }
-
-                    if !maintenanceContacts.isEmpty {
-                        Text("本周待维护")
-                            .scaledFont(size: 13, weight: .semibold)
-                            .foregroundStyle(MTheme.text)
-                            .padding(.top, 2)
-
-                        VStack(spacing: 8) {
-                            ForEach(maintenanceContacts.prefix(6)) { contact in
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(contact.name)
-                                            .scaledFont(size: 12.5, weight: .medium)
-                                            .foregroundStyle(MTheme.text)
-                                        Text("每 \(contact.followupCycleDays) 天维护 · \(contact.isFollowupDue ? "已到期" : (contact.nextFollowupAt?.formatted(date: .abbreviated, time: .omitted) ?? "—"))")
-                                            .scaledMono(9)
-                                            .foregroundStyle(contact.isFollowupDue ? MTheme.amber : MTheme.muted)
-                                    }
-                                    Spacer()
-                                    Button("已联系") {
-                                        state.recordContact(contact, note: "手机端快捷记录")
-                                    }
-                                    .scaledFont(size: 11, weight: .medium)
-                                    .foregroundStyle(MTheme.accent)
-                                }
-                                .mCard(padding: 11)
-                            }
-                        }
+                    ForEach(sectionOrder) { section in
+                        sectionView(section)
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 96)
+                .padding(.top, 10)
+                .padding(.bottom, 100)
             }
             .background(MTheme.bg)
             .refreshable { await refresh() }
-            .navigationTitle("工作台")
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showApprovals) {
                 NavigationStack {
                     MobileApprovalsList()
                         .environmentObject(state)
                 }
             }
+            .sheet(isPresented: $showAddContact) {
+                MobileAddContactSheet()
+                    .environmentObject(state)
+            }
+            .sheet(isPresented: $showOrderEditor) {
+                MobileWorkbenchOrderSheet(order: $sectionOrder) {
+                    MobileWorkbenchOrderStore.save(sectionOrder)
+                }
+            }
+            .onAppear {
+                Task {
+                    await state.loadMetrics()
+                    await state.loadDeliverables()
+                    await state.loadContracts()
+                    await state.loadAvatarFromHub()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sectionView(_ section: MobileWorkbenchSection) -> some View {
+        switch section {
+        case .overview:
+            overviewSection
+        case .content:
+            contentSection
+        case .knowledge:
+            knowledgeSection
+        case .schedule:
+            if !todayEvents.isEmpty || !maintenanceContacts.isEmpty {
+                scheduleSection
+            }
+        }
+    }
+
+    private var overviewSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            MobileWorkbenchSectionTitle(
+                title: "今日概览",
+                symbol: "square.grid.2x2.fill",
+                tint: MTheme.teal,
+                onLongPress: { showOrderEditor = true }
+            )
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
+                spacing: 12
+            ) {
+                NavigationLink {
+                    MobileCalendarView()
+                        .environmentObject(state)
+                } label: {
+                    MobileDashboardStat(
+                        symbol: "calendar",
+                        tint: MTheme.teal,
+                        value: "\(todayEvents.count)",
+                        title: "今日日程",
+                        detail: nextEvent.map { "下一项 \($0.start.formatted(date: .omitted, time: .shortened))" } ?? "暂无安排"
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    state.tab = .clients
+                } label: {
+                    MobileDashboardStat(
+                        symbol: "person.crop.circle.badge.clock",
+                        tint: maintenanceContacts.contains(where: { $0.isFollowupDue }) ? MTheme.amber : MTheme.green,
+                        value: "\(maintenanceContacts.count)",
+                        title: "本周待维护",
+                        detail: maintenanceContacts.isEmpty ? "暂无到期" : "位客户"
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    state.tab = .clients
+                } label: {
+                    MobileDashboardStat(
+                        symbol: "briefcase",
+                        tint: MTheme.accent,
+                        value: "\(activeMatters.count)",
+                        title: "在办事项",
+                        detail: activeMatters.first?.title ?? "暂无"
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showApprovals = true
+                } label: {
+                    MobileDashboardStat(
+                        symbol: "checkmark.shield",
+                        tint: MTheme.amber,
+                        value: "\(state.pending.count)",
+                        title: "待审批",
+                        detail: state.pending.first?.title ?? "没有待处理"
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var contentSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            MobileWorkbenchSectionTitle(
+                title: "内容获客",
+                symbol: "megaphone.fill",
+                tint: MTheme.amber,
+                onLongPress: { showOrderEditor = true }
+            )
+            MobileWorkbenchMediaDataCard()
+            MobileWorkbenchTopicsCard()
+            MobileWorkbenchLeadsCard(showAddContact: $showAddContact)
+        }
+    }
+
+    private var knowledgeSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            MobileWorkbenchSectionTitle(
+                title: "知识与技能",
+                symbol: "books.vertical.fill",
+                tint: MTheme.teal,
+                onLongPress: { showOrderEditor = true }
+            )
+            MobileWorkbenchKnowledgeSearchCard()
+            MobileWorkbenchCommonSkillsCard()
+        }
+    }
+
+    private var scheduleSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            MobileWorkbenchSectionTitle(
+                title: "今日安排",
+                symbol: "calendar.badge.clock",
+                tint: MTheme.teal,
+                onLongPress: { showOrderEditor = true }
+            )
+
+            if !todayEvents.isEmpty {
+                VStack(spacing: 10) {
+                    ForEach(todayEvents) { event in
+                        HStack(alignment: .top, spacing: 11) {
+                            Button {
+                                var updated = event
+                                updated.status = event.isDone ? "scheduled" : "done"
+                                state.updateEvent(updated)
+                            } label: {
+                                Image(systemName: event.isDone ? "checkmark.circle.fill" : "circle")
+                                    .scaledFont(size: 16)
+                                    .foregroundStyle(event.isDone ? MTheme.green : MTheme.muted)
+                            }
+                            .buttonStyle(.plain)
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(event.title)
+                                    .scaledFont(size: 12.5, weight: .medium)
+                                    .foregroundStyle(event.isDone ? MTheme.muted : MTheme.text)
+                                    .strikethrough(event.isDone)
+                                HStack(spacing: 6) {
+                                    Text("\(event.start.formatted(date: .omitted, time: .shortened))–\(event.end.formatted(date: .omitted, time: .shortened))")
+                                        .scaledMono(9)
+                                        .foregroundStyle(MTheme.secondary)
+                                    if let contact = state.contacts.first(where: { $0.id == event.contactId }) {
+                                        Text(contact.name)
+                                            .scaledFont(size: 10)
+                                            .foregroundStyle(MTheme.accent)
+                                    }
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .mCard(padding: 13)
+                    }
+                }
+            }
+
+            if !maintenanceContacts.isEmpty {
+                VStack(spacing: 10) {
+                    ForEach(maintenanceContacts.prefix(6)) { contact in
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(contact.name)
+                                    .scaledFont(size: 12.5, weight: .medium)
+                                    .foregroundStyle(MTheme.text)
+                                Text("每 \(contact.followupCycleDays) 天维护 · \(contact.isFollowupDue ? "已到期" : (contact.nextFollowupAt?.formatted(date: .abbreviated, time: .omitted) ?? "—"))")
+                                    .scaledMono(9)
+                                    .foregroundStyle(contact.isFollowupDue ? MTheme.amber : MTheme.muted)
+                            }
+                            Spacer()
+                            Button("已联系") {
+                                state.recordContact(contact, note: "手机端快捷记录")
+                            }
+                            .scaledFont(size: 11, weight: .medium)
+                            .foregroundStyle(MTheme.accent)
+                        }
+                        .mCard(padding: 13)
+                    }
+                }
+            }
+        }
+    }
+
+    private var greetingHeader: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                if let image = state.avatarImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Circle().fill(MTheme.accentSoft)
+                    Text(String(lawyerName.prefix(1)))
+                        .scaledFont(size: 18, weight: .semibold)
+                        .foregroundStyle(MTheme.accent)
+                }
+            }
+            .frame(width: 48, height: 48)
+            .clipShape(Circle())
+            .overlay(Circle().stroke(MTheme.border, lineWidth: 1))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(greeting)，\(lawyerName)")
+                    .scaledFont(size: 23, weight: .semibold)
+                    .foregroundStyle(MTheme.text)
+                Text(Date().formatted(.dateTime.month(.wide).day().weekday(.wide)))
+                    .scaledFont(size: 11.5)
+                    .foregroundStyle(MTheme.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 4)
+    }
+
+    private var quickEntries: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                MobileQuickEntry(title: "问助理", symbol: "bubble.left.and.bubble.right.fill", tint: MTheme.accent) {
+                    state.openChat(threadId: "group")
+                }
+                MobileQuickEntry(title: "客户", symbol: "person.2.fill", tint: MTheme.green) {
+                    state.tab = .clients
+                }
+                NavigationLink {
+                    MobileCalendarView()
+                        .environmentObject(state)
+                } label: {
+                    MobileQuickEntryLabel(title: "日历", symbol: "calendar", tint: MTheme.teal)
+                }
+                .buttonStyle(.plain)
+                NavigationLink {
+                    MobileDeliverables()
+                        .environmentObject(state)
+                } label: {
+                    MobileQuickEntryLabel(title: "交付物", symbol: "square.stack.3d.up.fill", tint: MTheme.purple)
+                }
+                .buttonStyle(.plain)
+                NavigationLink {
+                    MobileContracts()
+                        .environmentObject(state)
+                } label: {
+                    MobileQuickEntryLabel(title: "合同", symbol: "signature", tint: MTheme.amber)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 2)
         }
     }
 
     private func refresh() async {
         if state.hubConnected {
             await state.refreshFromHub()
+            await state.loadMetrics()
+            await state.loadDeliverables()
+            await state.loadContracts()
         } else {
             state.reload()
         }

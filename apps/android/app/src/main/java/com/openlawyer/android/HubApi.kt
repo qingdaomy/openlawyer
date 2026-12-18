@@ -98,8 +98,17 @@ object HubApi {
         parseAssistant(root)
     }
 
-    suspend fun saveSettings(baseUrl: String, token: String, settings: AppSettings): AppSettings = withContext(Dispatchers.IO) {
-        val root = JSONObject(request(baseUrl, token, "/api/settings", "POST", encodeSettings(settings).toString()))
+    suspend fun saveSettings(
+        baseUrl: String,
+        token: String,
+        settings: AppSettings,
+        syncModel: Boolean = false,
+    ): AppSettings = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("settings", encodeSettings(settings))
+            .put("syncModel", syncModel)
+            .toString()
+        val root = JSONObject(request(baseUrl, token, "/api/settings", "POST", payload))
         parseSettings(root)
     }
 
@@ -215,6 +224,18 @@ object HubApi {
         }.toString()
         val root = JSONObject(request(baseUrl, token, "/api/contracts/send", "POST", payload))
         ContractSendResult(root.optBoolean("ok", false), root.optString("message", ""))
+    }
+
+    suspend fun profileAvatar(baseUrl: String, token: String): ByteArray = withContext(Dispatchers.IO) {
+        requestBytes(baseUrl, token, "/api/profile/avatar", "GET", null)
+    }
+
+    suspend fun updateAvatar(baseUrl: String, token: String, bytes: ByteArray) = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("imageBase64", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+            .toString()
+        request(baseUrl, token, "/api/profile/avatar", "POST", payload)
+        Unit
     }
 
     suspend fun downloadMedia(baseUrl: String, token: String, path: String): ByteArray = withContext(Dispatchers.IO) {

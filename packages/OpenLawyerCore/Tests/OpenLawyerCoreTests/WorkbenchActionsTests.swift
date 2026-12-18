@@ -53,6 +53,29 @@ final class WorkbenchActionsTests: XCTestCase {
         XCTAssertNil(WorkbenchActions.handle(text: "上午10点写一条视频文案", store: store))
     }
 
+
+    func testDailyAffairsUpdateContactAndCourtSchedule() throws {
+        let store = try Store.inMemory()
+        XCTAssertNotNil(WorkbenchActions.handle(text: "新增客户张伟，某某科技公司，每 30 天维护", store: store))
+        let contact = try XCTUnwrap(try store.contacts().first)
+
+        let phone = WorkbenchActions.handle(text: "把张伟的电话改成 13800138000", store: store)
+        XCTAssertEqual(phone?.assistantId, "client")
+        var updated = try XCTUnwrap(try store.contact(id: contact.id))
+        XCTAssertEqual(updated.phone, "13800138000")
+
+        let email = WorkbenchActions.handle(text: "张伟的邮箱改为 zhang@example.com", store: store)
+        XCTAssertNotNil(email)
+        updated = try XCTUnwrap(try store.contact(id: contact.id))
+        XCTAssertEqual(updated.email, "zhang@example.com")
+
+        let court = WorkbenchActions.handle(text: "明天下午三点去法院提交材料", store: store)
+        XCTAssertEqual(court?.assistantId, "schedule")
+        let event = try XCTUnwrap(try store.events().first)
+        XCTAssertEqual(Calendar.current.component(.hour, from: event.start), 15)
+        XCTAssertTrue(event.title.contains("法院"))
+    }
+
     func testClientFollowupCycleDefaults() throws {
         let store = try Store.inMemory()
         let outcome = WorkbenchActions.handle(text: "新建客户王女士 合同纠纷 在办 每7天维护", store: store)

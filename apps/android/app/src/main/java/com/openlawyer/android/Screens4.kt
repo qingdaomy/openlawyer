@@ -204,9 +204,14 @@ private enum class KnowMode(val label: String, val caption: String) {
 }
 
 @Composable
-fun KnowledgeScreen(state: AndroidState) {
-    var mode by remember { mutableStateOf(KnowMode.SKILLS) }
-    var query by remember { mutableStateOf("") }
+fun KnowledgeScreen(state: AndroidState, initialMode: String? = null, initialQuery: String? = null) {
+    val startMode = when (initialMode) {
+        "experts" -> KnowMode.EXPERTS
+        "laws" -> KnowMode.LAWS
+        else -> KnowMode.SKILLS
+    }
+    var mode by remember { mutableStateOf(startMode) }
+    var query by remember { mutableStateOf(initialQuery ?: "") }
     var category by remember { mutableStateOf("") }
     var lawResults by remember { mutableStateOf<List<LegalSearchResult>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
@@ -228,6 +233,12 @@ fun KnowledgeScreen(state: AndroidState) {
             loading = false
             result.onSuccess { lawResults = it; errorText = "" }
                 .onFailure { lawResults = emptyList(); errorText = "查询失败：${it.message ?: "未知错误"}" }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (mode == KnowMode.LAWS && query.trim().isNotEmpty() && !searched) {
+            searchLaws()
         }
     }
 

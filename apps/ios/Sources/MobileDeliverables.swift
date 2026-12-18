@@ -44,7 +44,7 @@ struct MobileDeliverables: View {
                     symbol: "safari",
                     tint: MTheme.green,
                     title: "做一个对外展示 H5",
-                    detail: "生成可演示页面，通过 Mac 和 Tailscale 打开"
+                    detail: "生成 Tailscale 公网 HTTPS 页面，并配一张带二维码的海报"
                 ) {
                     send("帮我做一个对外展示的律师个人 H5 页面，带服务方向、服务流程和联系方式。")
                 }
@@ -54,12 +54,16 @@ struct MobileDeliverables: View {
                         .scaledFont(size: 12, weight: .semibold)
                         .foregroundStyle(MTheme.text)
                     ForEach(state.deliverables) { item in
-                        HStack(spacing: 9) {
-                            if item.type == "poster", let path = item.path {
-                                RemoteImage(path: path, maxWidth: 44, maxHeight: 56)
+                        HStack(spacing: 10) {
+                            if (item.type == "poster" || item.type == "h5"),
+                               let path = item.path, !path.isEmpty {
+                                RemoteImage(path: path, maxWidth: 54, maxHeight: 68)
                             } else {
                                 Image(systemName: item.type == "h5" ? "safari" : "doc.richtext")
+                                    .scaledFont(size: 18)
                                     .foregroundStyle(MTheme.accent)
+                                    .frame(width: 36, height: 36)
+                                    .background(Circle().fill(MTheme.accent.opacity(0.10)))
                             }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.title)
@@ -75,14 +79,19 @@ struct MobileDeliverables: View {
                                         .lineLimit(1)
                                 }
                             }
-                            Spacer()
-                            if let url = item.url, !url.isEmpty {
-                                Link("打开", destination: URL(string: url) ?? URL(string: "https://example.com")!)
-                                    .scaledFont(size: 10)
-                            } else if let path = item.path, !path.isEmpty {
-                                Button("下载") { Task { await download(path) } }
+                            Spacer(minLength: 4)
+                            VStack(alignment: .trailing, spacing: 6) {
+                                if let url = item.url, !url.isEmpty, let destination = URL(string: url) {
+                                    Link("打开 H5", destination: destination)
+                                        .scaledFont(size: 10, weight: .medium)
+                                }
+                                if let path = item.path, !path.isEmpty {
+                                    Button(item.type == "h5" ? "保存海报" : "下载") {
+                                        Task { await download(path) }
+                                    }
                                     .scaledFont(size: 10)
                                     .buttonStyle(.bordered)
+                                }
                             }
                         }
                         .mCard(padding: 10)
