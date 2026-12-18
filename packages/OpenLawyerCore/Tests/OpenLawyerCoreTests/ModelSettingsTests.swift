@@ -18,6 +18,23 @@ final class ModelSettingsTests: XCTestCase {
         XCTAssertTrue(AppSettings(baseURL: "http://localhost:11434/v1", model: "own-model", apiKey: "own-key").isModelConfigured)
     }
 
+    func testExtractReplyFromContent() throws {
+        let json = #"{"choices":[{"message":{"role":"assistant","content":"你好"}}]}"#
+        XCTAssertEqual(try LLMClient.extractReply(from: Data(json.utf8)), "你好")
+    }
+
+    func testExtractReplyFallsBackToReasoningContentWhenContentEmpty() throws {
+        let json = #"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"","reasoning_content":"完整答复内容"}}]}"#
+        XCTAssertEqual(try LLMClient.extractReply(from: Data(json.utf8)), "完整答复内容")
+    }
+
+    func testExtractReplyHandlesContentBlocksAndNullContent() throws {
+        let blocks = #"{"choices":[{"message":{"content":[{"type":"text","text":"第一段"},{"type":"text","text":"第二段"}]}}]}"#
+        XCTAssertEqual(try LLMClient.extractReply(from: Data(blocks.utf8)), "第一段\n第二段")
+        let nullContent = #"{"choices":[{"message":{"content":null,"reasoning":"备用答复"}}]}"#
+        XCTAssertEqual(try LLMClient.extractReply(from: Data(nullContent.utf8)), "备用答复")
+    }
+
     func testLLMClientRejectsMissingOwnEndpointAndModel() async {
         let client = LLMClient()
 

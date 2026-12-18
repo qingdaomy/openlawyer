@@ -30,7 +30,7 @@ public enum LLMError: Error, LocalizedError {
             default:
                 return "模型返回 \(code)：\(body.prefix(160))"
             }
-        case .empty: return "模型返回为空"
+        case .empty: return "模型返回为空（可能是服务商把答复放在了 reasoning 字段，或模型未输出正文，请重试）"
         case .decoding: return "模型响应解析失败"
         }
     }
@@ -84,27 +84,90 @@ public final class LLMClient {
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw LLMError.decoding }
-        guard (200..<300).contains(http.statusCode) else {
-            throw LLMError.http(http.statusCode, String(data: data, encoding: .utf8) ?? "")
-        }
-
-        struct Response: Decodable {
-            struct Choice: Decodable {
-                struct Message: Decodable { let content: String }
-                let message: Message
+        var lastEmptyError: Error?
+        for attempt in 0..<2 {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw LLMError.decoding }
+            guard (200..<300).contains(http.statusCode) else {
+                throw LLMError.http(http.statusCode, String(data: data, encoding: .utf8) ?? "")
             }
-            let choices: [Choice]
-        }
 
-        guard let decoded = try? JSONDecoder().decode(Response.self, from: data) else {
+            // 某些网关会在 HTTP 200 的响应体里返回 error 对象，先识别出来。
+            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let error = object["error"] {
+                if let dict = error as? [String: Any],
+                   let message = dict["message"] as? String, !message.isEmpty {
+                    throw LLMError.http(http.statusCode, message)
+                }
+                throw LLMError.http(http.statusCode, String(describing: error))
+            }
+
+            do {
+                return try Self.extractReply(from: data)
+            } catch LLMError.empty {
+                lastEmptyError = LLMError.empty
+                // 思考模型偶发空正文，自动补发一次，避免律师直接看到失败。
+                if attempt == 0 { continue }
+            }
+        }
+        throw lastEmptyError ?? LLMError.empty
+    }
+
+    /// 兼容不同 OpenAI 兼容网关的响应格式：
+    /// - 标准 message.content 字符串
+    /// - content 为内容块数组
+    /// - DeepSeek V4.1 等思考模型偶发把完整答复放在 reasoning_content、content 为空
+    static func extractReply(from data: Data) throws -> String {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = object["choices"] as? [[String: Any]],
+              let firstChoice = choices.first else {
             throw LLMError.decoding
         }
-        guard let content = decoded.choices.first?.message.content,
-              !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw LLMError.empty
+        let message = firstChoice["message"] as? [String: Any] ?? [:]
+        let content = textValue(from: message["content"])
+        if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return content
         }
-        return content
+        // 兼容部分服务商把 reasoning 放在 reasoning_content / reasoning / thinking。
+        let reasoning = textValue(from: message["reasoning_content"])
+        if !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return reasoning.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let reasoningAlt = textValue(from: message["reasoning"])
+        if !reasoningAlt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return reasoningAlt.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let thinkingAlt = textValue(from: message["thinking"])
+        if !thinkingAlt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return thinkingAlt.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let textChoice = textValue(from: firstChoice["text"])
+        if !textChoice.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return textChoice
+        }
+        throw LLMError.empty
+    }
+
+    private static func textValue(from value: Any?) -> String {
+        switch value {
+        case let string as String:
+            return string
+        case let array as [Any]:
+            return array.compactMap { item -> String? in
+                if let string = item as? String { return string }
+                if let dict = item as? [String: Any] {
+                    if let text = dict["text"] as? String { return text }
+                    if let content = dict["content"] as? String { return content }
+                    return textValue(from: dict["text"])
+                }
+                return nil
+            }.filter { !$0.isEmpty }.joined(separator: "\n")
+        case let dict as [String: Any]:
+            if let text = dict["text"] { return textValue(from: text) }
+            if let content = dict["content"] { return textValue(from: content) }
+            return ""
+        default:
+            return ""
+        }
     }
 }
