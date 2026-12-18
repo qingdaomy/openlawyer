@@ -732,7 +732,7 @@ fun KnowledgeScreen(state: AndroidState, initialMode: String? = null, initialQue
                         }
                     }
                     if (!state.hubConnected) {
-                        item { NoticeCard("未连接 Mac。案例检索通过 Mac 上你本人登录的 Edge 中国裁判文书网会话进行，请先连接 Mac。", MTheme.amber) }
+                        item { NoticeCard("未连接 Mac。案例检索通过 Mac 上你本人已登录的浏览器中国裁判文书网会话进行，请先连接 Mac。", MTheme.amber) }
                     }
                     if (caseLoading) {
                         item {
@@ -747,7 +747,7 @@ fun KnowledgeScreen(state: AndroidState, initialMode: String? = null, initialQue
                             Column(Modifier.fillMaxWidth().mCard(padding = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(caseMessage, color = if (caseNeedLogin) MTheme.amber else MTheme.red, fontSize = 11.sp, lineHeight = 16.sp)
                                 if (caseNeedLogin) {
-                                    Text("请到 我的 → 设置 → 案例检索 中打开登录并完成登录后重试。", color = MTheme.secondary, fontSize = 10.5.sp)
+                                    Text("请到 我的 → 设置 → 案例检索 中打开登录（由 Mac 按所选浏览器打开）并完成登录后重试。", color = MTheme.secondary, fontSize = 10.5.sp)
                                 }
                             }
                         }

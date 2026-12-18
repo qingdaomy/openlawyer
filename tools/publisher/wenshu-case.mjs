@@ -1,16 +1,69 @@
-// 通过律师本人已登录的 Edge 浏览器会话检索中国裁判文书网。
+// 通过律师本人已登录的浏览器会话（Edge/Chrome/Brave/Arc/Chromium 等）检索中国裁判文书网。
 // 不保存账号密码，不绕过登录/验证码，仅在用户发起查询时读取当前检索结果页。
 import { chromium } from 'playwright-core';
-import { spawn } from 'child_process';
+import { spawn, execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-const CDP = 'http://127.0.0.1:9334';
-const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
-const PROFILE = path.join(os.homedir(), 'Library/Application Support/OpenLawyer/wenshu-edge');
 const SEARCH_URL = 'https://wenshu.court.gov.cn/website/wenshu/181217BMTKHNT2W0/index.html';
+const SUPPORT_DIR = path.join(os.homedir(), 'Library/Application Support/OpenLawyer');
+
+// 支持的浏览器均为 Chromium 内核，通过 CDP 复用同一套登录/检索脚本。
+// 每个浏览器使用独立配置目录和独立调试端口，切换浏览器不会互相干扰或丢失登录态。
+const BROWSERS = {
+  edge: {
+    name: 'Microsoft Edge',
+    app: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    profile: 'wenshu-edge',
+    port: 9334,
+    bundles: ['com.microsoft.edgemac'],
+  },
+  chrome: {
+    name: 'Google Chrome',
+    app: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    profile: 'wenshu-chrome',
+    port: 9335,
+    bundles: ['com.google.Chrome'],
+  },
+  brave: {
+    name: 'Brave',
+    app: '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+    profile: 'wenshu-brave',
+    port: 9336,
+    bundles: ['com.brave.Browser'],
+  },
+  arc: {
+    name: 'Arc',
+    app: '/Applications/Arc.app/Contents/MacOS/Arc',
+    profile: 'wenshu-arc',
+    port: 9337,
+    bundles: ['company.thebrowser.Browser'],
+  },
+  chromium: {
+    name: 'Chromium',
+    app: '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    profile: 'wenshu-chromium',
+    port: 9338,
+    bundles: ['org.chromium.Chromium'],
+  },
+  vivaldi: {
+    name: 'Vivaldi',
+    app: '/Applications/Vivaldi.app/Contents/MacOS/Vivaldi',
+    profile: 'wenshu-vivaldi',
+    port: 9339,
+    bundles: ['com.vivaldi.Vivaldi'],
+  },
+  opera: {
+    name: 'Opera',
+    app: '/Applications/Opera.app/Contents/MacOS/Opera',
+    profile: 'wenshu-opera',
+    port: 9340,
+    bundles: ['com.operasoftware.Opera'],
+  },
+};
+const BROWSER_PRIORITY = ['edge', 'chrome', 'brave', 'arc', 'chromium', 'vivaldi', 'opera'];
 
 const argv = process.argv.slice(2);
 const args = {};
@@ -32,15 +85,84 @@ function print(value) {
   process.stdout.write(JSON.stringify(value) + '\n', () => process.exit(0));
 }
 
+let ACTIVE_KEY = null;
+let ACTIVE = null;
+let PROFILE_DIR = null;
+
+function browserInstalled(cfg) {
+  if (fs.existsSync(cfg.app)) return true;
+  const userApp = path.join(os.homedir(), 'Applications', path.basename(path.dirname(path.dirname(cfg.app))) + '.app');
+  if (fs.existsSync(userApp)) return true;
+  const alt = cfg.app.replace('/Applications/', path.join(os.homedir(), 'Applications') + '/');
+  return fs.existsSync(alt);
+}
+
+function detectDefaultBrowserKey() {
+  try {
+    const out = execFileSync('/usr/bin/defaults', [
+      'read',
+      'com.apple.LaunchServices/com.apple.launchservices.secure',
+      'LSHandlers',
+    ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const blocks = out.split(/\},\s*\{/);
+    for (const block of blocks) {
+      if (!/LSHandlerURLScheme\s*=\s*"?https"?;?/.test(block)) continue;
+      const m = block.match(/LSHandlerRole(?:All|Viewer)\s*=\s*"?([^";\n]+)"?;/);
+      if (!m) continue;
+      const bundle = m[1].trim();
+      for (const key of BROWSER_PRIORITY) {
+        if ((BROWSERS[key].bundles || []).includes(bundle)) return key;
+      }
+    }
+  } catch {}
+  return null;
+}
+
+function resolveBrowserKey() {
+  const requested = String(args.browser || process.env.OPENLAWYER_WENSHU_BROWSER || 'system').trim().toLowerCase();
+  if (requested && !['system', 'default', 'auto'].includes(requested)) {
+    const cfg = BROWSERS[requested];
+    if (!cfg) throw new Error(`不支持的浏览器：${requested}`);
+    if (!browserInstalled(cfg)) throw new Error(`未检测到 ${cfg.name}，请安装后再试或在 设置 → 案例检索 中切换浏览器`);
+    return requested;
+  }
+  const defaultKey = detectDefaultBrowserKey();
+  if (defaultKey && browserInstalled(BROWSERS[defaultKey])) return defaultKey;
+  for (const key of BROWSER_PRIORITY) {
+    if (browserInstalled(BROWSERS[key])) return key;
+  }
+  throw new Error('未检测到可用浏览器。请安装 Microsoft Edge、Google Chrome、Brave、Arc 或 Chromium 之一');
+}
+
+function activeBrowser() {
+  if (ACTIVE) return ACTIVE;
+  ACTIVE_KEY = resolveBrowserKey();
+  const base = BROWSERS[ACTIVE_KEY];
+  const profileDir = path.join(SUPPORT_DIR, base.profile);
+  const altApp = base.app.replace('/Applications/', path.join(os.homedir(), 'Applications') + '/');
+  const appPath = fs.existsSync(base.app) ? base.app : altApp;
+  PROFILE_DIR = profileDir;
+  ACTIVE = {
+    ...base,
+    key: ACTIVE_KEY,
+    app: appPath,
+    profileDir,
+    cdp: `http://127.0.0.1:${base.port}`,
+  };
+  return ACTIVE;
+}
+
 const watchdog = setTimeout(() => {
-  print({ ok: false, count: 0, items: [], needLogin: true, message: '中国裁判文书网响应超时，请确认已在 Edge 中登录后重试' });
+  let name = '所选浏览器';
+  try { name = activeBrowser().name; } catch {}
+  print({ ok: false, count: 0, items: [], needLogin: true, message: `中国裁判文书网响应超时，请确认已在 ${name} 中登录后重试` });
 }, 45000);
 
-async function launchEdge() {
-  fs.mkdirSync(PROFILE, { recursive: true });
-  spawn(EDGE, [
-    '--remote-debugging-port=9334',
-    `--user-data-dir=${PROFILE}`,
+async function launchBrowser(cfg) {
+  fs.mkdirSync(cfg.profileDir, { recursive: true });
+  spawn(cfg.app, [
+    `--remote-debugging-port=${cfg.port}`,
+    `--user-data-dir=${cfg.profileDir}`,
     '--no-first-run',
     '--no-default-browser-check',
     SEARCH_URL,
@@ -48,18 +170,19 @@ async function launchEdge() {
 }
 
 async function connect() {
+  const cfg = activeBrowser();
   try {
-    return await chromium.connectOverCDP(CDP);
+    return await chromium.connectOverCDP(cfg.cdp);
   } catch {
-    await launchEdge();
+    await launchBrowser(cfg);
   }
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < 20; i++) {
     await sleep(600);
     try {
-      return await chromium.connectOverCDP(CDP);
+      return await chromium.connectOverCDP(cfg.cdp);
     } catch {}
   }
-  throw new Error('无法连接 Edge 浏览器，请确认 Microsoft Edge 已安装');
+  throw new Error(`无法连接 ${cfg.name} 浏览器，请确认已安装并允许启动本机调试端口`);
 }
 
 async function getPage(browser) {
@@ -87,7 +210,7 @@ function isLoginPage(page) {
   return url.includes('181010CARHS5BS3C') || url.includes('open=login') || url.includes('open=reg');
 }
 
-// 把本次已登录会话的站点 Cookie 转为持久 Cookie，避免关闭 Edge 后再次要求登录。
+// 把本次已登录会话的站点 Cookie 转为持久 Cookie，避免关闭浏览器后再次要求登录。
 // 只延长浏览器自己签发的 Cookie 有效期，不保存账号密码，也不绕过登录/验证码。
 async function persistCookies(browser) {
   try {
@@ -123,10 +246,11 @@ async function bodyText(page) {
 
 async function main() {
   if (args.help) {
-    print({ ok: true, usage: 'wenshu-case.mjs --query 关键词 [--limit 5] | --open' });
+    print({ ok: true, usage: 'wenshu-case.mjs --browser <system|edge|chrome|brave|arc|chromium|vivaldi|opera> --query 关键词 [--limit 5] | --open' });
     return;
   }
   const browser = await connect();
+  const cfg = activeBrowser();
   const page = await getPage(browser);
 
   if (args.open) {
@@ -134,15 +258,15 @@ async function main() {
     await page.bringToFront().catch(() => {});
     if (!isLoginPage(page)) await persistCookies(browser);
     try {
-      fs.mkdirSync(PROFILE, { recursive: true });
-      const lock = path.join(PROFILE, 'session-watch.lock');
+      fs.mkdirSync(cfg.profileDir, { recursive: true });
+      const lock = path.join(cfg.profileDir, 'session-watch.lock');
       let stale = false;
       try {
         const stat = fs.statSync(lock);
         stale = Date.now() - stat.mtimeMs > 12 * 60 * 1000;
       } catch {}
       if (!fs.existsSync(lock) || stale) {
-        spawn(process.execPath, [fileURLToPath(import.meta.url), '--watch-session'], {
+        spawn(process.execPath, [fileURLToPath(import.meta.url), '--browser', cfg.key, '--watch-session'], {
           detached: true, stdio: 'ignore',
         }).unref();
       }
@@ -150,14 +274,15 @@ async function main() {
     print({
       ok: true,
       needLogin: false,
-      message: '已打开中国裁判文书网，请在 Edge 中完成登录；登录后回到对话里检索案例。',
+      message: `已通过 ${cfg.name} 打开中国裁判文书网，请完成登录；登录后回到对话里检索案例。`,
+      browser: cfg.key,
       url: page.url(),
     });
     return;
   }
 
   if (args['watch-session']) {
-    const lock = path.join(PROFILE, 'session-watch.lock');
+    const lock = path.join(cfg.profileDir, 'session-watch.lock');
     try {
       fs.writeFileSync(lock, String(process.pid));
       const context = browser.contexts()[0];
@@ -195,7 +320,7 @@ async function main() {
       await sleep(2500);
       if (isLoginPage(detailPage)) {
         await detailPage.bringToFront().catch(() => {});
-        print({ ok: false, message: '登录状态已失效，请到 设置 → 案例检索 重新打开登录' });
+        print({ ok: false, message: `登录状态已失效，请在 ${cfg.name} 中重新登录（设置 → 案例检索 → 打开登录）` });
         await detailPage.close().catch(() => {});
         return;
       }
@@ -338,7 +463,7 @@ async function main() {
       await page.bringToFront().catch(() => {});
       print({
         ok: false, count: 0, items: [], needLogin: true,
-        message: '登录状态已失效，请在 Edge 中完成中国裁判文书网登录后重试（登录一次后会保存在本机浏览器配置中）',
+        message: `登录状态已失效，请在 ${cfg.name} 中完成中国裁判文书网登录后重试（登录一次后会保存在本机浏览器配置中）`,
         url: page.url(),
       });
       return;
@@ -439,7 +564,7 @@ async function main() {
     await page.bringToFront().catch(() => {});
     print({
       ok: false, count: 0, items: [], needLogin: true,
-      message: '登录状态已失效，请在 Edge 中完成中国裁判文书网登录后重试（登录一次后会保存在本机浏览器配置中）',
+      message: `登录状态已失效，请在 ${cfg.name} 中完成中国裁判文书网登录后重试（登录一次后会保存在本机浏览器配置中）`,
       url: page.url(),
     });
     return;
@@ -463,7 +588,7 @@ async function main() {
     if (lower.includes('请登录') || lower.includes('扫码登录') || lower.includes('用户登录') || lower.includes('验证码')) {
       print({
         ok: true, count: 0, items: [], needLogin: true,
-        message: '中国裁判文书网需要登录或人工验证，请在弹出的 Edge 窗口完成登录/验证后重试。',
+        message: `中国裁判文书网需要登录或人工验证，请在 ${cfg.name} 窗口完成登录/验证后重试。`,
         url: page.url(),
       });
       return;
@@ -482,7 +607,7 @@ async function main() {
       message: sawEmpty
         ? '中国裁判文书网未检索到相关文书'
         : (needLogin
-          ? '中国裁判文书网需要登录或人工验证，请在 Edge 窗口中完成登录后重试。'
+          ? `中国裁判文书网需要登录或人工验证，请在 ${cfg.name} 窗口中完成登录后重试。`
           : `暂未获取到检索结果（页面状态：${excerpts.slice(0, 160)}）`),
       url: page.url(),
     });

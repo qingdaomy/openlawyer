@@ -669,7 +669,7 @@ struct MobileKnowledge: View {
                     Text("中国裁判文书网案例检索")
                         .scaledFont(size: 14, weight: .semibold)
                         .foregroundStyle(MTheme.text)
-                    Text("通过 Mac 上你本人登录的 Edge 会话检索，不保存本地案例库")
+                    Text("通过 Mac 上你本人已登录的浏览器会话检索，不保存本地案例库")
                         .scaledFont(size: 10)
                         .foregroundStyle(MTheme.muted)
                 }

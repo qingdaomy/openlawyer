@@ -312,7 +312,7 @@ struct CaseSearchPanel: View {
                 Text("中国裁判文书网 · 案例检索")
                     .scaledFont(size: 15, weight: .semibold)
                     .foregroundStyle(Theme.text)
-                Text("支持高级检索，分类与字段对照中国裁判文书网；使用你本人登录的 Edge 会话")
+                Text("支持高级检索，分类与字段对照中国裁判文书网；使用你本人已登录的浏览器会话")
                     .scaledFont(size: 10.5)
                     .foregroundStyle(Theme.muted)
             }

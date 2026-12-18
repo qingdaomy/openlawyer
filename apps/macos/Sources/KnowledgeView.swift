@@ -60,7 +60,7 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
         case .experts:
             return "\(LegalSkillLibrary.experts.count) 套专家工作流，串联多项技能完成端到端交付"
         case .cases:
-            return "通过你本人登录的 Edge 会话检索中国裁判文书网，支持多选后交小文分析"
+            return "通过你本人已登录的浏览器会话检索中国裁判文书网，支持多选后交小文分析"
         case .laws:
             return "离线法规库，检索现行有效条文与司法解释"
         case .documents:

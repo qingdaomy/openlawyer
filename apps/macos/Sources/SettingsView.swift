@@ -339,11 +339,43 @@ struct SettingsView: View {
         }
     }
 
+    private let wenshuBrowserOptions: [(String, String)] = [
+        ("system", "跟随系统默认浏览器"),
+        ("edge", "Microsoft Edge"),
+        ("chrome", "Google Chrome"),
+        ("brave", "Brave"),
+        ("arc", "Arc"),
+        ("chromium", "Chromium"),
+        ("vivaldi", "Vivaldi"),
+        ("opera", "Opera")
+    ]
+
     private var caseSearchCard: some View {
         settingsCard(title: "案例检索", symbol: "building.columns.fill") {
             VStack(alignment: .leading, spacing: 10) {
-                Text("通过你本人登录的 Edge 浏览器会话检索中国裁判文书网，不保存本地案例库。首次使用请先打开登录并完成登录/验证。")
+                Text("通过你本人已登录的浏览器会话检索中国裁判文书网，不保存本地案例库。首次使用请先打开登录并完成登录/验证。")
                     .scaledFont(size: 10)
+                    .foregroundStyle(Theme.muted)
+                    .lineSpacing(3)
+                HStack(alignment: .center, spacing: 10) {
+                    Text("检索浏览器")
+                        .scaledFont(size: 11.5, weight: .medium)
+                        .foregroundStyle(Theme.secondary)
+                    Picker("", selection: Binding(
+                        get: { app.wenshuBrowser },
+                        set: { app.setWenshuBrowser($0) }
+                    )) {
+                        ForEach(wenshuBrowserOptions, id: \.0) { option in
+                            Text(option.1).tag(option.0)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 220)
+                    Spacer()
+                }
+                Text("支持 Edge、Chrome、Brave、Arc、Chromium、Vivaldi、Opera。选择“跟随系统默认浏览器”时会自动识别默认浏览器；若默认浏览器不是上述 Chromium 内核浏览器，会自动使用已安装的 Edge/Chrome 等。每个浏览器单独保存登录态。")
+                    .scaledFont(size: 9.5)
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)
                 HStack(spacing: 8) {

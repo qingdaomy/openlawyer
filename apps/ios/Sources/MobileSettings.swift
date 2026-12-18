@@ -107,7 +107,7 @@ struct MobileSettings: View {
                     } label: {
                         Label("去对话里查", systemImage: "bubble.left.and.bubble.right.fill")
                     }
-                    Text("案例检索通过 Mac 上你本人登录的 Edge 会话进行，不保存本地案例库。")
+                    Text("案例检索通过 Mac 上你本人已登录的浏览器会话进行（浏览器可在 Mac 设置 → 案例检索中选择），不保存本地案例库。")
                         .scaledFont(size: 10)
                         .foregroundStyle(MTheme.muted)
                 }

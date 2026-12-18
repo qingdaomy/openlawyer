@@ -135,6 +135,7 @@ final class AppState: ObservableObject {
     @Published var deliverables: [DeliverableItem] = []
     @Published var h5URL = ""
     @Published var h5Running = false
+    @Published var wenshuBrowser: String = UserDefaults.standard.string(forKey: "openlawyer.wenshu_browser") ?? "system"
     private let webServer = LocalWebServer()
     private var mcpClient: MCPClient?
     @Published var unreadThreads: Set<String> = []
@@ -1083,7 +1084,7 @@ final class AppState: ObservableObject {
             return CaseArticleResponse(ok: false, message: "裁判文书网检索脚本未安装")
         }
         let result = await Task.detached(priority: .userInitiated) {
-            runNodeCapture(script: script, arguments: ["--article", url])
+            runNodeCapture(script: script, arguments: ["--browser", Self.wenshuBrowserKey(), "--article", url])
         }.value
         let lines = result.stdout.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -2611,6 +2612,16 @@ final class AppState: ObservableObject {
         showToast("H5 服务已停止")
     }
 
+    func setWenshuBrowser(_ value: String) {
+        wenshuBrowser = value
+        UserDefaults.standard.set(value, forKey: "openlawyer.wenshu_browser")
+    }
+
+    nonisolated private static func wenshuBrowserKey() -> String {
+        let value = UserDefaults.standard.string(forKey: "openlawyer.wenshu_browser") ?? "system"
+        return value.isEmpty ? "system" : value
+    }
+
     func openWenshuLogin() {
         let script = Toolbox.path("publisher/wenshu-case.mjs")
             ?? FileManager.default.homeDirectoryForCurrentUser
@@ -2619,13 +2630,20 @@ final class AppState: ObservableObject {
             showToast("裁判文书网检索脚本未安装")
             return
         }
+        let browser = wenshuBrowser
         Task {
             let result = await Task.detached(priority: .userInitiated) {
-                Self.runNodeCapture(script: script, arguments: ["--open"])
+                Self.runNodeCapture(script: script, arguments: ["--browser", browser, "--open"])
             }.value
             await MainActor.run {
+                let line = result.stdout.components(separatedBy: .newlines)
+                    .last { $0.trimmingCharacters(in: .whitespaces).hasPrefix("{") }
+                let payload = line.flatMap { $0.data(using: .utf8) }
+                    .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                 if result.status == 0, result.stdout.contains("\"ok\":true") {
                     self.showToast("已打开中国裁判文书网，请完成登录后回到对话检索")
+                } else if let message = payload?["message"] as? String, !message.isEmpty {
+                    self.showToast(message)
                 } else {
                     self.showToast("打开裁判文书网失败：\(result.stderr.prefix(80))")
                 }

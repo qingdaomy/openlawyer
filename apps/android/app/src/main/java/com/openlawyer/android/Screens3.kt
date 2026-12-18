@@ -225,7 +225,7 @@ fun SettingsScreen(state: AndroidState) {
                     state.openChat("group")
                 }
                 FormDivider()
-                Text("案例检索通过 Mac 上你本人登录的 Edge 会话进行，不保存本地案例库。", color = MTheme.muted, fontSize = 10.sp, modifier = Modifier.padding(14.dp))
+                Text("案例检索通过 Mac 上你本人已登录的浏览器会话进行（浏览器可在 Mac 设置 → 案例检索中选择），不保存本地案例库。", color = MTheme.muted, fontSize = 10.sp, modifier = Modifier.padding(14.dp))
             }
 
             FormSection("连接 Mac") {
