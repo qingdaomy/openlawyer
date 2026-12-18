@@ -211,6 +211,7 @@ public final class Store {
             "ALTER TABLE messages ADD COLUMN thread_id TEXT NOT NULL DEFAULT 'group'",
             "ALTER TABLE messages ADD COLUMN task_id TEXT",
             "ALTER TABLE messages ADD COLUMN quick_replies TEXT",
+            "ALTER TABLE messages ADD COLUMN case_items TEXT",
             "ALTER TABLE contacts ADD COLUMN stage TEXT NOT NULL DEFAULT '潜在客户'",
             "ALTER TABLE contacts ADD COLUMN followup_cycle_days INTEGER NOT NULL DEFAULT 30",
             "ALTER TABLE contacts ADD COLUMN last_contact_at REAL",
@@ -759,9 +760,9 @@ public final class Store {
         // 取最新 limit 条，再按时间升序返回；旧实现 LIMIT 从头截断，
         // 会话超过 200 条后会让新消息从界面、Hub 同步和任务回复中消失。
         let rows = try db.query("""
-        SELECT id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies
+        SELECT id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies, case_items
         FROM (
-            SELECT id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies,
+            SELECT id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies, case_items,
                    rowid AS rid
             FROM messages
             ORDER BY created_at DESC, rowid DESC
@@ -776,6 +777,13 @@ public final class Store {
             } else {
                 quickReplies = nil
             }
+            let caseItems: [CaseSearchItem]?
+            if let raw = row.optionalString(10),
+               let data = raw.data(using: .utf8) {
+                caseItems = try? JSONDecoder().decode([CaseSearchItem].self, from: data)
+            } else {
+                caseItems = nil
+            }
             return ChatMessage(
                 id: row.string(0),
                 role: row.string(1),
@@ -786,7 +794,8 @@ public final class Store {
                 mediaKind: row.optionalString(6),
                 threadId: row.string(7),
                 taskId: row.optionalString(8),
-                quickReplies: quickReplies
+                quickReplies: quickReplies,
+                caseItems: caseItems
             )
         }
         return rows
@@ -800,13 +809,20 @@ public final class Store {
         } else {
             quickJSON = nil
         }
+        let caseJSON: String?
+        if let caseItems = message.caseItems,
+           let data = try? JSONEncoder().encode(caseItems) {
+            caseJSON = String(data: data, encoding: .utf8)
+        } else {
+            caseJSON = nil
+        }
         try db.run("""
-        INSERT INTO messages (id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO messages (id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies, case_items)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, [
             message.id, message.role, message.assistantId, message.text,
             message.createdAt, message.mediaPath, message.mediaKind, message.threadId,
-            message.taskId, quickJSON
+            message.taskId, quickJSON, caseJSON
         ])
     }
 

@@ -431,6 +431,8 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     public var taskId: String?
     /// 助理消息显式指定的下一步快捷回复；为空数组表示不展示快捷回复，nil 表示按文本推断。
     public var quickReplies: [String]?
+    /// 裁判文书网检索命中的文书列表；用于在对话气泡内展示可点击标题列表与复选分析。
+    public var caseItems: [CaseSearchItem]?
 
     public init(
         id: String = UUID().uuidString,
@@ -442,7 +444,8 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         mediaKind: String? = nil,
         threadId: String = "group",
         taskId: String? = nil,
-        quickReplies: [String]? = nil
+        quickReplies: [String]? = nil,
+        caseItems: [CaseSearchItem]? = nil
     ) {
         self.id = id
         self.role = role
@@ -454,6 +457,7 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         self.threadId = threadId
         self.taskId = taskId
         self.quickReplies = quickReplies
+        self.caseItems = caseItems
     }
 }
 

@@ -381,7 +381,11 @@ private fun CaseAdvancedFields(filters: CaseSearchFilters, onChange: (CaseSearch
     }
 }
 
-private data class AndroidCaseArticleBlock(val kind: String, val text: String)
+private data class AndroidCaseArticleBlock(
+    val kind: String,
+    val text: String,
+    val rows: List<List<String>> = emptyList(),
+)
 
 private fun formatCaseArticle(text: String): List<AndroidCaseArticleBlock> {
     val courtSuffixes = listOf("人民法院", "法院")
@@ -390,9 +394,35 @@ private fun formatCaseArticle(text: String): List<AndroidCaseArticleBlock> {
     val caseNoRegex = Regex("^[（(]\\d{4}[）)].*号$")
     val dateRegex = Regex("^\\d{4}年\\d{1,2}月\\d{1,2}日$")
     val result = mutableListOf<AndroidCaseArticleBlock>()
-    text.replace("\r\n", "\n").replace('\r', '\n').split('\n').forEach { rawLine ->
-        val line = rawLine.trim()
-        if (line.isEmpty()) return@forEach
+    val lines = text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+    var i = 0
+    while (i < lines.size) {
+        val line = lines[i].trim()
+        if (line == "[[TABLE]]") {
+            i++
+            val rows = mutableListOf<List<String>>()
+            while (i < lines.size) {
+                val rowLine = lines[i].trim()
+                if (rowLine == "[[/TABLE]]") { i++; break }
+                if (rowLine.startsWith("|")) {
+                    val cells = rowLine.trim('|').split('|').map { it.trim() }
+                    if (cells.any { it.isNotEmpty() }) rows.add(cells)
+                }
+                i++
+            }
+            if (rows.isNotEmpty()) {
+                val cols = rows.maxOf { it.size }
+                val normalized = rows.map { row ->
+                    val copy = row.toMutableList()
+                    while (copy.size < cols) copy.add("")
+                    copy.toList()
+                }
+                result.add(AndroidCaseArticleBlock("table", "", normalized))
+            }
+            continue
+        }
+        i++
+        if (line.isEmpty()) continue
         val compact = line.replace(" ", "").replace("\u3000", "")
         val firstKind = result.firstOrNull()?.kind
         val kind = when {
@@ -456,6 +486,38 @@ private fun CaseArticleDialog(text: String, onDismiss: () -> Unit) {
                             horizontalArrangement = Arrangement.End
                         ) {
                             Text(block.text, color = MTheme.text, fontSize = 13.sp, fontFamily = FontFamily.Serif)
+                        }
+                        "table" -> {
+                            val cols = block.rows.maxOfOrNull { it.size } ?: 0
+                            Column(
+                                Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 10.dp)
+                                    .clip(RoundedCornerShape(8.dp)).background(MTheme.panel)
+                                    .border(1.dp, MTheme.border, RoundedCornerShape(8.dp))
+                            ) {
+                                    block.rows.forEachIndexed { r, row ->
+                                        Row(
+                                            Modifier.background(
+                                                if (r == 0) MTheme.panelAlt
+                                                else if (r % 2 == 0) MTheme.panel.copy(alpha = 0.55f)
+                                                else Color.Transparent
+                                            )
+                                        ) {
+                                            for (c in 0 until cols) {
+                                                val cell = row.getOrNull(c) ?: ""
+                                                Box(
+                                                    Modifier.width(146.dp).border(0.5.dp, MTheme.border)
+                                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text(
+                                                        cell.ifEmpty { " " }, color = MTheme.text, fontSize = 11.sp,
+                                                        fontWeight = if (r == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                                        fontFamily = FontFamily.Serif, lineHeight = 18.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                         }
                         else -> Text(
                             "\u3000\u3000" + block.text, color = MTheme.text, fontSize = 13.5.sp,

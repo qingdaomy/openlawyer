@@ -41,6 +41,14 @@ struct RootView: View {
         .sheet(item: $app.runRecipe) { recipe in
             RunRecipeSheet(recipe: recipe)
         }
+        .alert("无法查看原文", isPresented: Binding(
+            get: { app.articleNotice != nil },
+            set: { if !$0 { app.articleNotice = nil } }
+        )) {
+            Button("知道了", role: .cancel) { app.articleNotice = nil }
+        } message: {
+            Text(app.articleNotice ?? "")
+        }
     }
 }
 

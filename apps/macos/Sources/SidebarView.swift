@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import OpenLawyerCore
 
 struct SidebarView: View {
@@ -36,14 +37,12 @@ struct SidebarView: View {
 
     private var brand: some View {
         HStack(spacing: 9) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Theme.accent.opacity(0.16))
-                .overlay(
-                    Image(systemName: "scale.3d")
-                        .scaledFont(size: 15, weight: .semibold)
-                        .foregroundStyle(Theme.accent)
-                )
-                .frame(width: 30, height: 30)
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: 32, height: 32)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("OpenLawyer")

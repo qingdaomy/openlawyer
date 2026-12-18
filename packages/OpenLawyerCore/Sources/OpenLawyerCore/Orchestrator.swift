@@ -27,6 +27,8 @@ public final class Orchestrator {
     private let llm = LLMClient()
     /// 对话中按需调用中国裁判文书网检索（由宿主 App 注入，使用律师本人登录会话）。
     public var caseSearchHandler: ((CaseSearchRequest) async -> CaseSearchResponse)?
+    /// 检索过程状态回调，用于在对话界面显示当前正在进行的步骤。
+    public var caseSearchProgressHandler: ((String?) -> Void)?
 
     private struct CaseSearchRun {
         let text: String
@@ -52,6 +54,148 @@ public final class Orchestrator {
         return parts.isEmpty ? "高级检索" : parts.joined(separator: " · ")
     }
 
+    private func derivedRequest(
+        from r: CaseSearchRequest,
+        clearQuery: Bool = false,
+        clearDate: Bool = false,
+        clearRegion: Bool = false
+    ) -> CaseSearchRequest? {
+        let query = clearQuery ? "" : r.query
+        let dateFrom = clearDate ? nil : r.dateFrom
+        let dateTo = clearDate ? nil : r.dateTo
+        let province = clearRegion ? nil : r.province
+        let city = clearRegion ? nil : r.city
+        let region = clearRegion ? nil : r.region
+        let courtName = clearRegion ? nil : r.courtName
+        let courtLevel = clearRegion ? nil : r.courtLevel
+        let changed = query != r.query || dateFrom != r.dateFrom || dateTo != r.dateTo
+            || province != r.province || city != r.city || region != r.region
+            || courtName != r.courtName || courtLevel != r.courtLevel
+        guard changed else { return nil }
+        let request = CaseSearchRequest(
+            query: query,
+            limit: r.limit,
+            keywordScope: r.keywordScope,
+            cause: r.cause,
+            caseName: r.caseName,
+            caseNo: r.caseNo,
+            courtName: courtName,
+            province: province,
+            city: city,
+            region: region,
+            courtLevel: courtLevel,
+            caseType: r.caseType,
+            procedureType: r.procedureType,
+            documentType: r.documentType,
+            dateFrom: dateFrom,
+            dateTo: dateTo,
+            caseLevel: r.caseLevel,
+            publicType: r.publicType,
+            judge: r.judge,
+            party: r.party,
+            lawFirm: r.lawFirm,
+            lawyer: r.lawyer,
+            legalBasis: r.legalBasis
+        )
+        let hasAny = !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || [request.cause, request.caseName, request.caseNo, request.courtName,
+                request.province, request.city, request.region, request.party,
+                request.lawyer, request.lawFirm, request.legalBasis, request.judge]
+                .compactMap({ $0 }).contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        return hasAny ? request : nil
+    }
+
+    private func executeWithAutoBroadening(
+        _ request: CaseSearchRequest,
+        handler: (CaseSearchRequest) async -> CaseSearchResponse,
+        remainingFallbacks: inout Int
+    ) async -> (items: [CaseSearchItem], extraQueries: [String], context: String) {
+        let original = await handler(request)
+        var contextParts: [String] = []
+        contextParts.append("""
+        原始检索条件：\(describeSearch(request))
+        原始检索结果：
+        \(original.promptContext(limit: request.limit ?? 10))
+        """)
+        guard original.ok, !original.needLogin, original.items.isEmpty else {
+            return (original.items, [], contextParts.joined(separator: "\n\n"))
+        }
+
+        var current = request
+        var attempts: [(reason: String, request: CaseSearchRequest)] = []
+        if let next = derivedRequest(from: current, clearQuery: true) {
+            current = next
+            attempts.append(("去掉全文关键词，仅保留案由/地区/时间", next))
+        }
+        if let next = derivedRequest(from: current, clearDate: true) {
+            current = next
+            attempts.append(("放宽裁判日期范围", next))
+        }
+        if let next = derivedRequest(from: current, clearRegion: true) {
+            current = next
+            attempts.append(("放宽地域至全国", next))
+        }
+
+        var extraQueries: [String] = []
+        var collected: [CaseSearchItem] = []
+        var notes: [String] = []
+        for attempt in attempts {
+            guard remainingFallbacks > 0 else { break }
+            remainingFallbacks -= 1
+            extraQueries.append(describeSearch(attempt.request))
+            caseSearchProgressHandler?("原条件 0 条，正在自动放宽条件重试（\(attempt.reason)）：\(describeSearch(attempt.request))")
+            let result = await handler(attempt.request)
+            if result.needLogin {
+                notes.append("放宽尝试（\(attempt.reason)）需要重新登录")
+                contextParts.append("自动放宽尝试（\(attempt.reason)）→ 需要重新登录，已停止放宽。")
+                break
+            }
+            guard result.ok else {
+                notes.append("放宽尝试（\(attempt.reason)）失败：\(result.message)")
+                contextParts.append("自动放宽尝试（\(attempt.reason)）→ 检索失败：\(result.message)")
+                continue
+            }
+            if !result.items.isEmpty {
+                collected = result.items
+                notes.append("原条件 0 条；自动放宽（\(attempt.reason)）后检索到 \(result.count) 篇")
+                contextParts.append("""
+                自动放宽后的检索条件：\(describeSearch(attempt.request))
+                放宽原因：\(attempt.reason)
+                放宽后结果：
+                \(result.promptContext(limit: attempt.request.limit ?? 10))
+                """)
+                break
+            } else {
+                notes.append("放宽尝试（\(attempt.reason)）仍为 0 条")
+                contextParts.append("自动放宽尝试（\(attempt.reason)）→ \(describeSearch(attempt.request)) → 仍为 0 条。")
+            }
+        }
+        if collected.isEmpty, !notes.isEmpty {
+            contextParts.append("""
+            已自动尝试放宽条件：
+            \(notes.joined(separator: "\n"))
+            放宽后仍为 0 条。注意：0 条只表示中国裁判文书网公开上网文书未命中，不能据此断言现实中不存在此类案例。
+            """)
+        } else if !collected.isEmpty {
+            contextParts.append("说明：" + notes.joined(separator: "；") + "。")
+        }
+        return (collected, extraQueries, contextParts.joined(separator: "\n\n"))
+    }
+
+    private func stripCaseURLs(from text: String) -> String {
+        var result = text
+        for pattern in [
+            "原文链接?[:：]?\\s*https?://\\S+",
+            "https?://wenshu\\.court\\.gov\\.cn/\\S+",
+            "https?://[^\\s\\)\\]）]+"
+        ] {
+            result = result.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+        }
+        result = result.replacingOccurrences(of: "[ \\t]+\\n", with: "\n", options: .regularExpression)
+        result = result.replacingOccurrences(of: "\\n{3,}", with: "\n\n", options: .regularExpression)
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// 对话 -> 模型识别检索目的 -> 调用裁判文书网 -> 结果回传模型 -> 模型总结 -> 返回律师。
     /// 支持模型在一轮回复中提出多组检索（如正面/反面、多个地区），最多执行 3 组检索。
     private func completeWithCaseSearch(
@@ -64,11 +208,13 @@ public final class Orchestrator {
     ) async throws -> CaseSearchRun {
         let maxSearches = 3
         var totalSearches = 0
+        var autoFallbackBudget = 4
         var used = false
         var items: [CaseSearchItem] = []
         var seen = Set<String>()
         var queries: [String] = []
         var contextNotes: [String] = []
+        defer { caseSearchProgressHandler?(nil) }
 
         while true {
             let allowTool = totalSearches < maxSearches
@@ -121,15 +267,19 @@ public final class Orchestrator {
                 totalSearches += 1
                 let label = describeSearch(request)
                 queries.append(label)
-                let result = await handler(request)
-                for item in result.items where seen.insert(item.id).inserted {
+                caseSearchProgressHandler?("第 \(index + 1) 组检索：正在中国裁判文书网检索 \(label)")
+                let execution = await executeWithAutoBroadening(
+                    request,
+                    handler: handler,
+                    remainingFallbacks: &autoFallbackBudget
+                )
+                queries.append(contentsOf: execution.extraQueries)
+                for item in execution.items where seen.insert(item.id).inserted {
                     items.append(item)
                 }
                 roundBlocks.append("""
                 第 \(index + 1) 组检索
-                检索条件：\(label)
-                检索结果：
-                \(result.promptContext(limit: request.limit ?? 10))
+                \(execution.context)
                 """)
             }
             contextNotes.append("""
@@ -140,8 +290,9 @@ public final class Orchestrator {
             1. 只能依据实际返回的文书信息分析，标明案号、法院、裁判日期；
             2. 不得编造未返回的案号、当事人、案例或裁判观点；
             3. 裁判理由摘要不足时明确标注“需打开原文核对”，提示可在 OpenLawyer 中打开原文；
-            4. 检索结果为 0 条或需要登录时如实说明，不要用记忆补充案例；
-            5. 若确有必要补充检索（例如未命中、需要扩大范围或排查相反判例），可继续输出 CASE_SEARCH；否则直接回答，答案面向律师，不要提“大模型/提示词”。
+            4. 检索结果为 0 条时先看是否已自动放宽；只有原条件与放宽条件都 0 条才如实说明，不要用记忆补充案例；
+            5. 界面会在你的回答下方展示可点击的文书标题列表，律师可勾选后交小文二次分析。你的回答只做分析与总结，**不要输出原文链接/URL，也不要逐条重复完整文书清单**；引用具体案例只写案号、法院、裁判日期。
+            6. 若确有必要补充检索（例如未命中、需要扩大范围或排查相反判例），可继续输出 CASE_SEARCH；否则直接回答，答案面向律师，不要提“大模型/提示词”。
             """)
         }
     }
@@ -280,9 +431,11 @@ public final class Orchestrator {
                     temperature: 0.4
                 )
                 let assistant = (run.used ? (documentAssistant ?? preferred) : preferred)
+                let cleaned = run.used ? stripCaseURLs(from: run.text) : run.text
+                let finalText = cleaned.isEmpty ? run.text : cleaned
                 return OrchestratorReply(
                     assistant: assistant,
-                    text: finalizeReply(run.text, for: assistant, lawyerName: settings.lawyerName),
+                    text: finalizeReply(finalText, for: assistant, lawyerName: settings.lawyerName),
                     caseSearchUsed: run.used,
                     caseSearchItems: run.items,
                     caseSearchQueries: run.queries
@@ -321,9 +474,10 @@ public final class Orchestrator {
             let replyText = parsed.reply.isEmpty
                 ? "我没太确定，能再具体说一下需求吗？"
                 : parsed.reply
+            let cleanedText = run.used ? stripCaseURLs(from: replyText) : replyText
             return OrchestratorReply(
                 assistant: assistant,
-                text: finalizeReply(replyText, for: assistant, lawyerName: settings.lawyerName),
+                text: finalizeReply(cleanedText.isEmpty ? replyText : cleanedText, for: assistant, lawyerName: settings.lawyerName),
                 caseSearchUsed: run.used,
                 caseSearchItems: run.items,
                 caseSearchQueries: run.queries

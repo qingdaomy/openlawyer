@@ -2,13 +2,13 @@ import SwiftUI
 import AppKit
 import OpenLawyerCore
 
-private struct CaseArticleSheetData: Identifiable {
+struct CaseArticleSheetData: Identifiable {
     let id = UUID()
     let title: String
     let text: String
 }
 
-private struct CaseArticleSheet: View {
+struct CaseArticleSheet: View {
     let title: String
     let text: String
     @Environment(\.dismiss) private var dismiss
@@ -92,7 +92,48 @@ private struct CaseArticleSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 10)
+        case .table(let rows):
+            CaseArticleTableView(rows: rows)
         }
+    }
+}
+
+struct CaseArticleTableView: View {
+    let rows: [[String]]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: true) {
+            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                            Text(cell.isEmpty ? " " : cell)
+                                .scaledFont(size: 11.5, weight: rowIndex == 0 ? .semibold : .regular, design: .serif)
+                                .foregroundStyle(Theme.text)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(minWidth: 86, maxWidth: 220, alignment: .leading)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 7)
+                                .background(
+                                    rowIndex == 0
+                                        ? Theme.panelAlt
+                                        : (rowIndex % 2 == 0 ? Theme.panel.opacity(0.55) : Color.clear)
+                                )
+                                .overlay(Rectangle().stroke(Theme.border, lineWidth: 0.5))
+                        }
+                    }
+                }
+            }
+            .background(Theme.panel)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Theme.border, lineWidth: 1)
+            )
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 10)
     }
 }
 
@@ -131,6 +172,16 @@ struct CaseSearchPanel: View {
     @State private var legalBasis = ""
     @State private var articleLoadingID: String?
     @State private var articleSheet: CaseArticleSheetData?
+    @State private var searchStartedAt: Date?
+    @State private var activeSearchLabel = ""
+
+    private let loadingStages = [
+        "打开你已登录的浏览器会话",
+        "清空旧条件并提交高级检索",
+        "等待裁判文书网返回结果",
+        "解析结果并翻页收集文书",
+        "整理检索结果并核对命中数量"
+    ]
 
     private let scopes = ["全文", "首部", "当事人段", "诉讼记录", "事实", "理由", "判决结果", "尾部", "其他"]
     private let courtLevels: [(String, String)] = [("", "全部"), ("1", "最高人民法院"), ("2", "高级法院"), ("3", "中级法院"), ("4", "基层法院")]
@@ -220,14 +271,7 @@ struct CaseSearchPanel: View {
             }
 
             if loading {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text("正在通过你的中国裁判文书网登录会话检索…")
-                        .scaledFont(size: 11.5)
-                        .foregroundStyle(Theme.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .panel(padding: 16)
+                loadingCard
             }
 
             if !message.isEmpty && (needLogin || !searched || (!loading && results.isEmpty)) {
@@ -296,6 +340,80 @@ struct CaseSearchPanel: View {
         }
         .sheet(item: $articleSheet) { data in
             CaseArticleSheet(title: data.title, text: data.text)
+        }
+    }
+
+    private var loadingCard: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let start = searchStartedAt ?? context.date
+            let elapsed = max(0, context.date.timeIntervalSince(start))
+            let total: TimeInterval = 45
+            let remaining = max(0, 45 - Int(elapsed))
+            let stage = loadingStageIndex(elapsed)
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(alignment: .top, spacing: 10) {
+                    ZStack {
+                        Circle().fill(Theme.amber.opacity(0.14))
+                        Image(systemName: "building.columns.fill")
+                            .scaledFont(size: 12, weight: .semibold)
+                            .foregroundStyle(Theme.amber)
+                    }
+                    .frame(width: 30, height: 30)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("正在检索中国裁判文书网")
+                            .scaledFont(size: 13, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                        Text(activeSearchLabel.isEmpty ? "正在准备检索条件…" : "检索条件：\(activeSearchLabel)")
+                            .scaledFont(size: 10.5)
+                            .foregroundStyle(Theme.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 8)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(remaining > 0 ? "预计剩余" : "即将完成")
+                            .scaledMono(8.5)
+                            .foregroundStyle(Theme.muted)
+                        Text(remaining > 0 ? "\(remaining) 秒" : "请稍候")
+                            .scaledFont(size: 17, weight: .semibold, design: .rounded)
+                            .foregroundStyle(remaining > 0 ? Theme.amber : Theme.accent)
+                            .monospacedDigit()
+                    }
+                }
+
+                ProgressView(value: min(elapsed, total), total: total)
+                    .tint(Theme.amber)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(Array(loadingStages.enumerated()), id: \.offset) { index, title in
+                        HStack(spacing: 7) {
+                            Image(systemName: index < stage ? "checkmark.circle.fill" : (index == stage ? "arrow.right.circle.fill" : "circle"))
+                                .scaledFont(size: 10, weight: .medium)
+                                .foregroundStyle(index < stage ? Theme.green : (index == stage ? Theme.amber : Theme.muted.opacity(0.5)))
+                            Text(title)
+                                .scaledFont(size: 10.5, weight: index == stage ? .semibold : .regular)
+                                .foregroundStyle(index == stage ? Theme.text : (index < stage ? Theme.secondary : Theme.muted))
+                        }
+                    }
+                }
+
+                Text(remaining > 0
+                     ? "当前正在：\(loadingStages[stage]) · 最多等待约 45 秒"
+                     : "已超过预计时间，正在收尾并读取结果…")
+                    .scaledMono(9)
+                    .foregroundStyle(Theme.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .panel(padding: 16)
+        }
+    }
+
+    private func loadingStageIndex(_ elapsed: TimeInterval) -> Int {
+        switch elapsed {
+        case ..<2: return 0
+        case ..<6: return 1
+        case ..<14: return 2
+        case ..<28: return 3
+        default: return 4
         }
     }
 
@@ -485,6 +603,8 @@ struct CaseSearchPanel: View {
                 articleLoadingID = nil
                 if response.ok {
                     articleSheet = CaseArticleSheetData(title: item.title, text: response.text)
+                } else if response.restricted == true || response.message.contains("不公开") {
+                    app.articleNotice = response.message.isEmpty ? "该文书属于依法不公开内容，中国裁判文书网不提供原文查看。" : response.message
                 } else {
                     app.showToast(response.message.isEmpty ? "原文加载失败" : response.message)
                 }
@@ -545,7 +665,6 @@ struct CaseSearchPanel: View {
         guard !loading else { return }
         applySmartConditionsIfNeeded()
         guard hasAnyFilter else { return }
-        loading = true
         searched = true
         needLogin = false
         message = ""
@@ -576,10 +695,14 @@ struct CaseSearchPanel: View {
             legalBasis: legalBasis.trimmingCharacters(in: .whitespacesAndNewlines)
         )
         let displayQuery = describeSearch(request)
+        activeSearchLabel = displayQuery
+        searchStartedAt = Date()
+        loading = true
         Task {
             let response = await app.searchCasesOnline(request)
             await MainActor.run {
                 loading = false
+                searchStartedAt = nil
                 searchedQuery = displayQuery
                 results = response.items
                 totalCount = response.count

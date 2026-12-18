@@ -85,15 +85,17 @@ public struct CaseArticleResponse: Codable, Sendable {
     public let ok: Bool
     public let text: String
     public let message: String
-    public init(ok: Bool, text: String = "", message: String = "") {
+    public let restricted: Bool?
+    public init(ok: Bool, text: String = "", message: String = "", restricted: Bool? = nil) {
         self.ok = ok
         self.text = text
         self.message = message
+        self.restricted = restricted
     }
 }
 
 public struct CaseArticleBlock: Identifiable, Sendable {
-    public enum Kind: Sendable { case court, title, caseNo, paragraph, signature, date }
+    public enum Kind: Sendable, Equatable { case court, title, caseNo, paragraph, signature, date, table([[String]]) }
     public let id: String
     public let kind: Kind
     public let text: String
@@ -110,18 +112,56 @@ public enum CaseArticleFormatter {
         let titleSuffixes = ["判决书", "裁定书", "调解书", "决定书", "通知书", "支付令", "令"]
         let signaturePrefixes = ["审判长", "审判员", "代理审判员", "人民陪审员", "书记员", "法官助理", "执行员", "法官"]
         var result: [CaseArticleBlock] = []
-        for (index, rawLine) in lines.enumerated() {
+        var index = 0
+        var blockIndex = 0
+        while index < lines.count {
+            let rawLine = lines[index]
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line == "[[TABLE]]" {
+                index += 1
+                var rows: [[String]] = []
+                while index < lines.count {
+                    let rowLine = lines[index].trimmingCharacters(in: .whitespacesAndNewlines)
+                    if rowLine == "[[/TABLE]]" {
+                        index += 1
+                        break
+                    }
+                    if rowLine.hasPrefix("|") {
+                        let content = rowLine.trimmingCharacters(in: CharacterSet(charactersIn: "| "))
+                        let cells = content.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+                        if cells.contains(where: { !$0.isEmpty }) {
+                            rows.append(cells)
+                        }
+                    }
+                    index += 1
+                }
+                if let columns = rows.map(\.count).max(), columns > 0, !rows.isEmpty {
+                    let normalized = rows.map { row -> [String] in
+                        var copy = row
+                        while copy.count < columns { copy.append("") }
+                        return copy
+                    }
+                    result.append(CaseArticleBlock(id: "\(blockIndex)-table", kind: .table(normalized), text: ""))
+                    blockIndex += 1
+                }
+                continue
+            }
+            index += 1
             guard !line.isEmpty else { continue }
             let compact = line.replacingOccurrences(of: " ", with: "")
                 .replacingOccurrences(of: "\u{3000}", with: "")
             let kind: CaseArticleBlock.Kind
             if let first = result.first {
+                let firstIsCourtOrTitle: Bool = {
+                    if case .court = first.kind { return true }
+                    if case .title = first.kind { return true }
+                    return false
+                }()
                 if compact.count <= 18, titleSuffixes.contains(where: { compact.hasSuffix($0) }),
                    !signaturePrefixes.contains(where: { compact.hasPrefix($0) }) {
                     kind = .title
                 } else if compact.count <= 24, courtSuffixes.contains(where: { compact.hasSuffix($0) }),
-                          first.kind == .court || first.kind == .title {
+                          firstIsCourtOrTitle {
                     kind = .court
                 } else if compact.count <= 24, courtSuffixes.contains(where: { compact.hasSuffix($0) }) {
                     kind = .court
@@ -143,7 +183,8 @@ public enum CaseArticleFormatter {
             } else {
                 kind = .paragraph
             }
-            result.append(CaseArticleBlock(id: "\(index)-\(kind)", kind: kind, text: line))
+            result.append(CaseArticleBlock(id: "\(blockIndex)-\(kind)", kind: kind, text: line))
+            blockIndex += 1
         }
         return result
     }
@@ -223,9 +264,9 @@ public struct CaseSearchResponse: Codable, Sendable {
         self.query = query
     }
 
-    public func formattedReply() -> String {
+    public func formattedReply(includeItems: Bool = true) -> String {
         if needLogin {
-            return "需要通过你本人的中国裁判文书网登录会话检索。\n\(message)\n\n请在打开的 Edge 浏览器窗口中完成登录/人工验证，然后重新发送检索请求。"
+            return "需要通过你本人的中国裁判文书网登录会话检索。\n\(message)\n\n请在打开的浏览器窗口中完成登录/人工验证，然后重新发送检索请求。"
         }
         if !ok {
             return "案例检索未完成：\(message.isEmpty ? "未知错误" : message)"
@@ -234,19 +275,19 @@ public struct CaseSearchResponse: Codable, Sendable {
             let q = (query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return "在中国裁判文书网未检索到\(q.isEmpty ? "" : "「\(q)」相关")文书。可以换关键词、缩小或扩大案由后重试。"
         }
-        var lines: [String] = ["已从中国裁判文书网检索到 \(count) 篇文书（展示前 \(items.count) 篇）："]
+        let header = "已从中国裁判文书网检索到 \(count) 篇文书（展示前 \(items.count) 篇）。点击标题可在 OpenLawyer 中查看原文，勾选后可交给小文分析。"
+        guard includeItems else { return header }
+        var lines: [String] = [header]
         for (index, item) in items.enumerated() {
             var detail: [String] = []
-            if !item.caseNo.isEmpty { detail.append("案号：\(item.caseNo)") }
-            if !item.court.isEmpty { detail.append("法院：\(item.court)") }
-            if !item.judgmentDate.isEmpty { detail.append("日期：\(item.judgmentDate)") }
-            if !item.procedure.isEmpty { detail.append("程序：\(item.procedure)") }
-            if !item.reason.isEmpty { detail.append("裁判理由：\(item.reason.prefix(140))") }
-            if !item.url.isEmpty { detail.append("原文：\(item.url)") }
-            lines.append("\(index + 1). \(item.title)\n" + detail.map { "   \($0)" }.joined(separator: "\n"))
+            if !item.caseNo.isEmpty { detail.append(item.caseNo) }
+            if !item.court.isEmpty { detail.append(item.court) }
+            if !item.judgmentDate.isEmpty { detail.append(item.judgmentDate) }
+            if !item.procedure.isEmpty { detail.append(item.procedure) }
+            lines.append("\(index + 1). \(item.title)" + (detail.isEmpty ? "" : "（\(detail.joined(separator: " · "))）"))
         }
         lines.append("以上结果来自你本人登录的中国裁判文书网浏览器会话，正式引用前请打开原文核对。")
-        return lines.joined(separator: "\n\n")
+        return lines.joined(separator: "\n")
     }
 
     /// 提供给模型二次作答使用的检索结果摘要，只包含实际返回的文书字段。
@@ -334,7 +375,8 @@ public enum CaseSearchPrompt {
         1. 按争议焦点归组，说明哪些法院/判决支持我的观点，哪些持保留或相反态度；
         2. 指出每份文书可支持的具体裁判观点与关键事实差异，附案号、法院、日期；
         3. 仅依据下方给出的检索结果，不得编造未出现的案号、当事人、法条或裁判结论；
-        4. 如果摘要信息不足以支持结论，明确标注"需打开原文核对"，不要猜测。
+        4. 如果摘要信息不足以支持结论，明确标注"需打开原文核对"，不要猜测；
+        5. 必须使用规范、美观的 Markdown 排版：使用 ## 一级标题、### 二级标题、要点列表、**加粗重点**，并在适当位置使用 Markdown 表格（如：案号 | 法院 | 裁判日期 | 裁判观点摘要 | 与检索目的的关联）。不要输出原文 URL 或长串链接。
 
         \(caseText)
         """
@@ -409,18 +451,24 @@ public enum CaseSearchTool {
 
     二、如何抽取检索条件
     - cause：规范案由或罪名全称（如“招摇撞骗罪”“民间借贷纠纷”）；不确定罪名时用最接近的规范罪名，不要生造。
-    - query：只从案情/材料提炼客观事实关键词（2-4个短词，用空格分隔，总长尽量不超过30字），例如“冒充 国企 高管 骗取 女性”。严禁把整句口语、提问、指令、语气词、罪名/案由、地域、时间、文书类型写进 query；不要把“帮我查一下、有没有类似、告诉我、这种情况、判决案例、裁判文书网、山东省、近两年、怎么判”等放进检索词——它们分别放到 cause/province/dateFrom 等字段或被丢弃。如果除罪名、地域、时间外没有明确事实关键词，query 必须为空字符串。
-      正确示例：用户问“告诉我招摇撞骗罪…冒充国企高管骗色…山东省近两年的判决…有没有类似案例”，应输出 {"query":"冒充 国企 高管 骗取 女性","cause":"招摇撞骗罪","province":"山东省","dateFrom":"…","dateTo":"…","caseType":"02"}；错误示例：{"query":"告诉我招摇撞骗罪有没有类似他的情况的判决案例山东省近两年"}。
+    - query：只从案情/材料提炼客观事实关键词，不能把整句口语、提问、指令、语气词、罪名/案由、地域、时间、文书类型写进 query。**query 最多 2 个核心短词**（用空格分隔），严禁把 4-5 个事实词做全文 AND 检索（例如“冒充 国企 高管 骗取 女性”在裁判文书网很可能直接 0 条，因为判决书不会同时出现这些概括词）。如果除罪名、地域、时间外没有明确且必要的事实关键词，query 必须为空字符串。
+      正确示例：用户问“告诉我招摇撞骗罪…冒充国企高管骗色…山东省近两年的判决…有没有类似案例”，第一组应输出宽条件 {"query":"","cause":"招摇撞骗罪","province":"山东省","dateFrom":"…","dateTo":"…","caseType":"02"}（query 留空）；只有需要按事实特征缩小时，第二组最多用 2 个短词，如 {"query":"冒充 国企","cause":"招摇撞骗罪","province":"山东省"}。错误示例：{"query":"冒充 国企 高管 骗取 女性"}。
       不要把当事人真实姓名、身份证号、手机号、住址等敏感身份信息写进检索词。
     - 地域：用户说某省填 province（如“山东省”），说某市填 city（如“青岛市”“威海市”），明确法院填 courtName；用户没说地域就不要擅自限定地域（可全国检索或在回答中说明）。
     - 时间：以当前日期为准，“近两年”=今天往前推两年到今天；“今年/去年/YYYY年”转成 dateFrom/dateTo。用户没说时间就不要擅自限缩。
     - 类型：刑事案件一般 caseType=02，民事=03，行政=04；用户说“判决”可填 documentType=01，说“裁定”填 02，只说案例/裁判文书可省略。要找裁判说理可设 keywordScope=理由，一般情况用全文。
-    - 多组检索：需要同时看支持与不利判例、比较不同地区/罪名时，可一次输出多行 CASE_SEARCH（最多3组，每个条件单独一行），系统会依次执行并把结果一并返回。
+    - 检索策略（必须遵守，先宽后窄）：
+      1. 第一组先用宽条件：cause + province/city + dateFrom/dateTo，**query 留空**，先建立该类案件在当地公开文书的基数；
+      2. 查看第一组结果的“共检索到 N 篇”：若 N>0，再视需要用 1-2 个核心词缩小；若 N=0，优先放宽时间（去掉 dateFrom/dateTo），再放宽地域（去掉 province/city），不要直接断言没有此类案例；
+      3. 第二组最多 1-2 个核心关键词，不要使用 3 个以上全文词做 AND；可改用更可能的裁判文书用语（如“冒充 公安”“冒充 领导”“冒充 军人”“伪造 国家机关证件”“伪造 公司印章”等），或排查罪名是否准确；
+      4. 一轮最多输出 2 组 CASE_SEARCH（不要一次发 3 组以上）；系统在 0 条时也会自动放宽重试，但你的条件设计应尽量宽窄结合。
+    - 用户说“山东近两年裁判口径”：即便近两年 0 条，也要主动放宽到全部年份看山东是否有该类案例，并在回答中明确区分“近两年公开上网文书 0 条”和“放宽时间后共 N 篇、最近一份是哪年”，不要只说无法提供。
 
     三、检索结果如何使用
     - 只能依据系统返回的真实文书作答，标明案号、法院、裁判日期；不得凭记忆编造任何案号、当事人、案例或裁判观点。
     - 区分“共检索到 N 篇”和“本次展示的文书”；摘要不足时明确写“需打开原文核对”，提示可在 OpenLawyer 中查看原文。
-    - 如果检索结果为0条或需要登录：如实说明，可调整关键词/扩大地域或时间后重试（仍受最多3组限制）；不要用想象案例补足。
+    - 如果系统回传中提示“自动放宽后检索到 N 篇”，必须把原条件 0 条与放宽条件后的真实结果都讲清楚：0 条是关键词/时间/地域过窄，不代表不存在；引用放宽后的案例时注明其案号、法院、裁判日期和放宽后的范围。
+    - 只有原始条件及自动放宽后的条件都 0 条时，才能如实说明公开上网文书未命中；仍需说明 0 条不等于现实中不存在，不要用想象案例补足。
     - 第一轮只输出 CASE_SEARCH，系统会自动查询并回传结果；拿到结果后再综合回答。回答面向律师，不得提“大模型/提示词/工具调用”。
     """
 

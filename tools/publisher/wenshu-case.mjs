@@ -379,13 +379,72 @@ async function main() {
         await detailPage.close().catch(() => {});
         return;
       }
+      // 检测该文书是否属于依法不公开/已下架内容。
+      const detectRestricted = () => detailPage.evaluate(() => {
+        const body = document.body?.innerText || '';
+        const pox = document.querySelector('.PDF_pox')?.innerText || '';
+        if (/不公开理由/.test(pox)) return true;
+        if (/该文书.*不公开|该文书.*不予公开|文书已下架|文书已撤回|该文书不存在|您访问的页面不存在|页面不存在/.test(body)) return true;
+        // 只有“不公开理由”标题、没有正文的情况
+        if (/不公开理由/.test(body.slice(0, 3000)) && pox.trim().length < 80) return true;
+        return false;
+      }).catch(() => false);
+
       // 只取裁判文书正文容器（.PDF_pox / .qwContent），去掉网站导航、案由/案号元信息、公告等非原文内容。
+      // 表格结构会转换为 [[TABLE]] 标记保留，前端按表格渲染。
       const extractArticle = () => detailPage.evaluate(() => {
+        const cleanLine = (s) => String(s || '').replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').trim();
         const clean = (root) => {
           if (!root) return '';
           const clone = root.cloneNode(true);
-          clone.querySelectorAll('script,style,noscript,.PDF_gg,.detail_guanlian,.yjjyPop,.yjjyPop4,#dfay01,#dfah01,.dftable,.PDF_cut').forEach((el) => el.remove());
-          return (clone.innerText || clone.textContent || '');
+          clone.querySelectorAll('script,style,noscript,.PDF_gg,.detail_guanlian,.yjjyPop,.yjjyPop4,#dfay01,#dfah01,.dftable,.PDF_cut,#aydiv,#ahdiv,#wenshuid').forEach((el) => el.remove());
+          const chunks = [];
+          const walk = (node) => {
+            if (!node) return;
+            if (node.nodeType === 3) {
+              const value = node.nodeValue || '';
+              if (value) chunks.push(value);
+              return;
+            }
+            if (node.nodeType !== 1) return;
+            const tag = node.tagName.toLowerCase();
+            if (['script', 'style', 'noscript', 'iframe'].includes(tag)) return;
+            if (tag === 'table') {
+              const rows = [];
+              for (const tr of Array.from(node.querySelectorAll('tr'))) {
+                const cells = Array.from(tr.querySelectorAll('th,td'))
+                  .map((td) => cleanLine(td.innerText || td.textContent || '').replace(/\|/g, '／'));
+                if (cells.some((cell) => cell.length > 0)) rows.push(cells);
+              }
+              if (rows.length) {
+                const cols = Math.max(...rows.map((r) => r.length));
+                const normalized = rows.map((r) => {
+                  const copy = r.slice();
+                  while (copy.length < cols) copy.push('');
+                  return copy;
+                });
+                chunks.push('\n[[TABLE]]\n' + normalized.map((r) => '| ' + r.join(' | ') + ' |').join('\n') + '\n[[/TABLE]]\n');
+              }
+              return;
+            }
+            if (tag === 'br') {
+              chunks.push('\n');
+              return;
+            }
+            const isBlock = ['p', 'div', 'section', 'article', 'h1', 'h2', 'h3', 'h4', 'li', 'ul', 'ol', 'tr'].includes(tag);
+            if (isBlock) chunks.push('\n');
+            node.childNodes.forEach(walk);
+            if (isBlock) chunks.push('\n');
+          };
+          walk(clone);
+          const raw = chunks.join('');
+          const lines = raw.split('\n').map((line) => cleanLine(line));
+          const kept = [];
+          for (const line of lines) {
+            if (line === '' && kept.length && kept[kept.length - 1] === '') continue;
+            kept.push(line);
+          }
+          return kept.join('\n').trim();
         };
         const selectors = ['.PDF_pox', '.qwContent', '#fullText', '.PDF_box .PDF_pox'];
         for (const sel of selectors) {
@@ -397,12 +456,21 @@ async function main() {
         return '';
       }).catch(() => '');
       let rawText = '';
+      let restricted = false;
       for (let i = 0; i < 24; i++) {
+        restricted = await detectRestricted();
+        if (restricted) break;
         rawText = await extractArticle();
         if (rawText && rawText.trim().length > 60) break;
         await sleep(500);
       }
-      if (!rawText || !rawText.trim()) {
+      if (restricted) {
+        print({
+          ok: false,
+          restricted: true,
+          message: '该文书属于依法不公开内容，中国裁判文书网不提供原文查看。',
+        });
+      } else if (!rawText || !rawText.trim()) {
         print({ ok: false, message: '原文内容为空，请稍后重试或确认登录状态有效' });
       } else {
         const cleaned = rawText

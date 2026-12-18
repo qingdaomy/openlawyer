@@ -30,6 +30,26 @@ final class CaseSearchTests: XCTestCase {
         XCTAssertNotNil(parsed?.dateTo)
     }
 
+    func testFormattedReplyHasTitleListWithoutLongURLs() {
+        let item = CaseSearchItem(
+            id: "1",
+            title: "某刑事判决书",
+            court: "山东省青岛市中级人民法院",
+            caseNo: "（2020）鲁02刑终1号",
+            judgmentDate: "2020-01-01",
+            procedure: "刑事二审",
+            reason: "理由",
+            url: "https://wenshu.court.gov.cn/very/long/url"
+        )
+        let response = CaseSearchResponse(ok: true, count: 1, items: [item], message: "ok")
+        let full = response.formattedReply()
+        XCTAssertTrue(full.contains("某刑事判决书"))
+        XCTAssertFalse(full.contains("https://"))
+        let compact = response.formattedReply(includeItems: false)
+        XCTAssertFalse(compact.contains("某刑事判决书"))
+        XCTAssertTrue(compact.contains("1 篇"))
+    }
+
     func testParsesMultipleToolDirectives() {
         let raw = """
         CASE_SEARCH: {"query":"冒充 国企 高管 骗取 女性","cause":"招摇撞骗罪","province":"山东省","dateFrom":"2024-12-18","dateTo":"2026-12-18","caseType":"02","documentType":"01","limit":10}

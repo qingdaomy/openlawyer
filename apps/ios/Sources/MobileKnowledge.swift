@@ -222,6 +222,31 @@ private struct MobileCaseArticleSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 10)
+        case .table(let rows):
+            ScrollView(.horizontal, showsIndicators: true) {
+                Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
+                        GridRow {
+                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                                Text(cell.isEmpty ? " " : cell)
+                                    .scaledFont(size: 11, weight: rowIndex == 0 ? .semibold : .regular, design: .serif)
+                                    .foregroundStyle(MTheme.text)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(minWidth: 78, maxWidth: 190, alignment: .leading)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 6)
+                                    .background(rowIndex == 0 ? MTheme.panelAlt : (rowIndex % 2 == 0 ? MTheme.panel.opacity(0.55) : Color.clear))
+                                    .overlay(Rectangle().stroke(MTheme.border, lineWidth: 0.5))
+                            }
+                        }
+                    }
+                }
+                .background(MTheme.panel)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(MTheme.border, lineWidth: 1))
+            }
+            .padding(.vertical, 10)
         }
     }
 }

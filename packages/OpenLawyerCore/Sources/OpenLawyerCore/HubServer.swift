@@ -1004,7 +1004,8 @@ public final class HubServer {
                         text: replyText,
                         threadId: thread,
                         taskId: taskId,
-                        quickReplies: result.items.isEmpty ? ["再检索一次"] : ["分析这些案例", "提炼裁判规则", "排查不利判例", "再检索一次"]
+                        quickReplies: result.items.isEmpty ? ["再检索一次"] : ["分析这些案例", "提炼裁判规则", "排查不利判例", "再检索一次"],
+                        caseItems: result.items.isEmpty ? nil : result.items
                     )
                     try? store.appendMessage(replyMessage)
                     NotificationCenter.default.post(name: .openLawyerDataChanged, object: nil)
@@ -1029,7 +1030,8 @@ public final class HubServer {
                     text: result.text,
                     threadId: thread,
                     taskId: taskId,
-                    quickReplies: quickReplies
+                    quickReplies: quickReplies,
+                    caseItems: result.caseSearchItems.isEmpty ? nil : result.caseSearchItems
                 )
                 try? store.appendMessage(replyMessage)
                 if let contactId = body.contactId, !contactId.isEmpty {

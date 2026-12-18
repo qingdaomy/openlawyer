@@ -271,8 +271,6 @@ struct TeamManageSheet: View {
 
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
-                    .buttonStyle(GhostButtonStyle())
                 Button("保存") {
                     onSave(draft)
                     dismiss()
@@ -283,6 +281,8 @@ struct TeamManageSheet: View {
         .padding(22)
         .frame(width: 660, height: 620)
         .background(Theme.bg)
+        .interactiveDismissDisabled(true)
+        .onExitCommand { dismiss() }
     }
 }
 

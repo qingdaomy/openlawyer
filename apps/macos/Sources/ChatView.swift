@@ -13,7 +13,11 @@ struct ChatView: View {
     @State private var mentionQuery: String?
     @State private var activeSkill: AppState.ChatComposerSeed?
     @State private var showTaskHistory = false
+    @State private var showAssistantSettings = false
     @State private var taskDeleteTarget: ChatTaskSummary?
+    @State private var articleSheet: CaseArticleSheetData?
+    @State private var articleLoadingID: String?
+    @State private var selectedCaseIDsByMessage: [String: Set<String>] = [:]
     @FocusState private var inputFocused: Bool
 
     private var activeTask: ChatTaskSnapshot? {
@@ -58,6 +62,14 @@ struct ChatView: View {
         .sheet(isPresented: $showTaskHistory) {
             ChatTaskHistorySheet(threadId: app.chatThread)
                 .environmentObject(app)
+        }
+        .sheet(isPresented: $showAssistantSettings) {
+            TeamManageSheet(assistants: app.assistants) { updated in
+                app.saveTeam(updated)
+            }
+        }
+        .sheet(item: $articleSheet) { data in
+            CaseArticleSheet(title: data.title, text: data.text)
         }
         .alert("删除任务", isPresented: Binding(
             get: { taskDeleteTarget != nil },
@@ -104,6 +116,14 @@ struct ChatView: View {
             }
             .buttonStyle(GhostButtonStyle())
             .help("查看、归档或删除历史任务")
+            Button {
+                showAssistantSettings = true
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .scaledFont(size: 12, weight: .medium)
+            }
+            .buttonStyle(GhostButtonStyle())
+            .help("管理助理与改名")
             if app.chatThread != "group" {
                 Button("群聊") { app.openChat(threadId: "group") }
                     .buttonStyle(GhostButtonStyle())
@@ -181,11 +201,17 @@ struct ChatView: View {
                     }
 
                     if app.isThinking(in: app.chatThread) {
-                        HStack(spacing: 8) {
+                        HStack(alignment: .top, spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text("助理正在处理当前任务…")
-                                .scaledFont(size: 11)
-                                .foregroundStyle(Theme.secondary)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(app.caseSearchStatus ?? "助理正在处理当前任务…")
+                                    .scaledFont(size: 11.5)
+                                    .foregroundStyle(Theme.secondary)
+                                    .lineSpacing(3)
+                                if let startedAt = app.caseSearchProgressStartedAt {
+                                    CaseSearchCountdownView(startedAt: startedAt)
+                                }
+                            }
                         }
                         .padding(.leading, 4)
                     }
@@ -280,11 +306,18 @@ struct ChatView: View {
                             .foregroundStyle(Theme.accent.opacity(0.9))
                             .lineLimit(1)
                     }
-                    Text(message.text)
-                        .scaledFont(size: 12.5)
-                        .foregroundStyle(Theme.text)
-                        .lineSpacing(5)
-                        .textSelection(.enabled)
+                    Group {
+                        if MarkdownDocumentExporter.looksLikeMarkdown(message.text) {
+                            LegalMarkdownView(markdown: message.text, tint: Theme.accent)
+                        } else {
+                            Text(message.text)
+                                .scaledFont(size: 12.5)
+                                .foregroundStyle(Theme.text)
+                                .lineSpacing(5)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                         .padding(.horizontal, 13)
                         .padding(.vertical, 10)
                         .background(
@@ -311,6 +344,14 @@ struct ChatView: View {
                             } label: {
                                 Label("导出 PDF", systemImage: "doc.richtext")
                             }
+                            Button {
+                                app.exportWord(
+                                    title: assistantFor(message)?.name == "小文" ? "法律文书" : "对话记录",
+                                    body: message.text
+                                )
+                            } label: {
+                                Label("导出 Word", systemImage: "doc.text")
+                            }
                             Divider()
                             Button {
                                 archiveTask(containing: message)
@@ -326,6 +367,12 @@ struct ChatView: View {
                         .onLongPressGesture(minimumDuration: 0.65, maximumDistance: 8) {
                             archiveTask(containing: message)
                         }
+
+                    assistantActionRow(message)
+
+                    if let items = message.caseItems, !items.isEmpty {
+                        caseItemsCard(for: message, items: items)
+                    }
 
                     if let path = message.mediaPath {
                         if message.mediaKind == "image", let image = NSImage(contentsOfFile: path) {
@@ -396,6 +443,230 @@ struct ChatView: View {
                 Spacer(minLength: 60)
             }
         }
+    }
+
+    @ViewBuilder
+    private func assistantActionRow(_ message: ChatMessage) -> some View {
+        if message.text.count >= 60 || !(message.caseItems ?? []).isEmpty {
+            HStack(spacing: 8) {
+                exportActionButton("复制", symbol: "doc.on.doc", tint: Theme.secondary) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(message.text, forType: .string)
+                    app.showToast("已复制")
+                }
+                exportActionButton("导出 PDF", symbol: "doc.richtext.fill", tint: Theme.amber) {
+                    app.exportPDF(
+                        title: assistantFor(message)?.name == "小文" ? "法律文书" : "对话记录",
+                        body: message.text
+                    )
+                }
+                exportActionButton("导出 Word", symbol: "doc.text.fill", tint: Theme.accent) {
+                    app.exportWord(
+                        title: assistantFor(message)?.name == "小文" ? "法律文书" : "对话记录",
+                        body: message.text
+                    )
+                }
+                Spacer()
+            }
+            .padding(.top, 2)
+        }
+    }
+
+    private func exportActionButton(_ title: String, symbol: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .scaledFont(size: 11.5, weight: .semibold)
+                    .foregroundStyle(tint)
+                Text(title)
+                    .scaledFont(size: 11.5, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Theme.panelAlt)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(tint.opacity(0.35), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.06), radius: 3, y: 1)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func caseItemsCard(for message: ChatMessage, items: [CaseSearchItem]) -> some View {
+        let selected = selectedCaseIDsByMessage[message.id] ?? []
+        let selectedItems = items.filter { selected.contains($0.id) }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label("检索文书 \(items.count) 篇", systemImage: "building.columns")
+                    .scaledFont(size: 10.5, weight: .semibold)
+                    .foregroundStyle(Theme.secondary)
+                Spacer()
+                Button(selected.count == items.count ? "取消全选" : "全选") {
+                    if selected.count == items.count {
+                        selectedCaseIDsByMessage[message.id] = []
+                    } else {
+                        selectedCaseIDsByMessage[message.id] = Set(items.map(\.id))
+                    }
+                }
+                .buttonStyle(.plain)
+                .scaledFont(size: 10, weight: .medium)
+                .foregroundStyle(Theme.accent)
+                Button {
+                    analyzeSelectedCases(for: message, items: selectedItems)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "text.bubble.fill")
+                            .scaledFont(size: 9.5)
+                        Text("让小文分析所选案例（\(selectedItems.count)）")
+                            .scaledFont(size: 10.5, weight: .semibold)
+                    }
+                    .foregroundStyle(selectedItems.isEmpty ? Theme.muted : Theme.onAccent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(selectedItems.isEmpty ? Theme.panelAlt : Theme.accent)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(selectedItems.isEmpty)
+            }
+
+            VStack(spacing: 5) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    HStack(alignment: .top, spacing: 8) {
+                        Button {
+                            toggleCaseSelection(item.id, messageId: message.id)
+                        } label: {
+                            Image(systemName: selected.contains(item.id) ? "checkmark.square.fill" : "square")
+                                .scaledFont(size: 13, weight: .medium)
+                                .foregroundStyle(selected.contains(item.id) ? Theme.accent : Theme.muted)
+                                .padding(.top, 2)
+                        }
+                        .buttonStyle(.plain)
+                        .help(selected.contains(item.id) ? "取消选择" : "选择交给小文分析")
+
+                        Button {
+                            openCaseArticle(item)
+                        } label: {
+                            HStack(alignment: .top, spacing: 8) {
+                                Text("\(index + 1)")
+                                    .scaledMono(8.5)
+                                    .foregroundStyle(Theme.muted)
+                                    .frame(width: 22, alignment: .trailing)
+                                    .padding(.top, 2)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.title)
+                                        .scaledFont(size: 11.5, weight: .medium)
+                                        .foregroundStyle(Theme.text)
+                                        .multilineTextAlignment(.leading)
+                                        .lineLimit(2)
+                                    HStack(spacing: 6) {
+                                        if !item.caseNo.isEmpty {
+                                            Text(item.caseNo)
+                                                .scaledMono(8.5)
+                                                .foregroundStyle(Theme.accent)
+                                        }
+                                        if !item.court.isEmpty {
+                                            Text(item.court)
+                                                .scaledFont(size: 9.5)
+                                                .foregroundStyle(Theme.muted)
+                                                .lineLimit(1)
+                                        }
+                                        if !item.judgmentDate.isEmpty {
+                                            Text(item.judgmentDate)
+                                                .scaledMono(8.5)
+                                                .foregroundStyle(Theme.muted)
+                                        }
+                                    }
+                                }
+                                Spacer(minLength: 6)
+                                if articleLoadingID == item.id {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    HStack(spacing: 3) {
+                                        Text("查看原文")
+                                            .scaledFont(size: 9.5, weight: .medium)
+                                        Image(systemName: "chevron.right")
+                                            .scaledFont(size: 8, weight: .semibold)
+                                    }
+                                    .foregroundStyle(Theme.accent)
+                                    .padding(.top, 2)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 7)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(selected.contains(item.id) ? Theme.accent.opacity(0.08) : Theme.panelAlt)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .stroke(selected.contains(item.id) ? Theme.accent.opacity(0.35) : Theme.border.opacity(0.7), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(item.url.isEmpty || articleLoadingID == item.id)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Theme.bg.opacity(0.55))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(Theme.border, lineWidth: 1)
+        )
+    }
+
+    private func toggleCaseSelection(_ itemID: String, messageId: String) {
+        var selected = selectedCaseIDsByMessage[messageId] ?? []
+        if selected.contains(itemID) {
+            selected.remove(itemID)
+        } else {
+            selected.insert(itemID)
+        }
+        selectedCaseIDsByMessage[messageId] = selected
+    }
+
+    private func openCaseArticle(_ item: CaseSearchItem) {
+        guard !item.url.isEmpty else { return }
+        articleLoadingID = item.id
+        Task {
+            let response = await app.fetchCaseArticle(url: item.url)
+            await MainActor.run {
+                articleLoadingID = nil
+                if response.ok {
+                    articleSheet = CaseArticleSheetData(title: item.title, text: response.text)
+                } else if response.restricted == true || response.message.contains("不公开") {
+                    app.articleNotice = response.message.isEmpty ? "该文书属于依法不公开内容，中国裁判文书网不提供原文查看。" : response.message
+                } else {
+                    app.showToast(response.message.isEmpty ? "原文加载失败" : response.message)
+                }
+            }
+        }
+    }
+
+    private func analyzeSelectedCases(for message: ChatMessage, items: [CaseSearchItem]) {
+        guard !items.isEmpty else { return }
+        app.analyzeCasesWithDocument(query: requestQuery(for: message), items: items)
+    }
+
+    private func requestQuery(for message: ChatMessage) -> String {
+        let list = app.messages.filter { $0.threadId == message.threadId }
+        guard let index = list.firstIndex(where: { $0.id == message.id }) else { return "" }
+        for i in stride(from: index - 1, through: 0, by: -1) where list[i].role == "user" {
+            return String(list[i].text.prefix(320))
+        }
+        return ""
     }
 
     private func taskSummary(containing message: ChatMessage) -> ChatTaskSummary? {
@@ -720,6 +991,31 @@ struct ChatView: View {
                 imageData = jpeg
             } else {
                 imageData = data
+            }
+        }
+    }
+}
+
+
+private struct CaseSearchCountdownView: View {
+    let startedAt: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let elapsed = max(0, context.date.timeIntervalSince(startedAt))
+            let total: TimeInterval = 45
+            let remaining = max(0, 45 - Int(elapsed))
+            HStack(spacing: 8) {
+                ProgressView(value: min(elapsed, total), total: total)
+                    .tint(Theme.amber)
+                    .frame(width: 110)
+                Text(remaining > 0 ? "预计剩余 \(remaining) 秒" : "正在收尾，请稍候…")
+                    .scaledMono(8.5)
+                    .foregroundStyle(Theme.muted)
+                    .monospacedDigit()
+                Text("最多等待约 45 秒")
+                    .scaledMono(8)
+                    .foregroundStyle(Theme.muted)
             }
         }
     }

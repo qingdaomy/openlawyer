@@ -117,6 +117,9 @@ final class AppState: ObservableObject {
     @Published var topicsGenerating = false
     @Published var chatSeed: ChatComposerSeed?
     @Published var modelTestResult = ""
+    @Published var caseSearchStatus: String?
+    @Published var caseSearchProgressStartedAt: Date?
+    @Published var articleNotice: String?
 
     struct ChatComposerSeed: Identifiable, Equatable {
         let id = UUID()
@@ -423,6 +426,13 @@ final class AppState: ObservableObject {
     }
 
     private func installHubContractHandlers() {
+        orchestrator.caseSearchProgressHandler = { [weak self] status in
+            Task { @MainActor in
+                guard let self else { return }
+                self.caseSearchStatus = status
+                self.caseSearchProgressStartedAt = status == nil ? nil : Date()
+            }
+        }
         HubServer.shared.messageHandler = { [weak self] request in
             guard let self else { return false }
             var handled = false
@@ -1115,6 +1125,25 @@ final class AppState: ObservableObject {
 
     // MARK: - Chat
 
+    private func handleCaseAnalysisQuickReply(_ text: String, thread: String) -> Bool {
+        let actions = ["分析这些案例", "提炼裁判规则", "排查不利判例"]
+        guard actions.contains(text) else { return false }
+        let candidates = messages.filter {
+            $0.threadId == thread && $0.role == "assistant" && !(($0.caseItems ?? []).isEmpty)
+        }
+        guard let target = candidates.last, let items = target.caseItems, !items.isEmpty else { return false }
+        let list = messages.filter { $0.threadId == thread }
+        var query = ""
+        if let index = list.firstIndex(where: { $0.id == target.id }) {
+            for i in stride(from: index - 1, through: 0, by: -1) where list[i].role == "user" {
+                query = String(list[i].text.prefix(320))
+                break
+            }
+        }
+        analyzeCasesWithDocument(query: query, items: items, focus: text)
+        return true
+    }
+
     func send(_ text: String, imageData: Data? = nil, taskId explicitTaskId: String? = nil) {
         send(text, imageData: imageData, thread: chatThread, echoUserMessage: true, taskId: explicitTaskId)
     }
@@ -1126,6 +1155,10 @@ final class AppState: ObservableObject {
               taskId explicitTaskId: String? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || imageData != nil else { return }
+
+        if handleCaseAnalysisQuickReply(trimmed, thread: overrideThread) {
+            return
+        }
 
         let prompt = trimmed.isEmpty ? "请看这张图片" : trimmed
         let recipe = imageData == nil ? ContractRecipeCodec.decode(from: prompt) : nil
@@ -1270,7 +1303,8 @@ final class AppState: ObservableObject {
                 text: result.text,
                 threadId: thread,
                 taskId: taskId,
-                quickReplies: quickReplies
+                quickReplies: quickReplies,
+                caseItems: result.caseSearchItems.isEmpty ? nil : result.caseSearchItems
             )
             self.appendAssistantMessage(replyMessage)
             self.endTask(taskId)
@@ -1306,7 +1340,8 @@ final class AppState: ObservableObject {
                 text: result.text,
                 threadId: thread,
                 taskId: taskId,
-                quickReplies: quickReplies
+                quickReplies: quickReplies,
+                caseItems: result.caseSearchItems.isEmpty ? nil : result.caseSearchItems
             )
             self.appendAssistantMessage(replyMessage)
             self.endTask(taskId)
@@ -1382,6 +1417,8 @@ final class AppState: ObservableObject {
             endTask(taskId)
             return true
         }
+        caseSearchStatus = "正在通过你的中国裁判文书网登录会话检索「\(label)」"
+        caseSearchProgressStartedAt = Date()
         appendAssistantMessage(ChatMessage(
             role: "assistant",
             assistantId: "document",
@@ -1393,13 +1430,16 @@ final class AppState: ObservableObject {
         Task {
             let result = await Self.searchWenshu(request: request)
             await MainActor.run {
+                self.caseSearchStatus = nil
+                self.caseSearchProgressStartedAt = nil
                 self.appendAssistantMessage(ChatMessage(
                     role: "assistant",
                     assistantId: "document",
-                    text: result.formattedReply(),
+                    text: result.formattedReply(includeItems: false),
                     threadId: thread,
                     taskId: taskId,
-                    quickReplies: result.items.isEmpty ? ["再检索一次"] : ["分析这些案例", "提炼裁判规则", "排查不利判例", "再检索一次"]
+                    quickReplies: result.items.isEmpty ? ["再检索一次"] : ["分析这些案例", "提炼裁判规则", "排查不利判例", "再检索一次"],
+                    caseItems: result.items.isEmpty ? nil : result.items
                 ))
                 self.endTask(taskId)
                 self.selectedAssistantID = "document"
@@ -1423,7 +1463,7 @@ final class AppState: ObservableObject {
         await Self.fetchWenshuArticle(url: url)
     }
 
-    func analyzeCasesWithDocument(query: String, items: [CaseSearchItem]) {
+    func analyzeCasesWithDocument(query: String, items: [CaseSearchItem], focus: String? = nil) {
         guard !items.isEmpty else { return }
         let document = assistants.first { $0.roleKey == "document" }
         let thread = document?.id ?? "document"
@@ -1431,8 +1471,68 @@ final class AppState: ObservableObject {
         section = .chat
         chatThread = thread
         unreadThreads.remove(thread)
-        let prompt = CaseSearchPrompt.analysisPrompt(query: query, items: items)
-        send(prompt, imageData: nil, thread: thread, echoUserMessage: true)
+        chatTaskSelection[thread] = ""
+        let taskId = UUID().uuidString
+        chatTaskSelection[thread] = taskId
+        let display = focus ?? (items.count == 1 ? "分析所选案例" : "分析所选案例（\(items.count) 篇）")
+        let userMessage = ChatMessage(id: taskId, role: "user", text: display, threadId: thread, taskId: taskId)
+        messages.append(userMessage)
+        try? store.appendMessage(userMessage)
+        beginTask(taskId, thread: thread)
+
+        var prompt = CaseSearchPrompt.analysisPrompt(query: query, items: items)
+        if let focus, !focus.isEmpty {
+            prompt += "\n\n本次重点：请围绕「\(focus)」展开，但仍需遵守仅依据所给文书信息、不得编造的要求。"
+        }
+        let settingsSnapshot = settings
+        Task {
+            guard settingsSnapshot.isModelConfigured else {
+                await MainActor.run {
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "document",
+                        text: "模型未配置，请先在 设置 → 模型 填写接口地址、模型名称和 API Key。",
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: []
+                    ))
+                    self.endTask(taskId)
+                }
+                return
+            }
+            do {
+                let reply = try await LLMClient().complete(
+                    settings: settingsSnapshot,
+                    system: "你是小文，中国执业律师的文书与案例助理。你只能依据提供的裁判文书检索结果进行分析总结，标明案号、法院、裁判日期；摘要不足时明确标注需打开原文核对；不得编造未出现的案号、当事人、法条或裁判观点。请始终使用规范、美观的 Markdown 排版输出：使用 ## 一级标题、### 二级标题、表格（列：案号 | 法院 | 裁判日期 | 裁判观点/摘要 | 与检索目的的关联）、要点列表和 **加粗重点**；不要输出原文 URL 或长串链接；表格内容较长时保持单元格简洁。",
+                    user: prompt,
+                    temperature: 0.25
+                )
+                await MainActor.run {
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "document",
+                        text: reply,
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: ["提炼裁判规则", "排查不利判例", "再检索一次"]
+                    ))
+                    self.endTask(taskId)
+                    self.selectedAssistantID = document?.id
+                }
+            } catch {
+                await MainActor.run {
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "document",
+                        text: "案例二次分析失败：\(error.localizedDescription)",
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: ["重试一次", "先不用"]
+                    ))
+                    self.endTask(taskId)
+                }
+            }
+        }
     }
 
     nonisolated private static func searchWenshu(request: CaseSearchRequest) async -> CaseSearchResponse {
@@ -2956,6 +3056,19 @@ final class AppState: ObservableObject {
     }
 
     func exportPDF(title: String, body: String, reference: String = "") {
+        let isChatDocument = title == "法律文书" || title == "对话记录"
+            || title == "证据阅卷报告" || MarkdownDocumentExporter.looksLikeMarkdown(body)
+        if isChatDocument,
+           let url = MarkdownDocumentExporter.exportPDF(
+                title: title,
+                body: body,
+                lawyerName: settings.lawyerName,
+                firmName: settings.firmName
+           ) {
+            NSWorkspace.shared.open(url)
+            showToast("PDF 已导出到桌面")
+            return
+        }
         let options = ContractPDFExporter.Options(
             title: title,
             body: body,
@@ -2969,6 +3082,20 @@ final class AppState: ObservableObject {
         }
         NSWorkspace.shared.open(url)
         showToast("PDF 已导出到桌面")
+    }
+
+    func exportWord(title: String, body: String) {
+        if let url = MarkdownDocumentExporter.exportWord(
+            title: title,
+            body: body,
+            lawyerName: settings.lawyerName,
+            firmName: settings.firmName
+        ) {
+            NSWorkspace.shared.open(url)
+            showToast("Word 已导出到桌面")
+            return
+        }
+        showToast("Word 导出失败")
     }
 
     func saveContractTemplate(_ template: ContractTemplate) {
