@@ -26,6 +26,7 @@ struct SettingsView: View {
     @State private var videoIntro = VideoBrandingStore.intro
     @State private var videoOutro = VideoBrandingStore.outro
     @State private var imageEndpoint = ComfyImageStore.endpoint
+    @State private var imageApiKey = ComfyImageStore.apiKey
     @State private var imageProbe: ComfyProbeResult?
     @State private var imageProbing = false
 
@@ -570,9 +571,9 @@ struct SettingsView: View {
     }
 
     private var mediaCard: some View {
-        settingsCard(title: "媒体模型", symbol: "photo.on.rectangle.angled") {
+        settingsCard(title: "媒体模型 · 第三方图像生成", symbol: "photo.on.rectangle.angled") {
             VStack(alignment: .leading, spacing: 10) {
-                Text("文生图、图生图、文生视频、图生视频分别选择执行引擎。云端接口已预留，配置后即可替换本地引擎。")
+                Text("文生图、参考图风格生成（图生图）、文生视频、图生视频分别选择执行引擎。第三方图像生成支持 ComfyUI 及兼容 API，由律师自行填写地址和密钥，不预置任何服务地址。")
                     .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)
@@ -594,7 +595,7 @@ struct SettingsView: View {
                             }
                         }
                         .labelsHidden()
-                        .frame(width: 230)
+                        .frame(width: 250)
 
                         if let selected = MediaProviderStore.options.first(where: {
                             $0.id == MediaProviderStore.selected(capability)
@@ -610,16 +611,45 @@ struct SettingsView: View {
 
                 Divider().opacity(0.25).padding(.vertical, 2)
 
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("远程文生图服务")
-                        .scaledFont(size: 10.5, weight: .medium)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("第三方图像生成（ComfyUI API）")
+                        .scaledFont(size: 11, weight: .medium)
                         .foregroundStyle(Theme.text)
-                    Text("ComfyUI 地址。成片会把每句口播配一张 AI 画面，生图失败自动退回纯文字卡。")
+                    Text("填写自建 ComfyUI 或第三方兼容服务的 API 地址；如服务商提供 API Key / Token 一并填写。小媒按参考图风格生成新图、文生图、成片配图都会走这里。")
                         .scaledFont(size: 9.5)
                         .foregroundStyle(Theme.muted)
                         .lineSpacing(2)
+                    Text("也可以在对话里直接说“给小媒接入 ComfyUI”，把服务商给你的接入信息粘贴发过去，小媒会自动识别并填好。")
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.accent)
+                        .lineSpacing(2)
+
                     HStack(spacing: 8) {
-                        TextField("http://100.118.184.70:8189", text: $imageEndpoint)
+                        Text("API 地址")
+                            .scaledFont(size: 10, weight: .medium)
+                            .foregroundStyle(Theme.secondary)
+                            .frame(width: 52, alignment: .leading)
+                        TextField("https://你的-ComfyUI-API 或 http://100.x.x.x:8189", text: $imageEndpoint)
+                            .textFieldStyle(.plain)
+                            .scaledFont(size: 11)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(Theme.panelAlt)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .frame(width: 380)
+                            .onSubmit { saveImageEndpoint() }
+                        Button("保存") {
+                            saveImageEndpoint()
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                    }
+
+                    HStack(spacing: 8) {
+                        Text("API Key")
+                            .scaledFont(size: 10, weight: .medium)
+                            .foregroundStyle(Theme.secondary)
+                            .frame(width: 52, alignment: .leading)
+                        SecureField("可选：第三方服务商提供的 API Key / Token", text: $imageApiKey)
                             .textFieldStyle(.plain)
                             .scaledFont(size: 11)
                             .padding(.horizontal, 9)
@@ -628,8 +658,7 @@ struct SettingsView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                             .frame(width: 300)
                             .onSubmit { saveImageEndpoint() }
-
-                        Button(imageProbing ? "检测中…" : "检测") {
+                        Button(imageProbing ? "检测中…" : "检测连接") {
                             saveImageEndpoint()
                             imageProbing = true
                             let target = imageEndpoint
@@ -644,9 +673,11 @@ struct SettingsView: View {
                         .buttonStyle(GhostButtonStyle())
                         .disabled(imageProbing)
 
-                        Button("设为文生图") {
+                        Button("设为图像引擎") {
+                            saveImageEndpoint()
                             MediaProviderStore.select(MediaProviderStore.comfyImage, for: .textToImage)
-                            app.showToast("文生图已切换到远程服务")
+                            MediaProviderStore.select(MediaProviderStore.comfyImage, for: .imageToImage)
+                            app.showToast("文生图与图生图已切换到 ComfyUI")
                         }
                         .buttonStyle(GhostButtonStyle())
                     }
@@ -673,7 +704,8 @@ struct SettingsView: View {
         }
         .onAppear {
             imageEndpoint = ComfyImageStore.endpoint
-            if imageProbe == nil, !imageProbing {
+            imageApiKey = ComfyImageStore.apiKey
+            if imageProbe == nil, !imageProbing, !imageEndpoint.isEmpty {
                 imageProbing = true
                 let target = imageEndpoint
                 Task.detached(priority: .userInitiated) {
@@ -691,7 +723,8 @@ struct SettingsView: View {
         let trimmed = imageEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         imageEndpoint = trimmed
         ComfyImageStore.save(endpoint: trimmed)
-        app.showToast("文生图地址已保存")
+        ComfyImageStore.save(apiKey: imageApiKey.trimmingCharacters(in: .whitespacesAndNewlines))
+        app.showToast("ComfyUI API 已保存")
     }
 
     private var mcpCard: some View {

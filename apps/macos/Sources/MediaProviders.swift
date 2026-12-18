@@ -46,10 +46,10 @@ enum MediaProviderStore {
         ),
         MediaProviderOption(
             id: comfyImage,
-            name: "远程文生图（ComfyUI）",
-            capabilities: [.textToImage],
+            name: "第三方图像生成（ComfyUI API）",
+            capabilities: [.textToImage, .imageToImage],
             available: true,
-            note: "GPU 机器上的 ComfyUI，图片同时用于视频背景"
+            note: "ComfyUI 兼容 API，支持文生图与参考图风格生成，需先在设置中填写地址"
         ),
         MediaProviderOption(
             id: localVideo,
@@ -117,6 +117,24 @@ enum LocalMediaRenderer {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         return base.appendingPathComponent("OpenLawyer/media", isDirectory: true)
+    }
+
+    /// 通过 ComfyUI 兼容 API 按参考图风格生成新图（img2img）；未配置时返回 nil，由调用方引导律师接入。
+    static func generateReferenceStyleImage(
+        prompt: String,
+        negative: String,
+        referenceImageData: Data,
+        width: Int = 896,
+        height: Int = 1120
+    ) -> URL? {
+        guard ComfyImageStore.isConfigured else { return nil }
+        return ComfyImageClient.generate(
+            prompt: prompt,
+            negative: negative,
+            width: width,
+            height: height,
+            referenceImageData: referenceImageData
+        )
     }
 
     /// Routes to the selected engine. Remote ComfyUI is preferred for pure

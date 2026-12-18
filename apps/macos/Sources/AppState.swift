@@ -145,6 +145,10 @@ final class AppState: ObservableObject {
     private var didLoadMessages = false
     /// taskId -> "kind:id:name"，用于同一任务内的后续追问继续沿用技能/专家规范。
     private var taskSkillBindings: [String: String] = [:]
+    /// 律师按参考图风格生成时，如果尚未配置 ComfyUI API，先保留原图与要求，接入后自动继续。
+    private var awaitingComfyConfiguration = false
+    private var pendingReferencePrompt: String?
+    private var pendingReferenceImageData: Data?
 
     let store: Store
     let orchestrator: Orchestrator
@@ -406,9 +410,13 @@ final class AppState: ObservableObject {
                     self.messages.append(userMessage)
                 }
                 self.beginTask(taskId, thread: thread)
-                let wantsImage = ["海报", "封面", "配图", "文生图", "图生图", "生成图片"].contains { text.contains($0) }
+                let wantsImage = ["海报", "封面", "配图", "文生图", "图生图", "生成图片", "封面图", "做一张图"].contains { text.contains($0) }
+                    || (data != nil && (text.contains("风格") || text.contains("照着") || text.contains("参考这张") || text.contains("模仿")))
                 let wantsDoc = ["PPT", "ppt", "演示文稿", "H5", "h5", "展示页"].contains { text.contains($0) }
                 guarded: do {
+                    if self.handleAPIConfigurationMessage(text, thread: thread, taskId: taskId) {
+                        handled = true; break guarded
+                    }
                     if self.handleBrandingResponse(text, thread: thread, taskId: taskId) {
                         handled = true; break guarded
                     }
@@ -890,6 +898,10 @@ final class AppState: ObservableObject {
             return
         }
 
+        if handleAPIConfigurationMessage(trimmed, thread: thread, taskId: taskId) {
+            return
+        }
+
         if handleBrandingResponse(trimmed, thread: thread, taskId: taskId) {
             return
         }
@@ -1356,10 +1368,25 @@ final class AppState: ObservableObject {
         )
     }
 
+    private func isReferenceStyleRequest(_ text: String, hasImage: Bool) -> Bool {
+        guard hasImage else { return false }
+        if text.contains("图生图") { return true }
+        let hasStyle = text.contains("风格") || text.contains("同款") || text.contains("模仿")
+        let hasReference = text.contains("照着") || text.contains("照这个") || text.contains("照这")
+            || text.contains("参考这张") || text.contains("参考这个") || text.contains("参考图")
+            || text.contains("按这张") || text.contains("按照这") || text.contains("模仿")
+        return hasStyle && hasReference
+    }
+
     private func handleMediaIntent(_ text: String, imageData: Data?, thread: String, taskId: String) -> Bool {
         let imageWords = ["生成封面", "做一张封面", "文生图", "图生图", "生成图片",
-                          "做海报", "封面图", "海报", "生成配图", "配一张图", "做张图"]
-        guard imageWords.contains(where: { text.contains($0) }) else { return false }
+                          "做海报", "封面图", "海报", "生成配图", "配一张图", "做张图",
+                          "做一张图", "照着这个风格", "照这个风格", "参考这张图", "参考图"]
+        let hasStyleIntent = isReferenceStyleRequest(text, hasImage: imageData != nil)
+        guard hasStyleIntent || imageWords.contains(where: { text.contains($0) }) else { return false }
+        if hasStyleIntent, let imageData {
+            return startReferenceStyleFlow(prompt: text, imageData: imageData, thread: thread, taskId: taskId)
+        }
         let source = imageData.flatMap { NSImage(data: $0) }
         let personal = text.contains("个人") || text.contains("专属") || text.contains("律师形象")
         let lawyer = settings.lawyerName
@@ -1414,6 +1441,309 @@ final class AppState: ObservableObject {
             }
         }
         return true
+    }
+
+    // MARK: - 对话内自动接入第三方 API
+
+    private func handleAPIConfigurationMessage(_ text: String, thread: String, taskId: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "先不用" || trimmed == "取消接入" || trimmed == "先取消" {
+            guard awaitingComfyConfiguration || pendingReferencePrompt != nil else { return false }
+            awaitingComfyConfiguration = false
+            pendingReferencePrompt = nil
+            pendingReferenceImageData = nil
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: "好的，已取消这次接入。",
+                threadId: thread,
+                taskId: taskId,
+                quickReplies: []
+            ))
+            endTask(taskId)
+            return true
+        }
+        if trimmed == "读取剪贴板并接入" || trimmed == "读取剪贴板" {
+            guard awaitingComfyConfiguration || pendingReferencePrompt != nil else { return false }
+            let pasted = NSPasteboard.general.string(forType: .string) ?? ""
+            if let info = ComfyConfigParser.parse(pasted) {
+                startComfyConfiguration(info, thread: thread, taskId: taskId)
+            } else {
+                appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "剪贴板里没有识别到可用的接入信息。请先把服务商发给你的那一整段文字复制下来（里面通常有 http 开头的地址和 key），再点一次；也可以直接粘贴到对话框发给我。",
+                    threadId: thread,
+                    taskId: taskId,
+                    quickReplies: ["读取剪贴板并接入", "先不用"]
+                ))
+                endTask(taskId)
+            }
+            return true
+        }
+        if trimmed == "配置好了，重新生成" || trimmed == "重新生成参考风格图" || trimmed == "重试一次" {
+            guard let prompt = pendingReferencePrompt, let data = pendingReferenceImageData else { return false }
+            awaitingComfyConfiguration = false
+            return runReferenceStyleGeneration(prompt: prompt, imageData: data, thread: thread, taskId: taskId)
+        }
+        if awaitingComfyConfiguration || pendingReferencePrompt != nil || trimmed.lowercased().contains("comfyui") {
+            if let info = ComfyConfigParser.parse(trimmed) {
+                startComfyConfiguration(info, thread: thread, taskId: taskId)
+                return true
+            }
+        }
+        let lower = trimmed.lowercased()
+        if !trimmed.contains("http") && (lower.contains("comfyui") || lower.contains("comfy ui")
+            || trimmed.contains("接入图像生成") || trimmed.contains("配置图像生成") || trimmed.contains("接入绘图")) {
+            awaitingComfyConfiguration = true
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: """
+                好的，我们来接入图像生成服务（ComfyUI 或第三方兼容 API）。
+
+                你不用自己去设置里填：把服务商给你的接入信息整段复制，直接粘贴到对话框发给我，或者复制后点下面的按钮，我会自动识别地址和密钥并填好。
+
+                示例：ComfyUI地址：http://100.118.184.70:8189 密钥：sk-xxxx
+                """,
+                threadId: thread,
+                taskId: taskId,
+                quickReplies: ["读取剪贴板并接入", "先不用"]
+            ))
+            endTask(taskId)
+            return true
+        }
+        if awaitingComfyConfiguration {
+            if trimmed.count <= 100 {
+                appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: "content",
+                    text: "我没有识别到 API 地址。你可以直接把服务商给你的接入信息整段粘贴发我（需要包含 http:// 或 https:// 开头的地址），或者复制后点下面的按钮，我来自动填写。",
+                    threadId: thread,
+                    taskId: taskId,
+                    quickReplies: ["读取剪贴板并接入", "先不用"]
+                ))
+                endTask(taskId)
+                return true
+            }
+            awaitingComfyConfiguration = false
+        }
+        return false
+    }
+
+    private func startComfyConfiguration(_ info: ComfyConnectionInfo, thread: String, taskId: String) {
+        ComfyImageStore.save(endpoint: info.endpoint)
+        ComfyImageStore.save(apiKey: info.apiKey)
+        MediaProviderStore.select(MediaProviderStore.comfyImage, for: .textToImage)
+        MediaProviderStore.select(MediaProviderStore.comfyImage, for: .imageToImage)
+        awaitingComfyConfiguration = false
+        appendAssistantMessage(ChatMessage(
+            role: "assistant",
+            assistantId: "content",
+            text: "已自动识别并填入 ComfyUI API 地址：\(info.endpoint)\n正在检测连接…",
+            threadId: thread,
+            taskId: taskId,
+            quickReplies: []
+        ))
+        let endpoint = info.endpoint
+        Task {
+            let probe = await Task.detached(priority: .userInitiated) {
+                ComfyImageClient.probe(endpoint: endpoint)
+            }.value
+            await MainActor.run {
+                if probe.ok {
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "content",
+                        text: "ComfyUI API 已自动填好，连接成功：\(probe.message)。以后按参考图风格生成图片会直接使用这个服务。",
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: []
+                    ))
+                    if let prompt = self.pendingReferencePrompt, let data = self.pendingReferenceImageData {
+                        _ = self.runReferenceStyleGeneration(prompt: prompt, imageData: data, thread: thread, taskId: taskId)
+                    } else {
+                        self.endTask(taskId)
+                    }
+                } else {
+                    self.awaitingComfyConfiguration = true
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "content",
+                        text: "地址已经自动填好，但连接检测失败：\(probe.message)。请确认服务商给的地址和密钥是否完整，也可以把新的接入信息再发我。",
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: ["读取剪贴板并接入", "先不用"]
+                    ))
+                    self.endTask(taskId)
+                }
+            }
+        }
+    }
+
+    private func startReferenceStyleFlow(prompt: String, imageData: Data, thread: String, taskId: String) -> Bool {
+        pendingReferencePrompt = prompt
+        pendingReferenceImageData = imageData
+        guard ComfyImageStore.isConfigured else {
+            awaitingComfyConfiguration = true
+            appendAssistantMessage(ChatMessage(
+                role: "assistant",
+                assistantId: "content",
+                text: """
+                我识别到你想让我参考这张图片的风格来生成新图。这个功能需要接入一个图像生成服务（ComfyUI 或第三方兼容 API）。
+
+                不用去设置里慢慢找：把服务商给你的接入信息整段复制，直接粘贴到对话框发给我，或者复制后点下面的按钮，我会自动识别地址和密钥并填好。
+
+                示例：ComfyUI地址：http://100.118.184.70:8189 密钥：sk-xxxx
+                """,
+                threadId: thread,
+                taskId: taskId,
+                quickReplies: ["读取剪贴板并接入", "先不用"]
+            ))
+            endTask(taskId)
+            return true
+        }
+        return runReferenceStyleGeneration(prompt: prompt, imageData: imageData, thread: thread, taskId: taskId)
+    }
+
+    private func runReferenceStyleGeneration(prompt: String, imageData: Data, thread: String, taskId: String) -> Bool {
+        appendAssistantMessage(ChatMessage(
+            role: "assistant",
+            assistantId: "content",
+            text: "正在识别参考图风格并生成新图…",
+            threadId: thread,
+            taskId: taskId,
+            quickReplies: []
+        ))
+        let settingsSnapshot = self.settings
+        let imageBase64 = imageData.base64EncodedString()
+        let isPNG = imageData.starts(with: [0x89, 0x50, 0x4E, 0x47])
+        let mimeType = isPNG ? "image/png" : "image/jpeg"
+        let lawyer = settingsSnapshot.lawyerName
+        let firm = settingsSnapshot.firmName
+        Task {
+            let brief = await Self.analyzeReferenceStyle(
+                settings: settingsSnapshot,
+                requestText: prompt,
+                imageBase64: imageBase64,
+                mimeType: mimeType
+            )
+            let raw = await Task.detached(priority: .userInitiated) {
+                LocalMediaRenderer.generateReferenceStyleImage(
+                    prompt: brief.stylePrompt,
+                    negative: brief.negativePrompt.isEmpty
+                        ? "文字, 汉字, 字母, 数字, logo, 水印, 低清晰度, 变形, 血腥"
+                        : brief.negativePrompt,
+                    referenceImageData: imageData
+                )
+            }.value
+            let warning = ComfyImageClient.lastError
+            let wantsCover = prompt.contains("封面") || prompt.contains("海报")
+                || prompt.contains("标题") || !brief.title.isEmpty
+            let composeTitle = brief.title.isEmpty ? (wantsCover ? "封面" : "") : brief.title
+            var finalURL = raw
+            if let raw, !composeTitle.isEmpty {
+                let subtitle = brief.subtitle
+                finalURL = await Task.detached(priority: .userInitiated) {
+                    LocalMediaRenderer.composeCover(
+                        background: raw,
+                        title: composeTitle,
+                        subtitle: subtitle,
+                        footer: firm
+                    ) ?? raw
+                }.value
+            }
+            await MainActor.run {
+                if let url = finalURL {
+                    self.pendingReferencePrompt = nil
+                    self.pendingReferenceImageData = nil
+                    let name = composeTitle.isEmpty ? "参考风格图片" : composeTitle
+                    self.recordDeliverable(type: "poster", title: name, path: url.path)
+                    let note = warning.isEmpty ? "" : "（\(warning)）"
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "content",
+                        text: composeTitle.isEmpty
+                            ? "已参考你上传图片的风格生成新图。\(note)"
+                            : "已参考你上传图片的风格生成新封面。\(note)",
+                        mediaPath: url.path,
+                        mediaKind: "image",
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: ["再生成一张", "先这样"]
+                    ))
+                } else {
+                    let reason = ComfyImageClient.lastError
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "content",
+                        text: "参考图风格生成失败：\(reason.isEmpty ? "请检查图片素材或稍后重试" : reason)。可以到 设置 → 媒体模型 检查 ComfyUI API 地址和密钥。",
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: ["重试一次", "先不用"]
+                    ))
+                }
+                self.endTask(taskId)
+            }
+        }
+        return true
+    }
+
+    private struct ReferenceStylePayload: Decodable {
+        let style_prompt: String?
+        let negative_prompt: String?
+        let title: String?
+        let subtitle: String?
+    }
+
+    nonisolated private static func analyzeReferenceStyle(
+        settings: AppSettings,
+        requestText: String,
+        imageBase64: String,
+        mimeType: String
+    ) async -> ReferenceStyleBrief {
+        let fallback = ReferenceStyleBrief.fallback(request: requestText)
+        guard settings.isModelConfigured else { return fallback }
+        let system = """
+        你是一名律师新媒体视觉编辑。请看律师上传的参考图，并阅读律师要求。请提炼参考图中可迁移的视觉风格（色调、光线、构图、材质、景深、摄影或插画风格、氛围），结合律师的用途，写一段用于图像生成模型的纯视觉提示词。
+        规则：
+        - 只迁移风格、色彩、光线、构图和质感，不复制参考图里的人物身份、品牌、标志、水印或文字。
+        - 生成的画面必须完全无文字、无汉字、无字母、无数字、无 logo、无水印。
+        - 如果律师要求做封面、海报、配图，请给出简洁中文主标题（不超过16字）和副标题（不超过24字，可为空）；如果律师只是要照这个风格生成一张普通图片，title 和 subtitle 留空。
+        - 只输出合法 JSON，不要 Markdown 代码块，不要解释：{"style_prompt":"...","negative_prompt":"...","title":"...","subtitle":"..."}
+        """
+        let user = "律师的要求：\(requestText)"
+        do {
+            let raw = try await LLMClient().complete(
+                settings: settings,
+                system: system,
+                user: user,
+                imageBase64: imageBase64,
+                mimeType: mimeType,
+                temperature: 0.2
+            )
+            var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}") {
+                text = String(text[start...end])
+            }
+            guard let data = text.data(using: .utf8),
+                  let payload = try? JSONDecoder().decode(ReferenceStylePayload.self, from: data) else {
+                return fallback
+            }
+            let stylePrompt = (payload.style_prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let negative = (payload.negative_prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = (payload.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let subtitle = (payload.subtitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if stylePrompt.isEmpty { return fallback }
+            return ReferenceStyleBrief(
+                stylePrompt: stylePrompt,
+                negativePrompt: negative.isEmpty ? fallback.negativePrompt : negative,
+                title: title,
+                subtitle: subtitle
+            )
+        } catch {
+            return fallback
+        }
     }
 
     private func taskSnapshot(thread: String, taskId: String) -> ChatTaskSnapshot? {

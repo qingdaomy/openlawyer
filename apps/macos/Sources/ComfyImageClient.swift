@@ -8,19 +8,31 @@ import Foundation
 /// style workflow and returns a local file URL.
 enum ComfyImageStore {
     static let endpointKey = "openlawyer.comfy.endpoint"
+    static let apiKeyKey = "openlawyer.comfy.api_key"
     static let modelKey = "openlawyer.comfy.unet"
     static let stepsKey = "openlawyer.comfy.steps"
-    static let defaultEndpoint = "http://100.118.184.70:8189"
 
+    /// 律师自行填写的 ComfyUI 兼容 API 地址（自建或第三方），不预置任何服务地址。
     static var endpoint: String {
         let saved = UserDefaults.standard.string(forKey: endpointKey) ?? ""
-        let trimmed = saved.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? defaultEndpoint : trimmed
+        return saved.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    static var apiKey: String {
+        let saved = UserDefaults.standard.string(forKey: apiKeyKey) ?? ""
+        return saved.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static var isConfigured: Bool { !endpoint.isEmpty }
 
     static func save(endpoint value: String) {
         UserDefaults.standard.set(value.trimmingCharacters(in: .whitespacesAndNewlines),
                                   forKey: endpointKey)
+    }
+
+    static func save(apiKey value: String) {
+        UserDefaults.standard.set(value.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  forKey: apiKeyKey)
     }
 
     static var preferredModel: String {
@@ -57,10 +69,18 @@ enum ComfyImageClient {
 
     // MARK: - HTTP
 
+    private static func applyAuth(_ request: inout URLRequest) {
+        let key = ComfyImageStore.apiKey
+        guard !key.isEmpty else { return }
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.setValue(key, forHTTPHeaderField: "X-API-Key")
+    }
+
     private static func getJSON(_ url: URL, timeout: TimeInterval = 30) throws -> Any {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.cachePolicy = .reloadIgnoringLocalCacheData
+        applyAuth(&request)
 
         let semaphore = DispatchSemaphore(value: 0)
         var result: Result<Any, Error> = .failure(URLError(.unknown))
@@ -90,6 +110,7 @@ enum ComfyImageClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.timeoutInterval = timeout
+        applyAuth(&request)
 
         let semaphore = DispatchSemaphore(value: 0)
         var result: Result<Any, Error> = .failure(URLError(.unknown))
@@ -123,8 +144,11 @@ enum ComfyImageClient {
     private static func download(_ url: URL, to destination: URL) throws {
         let semaphore = DispatchSemaphore(value: 0)
         var failure: Error?
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 120
+        applyAuth(&request)
 
-        session.downloadTask(with: url) { location, _, error in
+        session.downloadTask(with: request) { location, _, error in
             defer { semaphore.signal() }
             if let error {
                 failure = error
@@ -154,8 +178,14 @@ enum ComfyImageClient {
 
     static func probe(endpoint: String? = nil) -> ComfyProbeResult {
         let base = (endpoint ?? ComfyImageStore.endpoint).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let root = URL(string: base) else {
-            return ComfyProbeResult(ok: false, endpoint: base, message: "地址格式不正确",
+        guard !base.isEmpty else {
+            return ComfyProbeResult(ok: false, endpoint: base,
+                                    message: "尚未填写 ComfyUI API 地址，请在 设置 → 媒体模型 中填写并检测",
+                                    unets: [], clips: [], vaes: [], version: "")
+        }
+        guard let root = URL(string: base), let scheme = root.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            return ComfyProbeResult(ok: false, endpoint: base, message: "地址格式不正确，需要以 http:// 或 https:// 开头",
                                     unets: [], clips: [], vaes: [], version: "")
         }
 
@@ -217,6 +247,60 @@ enum ComfyImageClient {
         return values
     }
 
+    private static func uploadImage(_ data: Data, root: URL) throws -> String {
+        let boundary = "----OpenLawyerBoundary\(UUID().uuidString)"
+        var body = Data()
+        let isPNG = data.starts(with: [0x89, 0x50, 0x4E, 0x47])
+        let ext = isPNG ? "png" : "jpg"
+        let mime = isPNG ? "image/png" : "image/jpeg"
+        func append(_ text: String) {
+            if let chunk = text.data(using: .utf8) { body.append(chunk) }
+        }
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"image\"; filename=\"reference.\(ext)\"\r\n")
+        append("Content-Type: \(mime)\r\n\r\n")
+        body.append(data)
+        append("\r\n--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue\r\n")
+        append("--\(boundary)--\r\n")
+
+        var request = URLRequest(url: root.appendingPathComponent("upload/image"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 90
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        applyAuth(&request)
+
+        let semaphore = DispatchSemaphore(value: 0)
+        var result: Result<Any, Error> = .failure(URLError(.unknown))
+        session.dataTask(with: request) { responseData, response, error in
+            defer { semaphore.signal() }
+            if let error {
+                result = .failure(error)
+                return
+            }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status), let responseData else {
+                let text = responseData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                result = .failure(ComfyError.http(status, text))
+                return
+            }
+            if let object = try? JSONSerialization.jsonObject(with: responseData) {
+                result = .success(object)
+            } else {
+                result = .failure(URLError(.cannotParseResponse))
+            }
+        }.resume()
+        semaphore.wait()
+
+        guard let object = try result.get() as? [String: Any],
+              let name = object["name"] as? String, !name.isEmpty else {
+            throw URLError(.cannotParseResponse)
+        }
+        let subfolder = (object["subfolder"] as? String) ?? ""
+        return subfolder.isEmpty ? name : "\(subfolder)/\(name)"
+    }
+
     // MARK: - Generate
 
     /// Last failure reason, surfaced in Settings and chat so the lawyer knows
@@ -228,9 +312,18 @@ enum ComfyImageClient {
                          width: Int = 1024,
                          height: Int = 1024,
                          steps: Int? = nil,
+                         referenceImageData: Data? = nil,
+                         denoise: Double = 0.68,
                          timeout: TimeInterval = 600) -> URL? {
         let base = ComfyImageStore.endpoint
-        guard let root = URL(string: base), !prompt.isEmpty else { return nil }
+        guard !base.isEmpty else {
+            lastError = "尚未配置 ComfyUI API 地址，请在 设置 → 媒体模型 中填写"
+            return nil
+        }
+        guard let root = URL(string: base), !prompt.isEmpty else {
+            lastError = "ComfyUI API 地址格式不正确"
+            return nil
+        }
 
         let info = probe()
         guard info.ok, let unet = info.unets.first else {
@@ -247,51 +340,73 @@ enum ComfyImageClient {
             : (info.vaes.first ?? "ae.safetensors")
         let resolvedSteps = steps ?? (ernieFamily ? 4 : ComfyImageStore.steps)
 
-        let workflow: [String: Any] = ernieFamily ? ([
-            "1": ["class_type": "UnetLoaderGGUF", "inputs": ["unet_name": unet]],
-            "2": ["class_type": "CLIPLoader",
-                  "inputs": ["clip_name": clip, "type": "flux2", "device": "default"]],
-            "3": ["class_type": "VAELoader", "inputs": ["vae_name": vae]],
-            "4": ["class_type": "CLIPTextEncode",
-                  "inputs": ["clip": ["2", 0], "text": prompt]],
-            "5": ["class_type": "EmptyFlux2LatentImage",
-                  "inputs": ["width": width, "height": height, "batch_size": 1]],
-            "6": ["class_type": "KSampler",
-                  "inputs": [
-                    "model": ["1", 0], "positive": ["4", 0], "negative": ["4", 0],
-                    "latent_image": ["5", 0], "seed": Int.random(in: 1...2_000_000_000),
-                    "steps": resolvedSteps, "cfg": 1.0,
-                    "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0
-                  ]],
-            "7": ["class_type": "VAEDecode",
-                  "inputs": ["samples": ["6", 0], "vae": ["3", 0]]],
-            "8": ["class_type": "SaveImage",
-                   "inputs": ["images": ["7", 0], "filename_prefix": "openlawyer"]]
-        ] as [String: Any]) : ([
-            "1": ["class_type": "UnetLoaderGGUF", "inputs": ["unet_name": unet]],
-            "2": ["class_type": "CLIPLoader",
-                  "inputs": ["clip_name": clip, "type": "lumina2", "device": "default"]],
-            "3": ["class_type": "VAELoader", "inputs": ["vae_name": vae]],
-            "4": ["class_type": "ModelSamplingAuraFlow",
-                  "inputs": ["model": ["1", 0], "shift": 3.0]],
-            "5": ["class_type": "CLIPTextEncode",
-                  "inputs": ["clip": ["2", 0], "text": prompt]],
-            "6": ["class_type": "ConditioningZeroOut",
-                  "inputs": ["conditioning": ["5", 0]]],
-            "7": ["class_type": "EmptySD3LatentImage",
-                  "inputs": ["width": width, "height": height, "batch_size": 1]],
-            "8": ["class_type": "KSampler",
-                  "inputs": [
-                    "model": ["4", 0], "positive": ["5", 0], "negative": ["6", 0],
-                    "latent_image": ["7", 0], "seed": Int.random(in: 1...2_000_000_000),
-                    "steps": resolvedSteps, "cfg": 1.0,
-                    "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0
-                  ]],
-            "9": ["class_type": "VAEDecode",
-                  "inputs": ["samples": ["8", 0], "vae": ["3", 0]]],
-            "10": ["class_type": "SaveImage",
-                   "inputs": ["images": ["9", 0], "filename_prefix": "openlawyer"]]
-        ] as [String: Any])
+        var uploadedName: String?
+        var uploadWarning = ""
+        if let referenceImageData {
+            do {
+                uploadedName = try uploadImage(referenceImageData, root: root)
+            } catch {
+                uploadWarning = "参考图上传失败（\(shortError(error))），已按风格描述生成"
+            }
+        }
+
+        var workflow: [String: Any] = [:]
+        func addNode(_ id: String, _ type: String, _ inputs: [String: Any]) {
+            workflow[id] = ["class_type": type, "inputs": inputs]
+        }
+        addNode("1", "UnetLoaderGGUF", ["unet_name": unet])
+        addNode("2", "CLIPLoader", ["clip_name": clip, "type": ernieFamily ? "flux2" : "lumina2", "device": "default"])
+        addNode("3", "VAELoader", ["vae_name": vae])
+        let modelRef: Any
+        let positiveRef: Any
+        let negativeRef: Any
+        if ernieFamily {
+            addNode("4", "CLIPTextEncode", ["clip": ["2", 0], "text": prompt])
+            modelRef = ["1", 0]
+            positiveRef = ["4", 0]
+            negativeRef = ["4", 0]
+        } else {
+            addNode("4", "ModelSamplingAuraFlow", ["model": ["1", 0], "shift": 3.0])
+            addNode("5", "CLIPTextEncode", ["clip": ["2", 0], "text": prompt])
+            addNode("6", "ConditioningZeroOut", ["conditioning": ["5", 0]])
+            modelRef = ["4", 0]
+            positiveRef = ["5", 0]
+            negativeRef = ["6", 0]
+        }
+        let latentRef: Any
+        if uploadedName != nil {
+            addNode("20", "LoadImage", ["image": uploadedName ?? ""])
+            addNode("21", "ImageScale", [
+                "image": ["20", 0],
+                "upscale_method": "lanczos",
+                "width": width,
+                "height": height,
+                "crop": "center"
+            ])
+            addNode("22", "VAEEncode", ["pixels": ["21", 0], "vae": ["3", 0]])
+            latentRef = ["22", 0]
+        } else {
+            if ernieFamily {
+                addNode("7", "EmptyFlux2LatentImage", ["width": width, "height": height, "batch_size": 1])
+            } else {
+                addNode("7", "EmptySD3LatentImage", ["width": width, "height": height, "batch_size": 1])
+            }
+            latentRef = ["7", 0]
+        }
+        addNode("8", "KSampler", [
+            "model": modelRef,
+            "positive": positiveRef,
+            "negative": negativeRef,
+            "latent_image": latentRef,
+            "seed": Int.random(in: 1...2_000_000_000),
+            "steps": resolvedSteps,
+            "cfg": 1.0,
+            "sampler_name": "euler",
+            "scheduler": "simple",
+            "denoise": uploadedName != nil ? min(max(denoise, 0.05), 1.0) : 1.0
+        ])
+        addNode("9", "VAEDecode", ["samples": ["8", 0], "vae": ["3", 0]])
+        addNode("10", "SaveImage", ["images": ["9", 0], "filename_prefix": "openlawyer"])
 
         do {
             let payload: [String: Any] = ["prompt": workflow, "client_id": "openlawyer"]
@@ -311,7 +426,11 @@ enum ComfyImageClient {
                 lastError = "服务端没有返回任务编号"
                 return nil
             }
-            return try awaitResult(root: root, promptID: promptID, timeout: timeout)
+            let output = try awaitResult(root: root, promptID: promptID, timeout: timeout)
+            if output != nil {
+                lastError = uploadWarning
+            }
+            return output
         } catch {
             lastError = shortError(error)
             return nil
