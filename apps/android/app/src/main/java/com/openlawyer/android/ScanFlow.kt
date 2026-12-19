@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.AlertDialog
@@ -155,6 +156,7 @@ fun ScanActionMenu(
     onDismiss: () -> Unit,
     onScan: () -> Unit,
     onQr: () -> Unit,
+    onRecord: () -> Unit,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -166,10 +168,10 @@ fun ScanActionMenu(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text("添加", color = MTheme.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ScanMenuTile(
                     title = "扫描文档",
-                    subtitle = "拍照 · 修正 · 识别成 PDF",
+                    subtitle = "拍照 · 修正 · 成 PDF",
                     icon = Icons.Rounded.DocumentScanner,
                     tint = MTheme.accent,
                     modifier = Modifier.weight(1f),
@@ -177,11 +179,19 @@ fun ScanActionMenu(
                 )
                 ScanMenuTile(
                     title = "扫码",
-                    subtitle = "扫描桌面端二维码连接 Mac",
+                    subtitle = "配对桌面端 Mac",
                     icon = Icons.Rounded.QrCodeScanner,
                     tint = MTheme.teal,
                     modifier = Modifier.weight(1f),
                     onClick = onQr,
+                )
+                ScanMenuTile(
+                    title = "录音",
+                    subtitle = "熄屏录音 · 同声传译",
+                    icon = Icons.Rounded.Mic,
+                    tint = MTheme.red,
+                    modifier = Modifier.weight(1f),
+                    onClick = onRecord,
                 )
             }
         }

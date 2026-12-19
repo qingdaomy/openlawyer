@@ -91,6 +91,14 @@ fun DashboardScreen(state: AndroidState) {
     var showScanMenu by remember { mutableStateOf(false) }
     var showDocumentScanner by remember { mutableStateOf(false) }
     var showQrScanner by remember { mutableStateOf(false) }
+    var showRecordModeMenu by remember { mutableStateOf(false) }
+    var recordingMode by remember {
+        mutableStateOf(
+            RecordingStore.state.mode?.takeIf {
+                RecordingStore.state.recording || RecordingStore.state.finishing || RecordingStore.state.savedAudioPath != null
+            }
+        )
+    }
 
     LaunchedEffect(Unit) {
         state.loadMetrics()
@@ -166,6 +174,26 @@ fun DashboardScreen(state: AndroidState) {
                 showScanMenu = false
                 showQrScanner = true
             },
+            onRecord = {
+                showScanMenu = false
+                showRecordModeMenu = true
+            },
+        )
+    }
+    if (showRecordModeMenu) {
+        RecordModeChooserDialog(
+            onDismiss = { showRecordModeMenu = false },
+            onSelect = { mode ->
+                showRecordModeMenu = false
+                recordingMode = mode
+            },
+        )
+    }
+    recordingMode?.let { mode ->
+        RecordingDialog(
+            state = state,
+            mode = mode,
+            onClose = { recordingMode = null },
         )
     }
     if (showDocumentScanner) {

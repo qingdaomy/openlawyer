@@ -12,6 +12,7 @@ import OpenLawyerCore
 struct MobilePlusMenuSheet: View {
     let onScan: () -> Void
     let onQR: () -> Void
+    let onRecord: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -20,7 +21,7 @@ struct MobilePlusMenuSheet: View {
                 .foregroundStyle(MTheme.text)
                 .padding(.top, 18)
 
-            HStack(spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
                 actionCard(
                     title: "扫描文档",
                     subtitle: "拍照 · 修正 · 识别成 PDF",
@@ -35,10 +36,17 @@ struct MobilePlusMenuSheet: View {
                     tint: MTheme.teal,
                     action: onQR
                 )
+                actionCard(
+                    title: "录音",
+                    subtitle: "熄屏录音 · 同声传译",
+                    symbol: "mic.fill",
+                    tint: MTheme.red,
+                    action: onRecord
+                )
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(MTheme.bg)
     }
@@ -64,13 +72,14 @@ struct MobilePlusMenuSheet: View {
                     .scaledFont(size: 14, weight: .semibold)
                     .foregroundStyle(MTheme.text)
                 Text(subtitle)
-                    .scaledFont(size: 10.5)
+                    .scaledFont(size: 10)
                     .foregroundStyle(MTheme.secondary)
                     .multilineTextAlignment(.leading)
-                    .lineLimit(2)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
+            .padding(12)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(MTheme.panel)

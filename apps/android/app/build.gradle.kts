@@ -50,6 +50,8 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("org.opencv:opencv:4.10.0")
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    implementation("com.alphacephei:vosk-android:0.3.47")
+    implementation("com.google.mlkit:translate:17.0.3")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

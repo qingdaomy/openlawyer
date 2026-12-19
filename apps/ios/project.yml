@@ -26,6 +26,10 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSCameraUsageDescription: "扫描纸质文档并拍照生成 PDF，以及扫描桌面端二维码连接 Mac。"
+        NSMicrophoneUsageDescription: "录制会议、谈话与语音备忘，并实时转写为文字。"
+        NSSpeechRecognitionUsageDescription: "将录音实时转写为文字，识别优先在本机完成。"
+        UIBackgroundModes:
+          - audio
         NSLocalNetworkUsageDescription: "连接你本机的 OpenLawyer Hub，数据不经过第三方服务器。"
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true

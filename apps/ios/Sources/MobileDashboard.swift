@@ -4,6 +4,7 @@ import OpenLawyerCore
 private enum PlusAction {
     case scan
     case qr
+    case record
 }
 
 struct MobileDashboard: View {
@@ -16,7 +17,10 @@ struct MobileDashboard: View {
     @State private var showPlusMenu = false
     @State private var showDocumentScanner = false
     @State private var showQRScanner = false
+    @State private var showRecordModeSheet = false
     @State private var pendingPlusAction: PlusAction?
+    @State private var pendingRecordMode: MobileRecordingMode?
+    @State private var recordingMode: MobileRecordingMode?
 
     private var calendar: Calendar { Calendar.current }
 
@@ -111,6 +115,7 @@ struct MobileDashboard: View {
                 switch pendingPlusAction {
                 case .scan: showDocumentScanner = true
                 case .qr: showQRScanner = true
+                case .record: showRecordModeSheet = true
                 case nil: break
                 }
                 pendingPlusAction = nil
@@ -123,10 +128,31 @@ struct MobileDashboard: View {
                     onQR: {
                         pendingPlusAction = .qr
                         showPlusMenu = false
+                    },
+                    onRecord: {
+                        pendingPlusAction = .record
+                        showPlusMenu = false
                     }
                 )
-                .presentationDetents([.height(232)])
+                .presentationDetents([.height(252)])
                 .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showRecordModeSheet, onDismiss: {
+                if let mode = pendingRecordMode {
+                    pendingRecordMode = nil
+                    recordingMode = mode
+                }
+            }) {
+                MobileRecordModeSheet { mode in
+                    pendingRecordMode = mode
+                    showRecordModeSheet = false
+                }
+                .presentationDetents([.height(260)])
+                .presentationDragIndicator(.visible)
+            }
+            .fullScreenCover(item: $recordingMode) { mode in
+                MobileRecordingFlow(mode: mode)
+                    .environmentObject(state)
             }
             .fullScreenCover(isPresented: $showDocumentScanner) {
                 MobileScanFlow()
