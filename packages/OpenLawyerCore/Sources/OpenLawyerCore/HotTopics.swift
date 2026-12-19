@@ -284,6 +284,138 @@ public enum HotTopicsFetcher {
         Board(id: "x9ozB4KoXb", platform: "toutiao", name: "今日头条", order: 6)
     ]
 
+    private static let toutiaoAPI = Board(id: "api-toutiao", platform: "toutiao", name: "今日头条", order: -2)
+    private static let baiduAPI = Board(id: "api-baidu", platform: "baidu", name: "百度", order: -1)
+
+    private static func formatHot(_ raw: String) -> String {
+        let digits = raw.filter { "0123456789.".contains($0) }
+        guard let value = Double(digits), value > 0 else { return raw }
+        if value >= 100_000_000 {
+            return String(format: "%.1f亿", value / 100_000_000)
+        }
+        if value >= 10_000 {
+            return String(format: "%.1f万", value / 10_000)
+        }
+        return String(format: "%.0f", value)
+    }
+
+    private static func fetchToutiaoHot() async -> [RawItem] {
+        guard let url = URL(string: "https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc") else { return [] }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        var loaded: Data?
+        if let pair = try? await directSession.data(for: request) {
+            loaded = pair.0
+        } else if let pair = try? await URLSession.shared.data(for: request) {
+            loaded = pair.0
+        }
+        guard let data = loaded,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = root["data"] as? [[String: Any]] else { return [] }
+        var items: [RawItem] = []
+        for (index, entry) in list.enumerated() {
+            guard let titleRaw = entry["Title"] as? String else { continue }
+            let title = cleanHTML(titleRaw)
+            guard title.count >= 4 else { continue }
+            let hotRaw = entry["HotValue"] as? String ?? ""
+            let link = entry["Url"] as? String ?? ""
+            items.append(RawItem(
+                board: toutiaoAPI,
+                rank: index + 1,
+                title: title,
+                heat: formatHot(hotRaw),
+                url: link
+            ))
+        }
+        return items
+    }
+
+    private static func fetchBaiduHot() async -> [RawItem] {
+        guard let url = URL(string: "https://top.baidu.com/board?tab=realtime") else { return [] }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36", forHTTPHeaderField: "User-Agent")
+        var loaded: Data?
+        if let pair = try? await directSession.data(for: request) {
+            loaded = pair.0
+        } else if let pair = try? await URLSession.shared.data(for: request) {
+            loaded = pair.0
+        }
+        guard let data = loaded,
+              let html = String(data: data, encoding: .utf8),
+              let regex = try? NSRegularExpression(pattern: "<!--s-data:(.*?)-->", options: [.dotMatchesLineSeparators]),
+              let match = regex.firstMatch(in: html, range: NSRange(location: 0, length: (html as NSString).length)),
+              let jsonData = (html as NSString).substring(with: match.range(at: 1)).data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else { return [] }
+
+        var collected: [(query: String, score: String, url: String)] = []
+        var seen = Set<String>()
+        func walk(_ value: Any) {
+            if let dict = value as? [String: Any] {
+                if let query = dict["query"] as? String, !query.isEmpty {
+                    let cleaned = cleanHTML(query)
+                    if cleaned.count >= 4, seen.insert(cleaned).inserted {
+                        let score: String
+                        if let v = dict["hotScore"] as? String { score = v }
+                        else if let v = dict["hotScore"] as? NSNumber { score = v.stringValue }
+                        else { score = "" }
+                        let link = dict["appUrl"] as? String ?? dict["rawUrl"] as? String ?? ""
+                        collected.append((cleaned, score, link))
+                    }
+                }
+                for child in dict.values { walk(child) }
+            } else if let array = value as? [Any] {
+                for child in array { walk(child) }
+            }
+        }
+        walk(root)
+        return collected.enumerated().map { index, item in
+            RawItem(
+                board: baiduAPI,
+                rank: index + 1,
+                title: item.query,
+                heat: formatHot(item.score),
+                url: item.url
+            )
+        }
+    }
+
+    private static let cacheLock = NSLock()
+    private static var cachedRaw: [RawItem]?
+    private static var cacheDate: Date?
+    private static let cacheTTL: TimeInterval = 180
+
+    private static func loadRawItems() async -> [RawItem] {
+        cacheLock.lock()
+        if let cachedRaw, !cachedRaw.isEmpty,
+           let cacheDate, Date().timeIntervalSince(cacheDate) < cacheTTL {
+            cacheLock.unlock()
+            return cachedRaw
+        }
+        cacheLock.unlock()
+        let raw: [RawItem] = await withTaskGroup(of: [RawItem].self) { group in
+            for board in boards {
+                group.addTask { await fetchBoard(board) }
+            }
+            group.addTask { await fetchToutiaoHot() }
+            group.addTask { await fetchBaiduHot() }
+            var result: [RawItem] = []
+            for await list in group {
+                result.append(contentsOf: list)
+            }
+            return result
+        }
+        if !raw.isEmpty {
+            cacheLock.lock()
+            cachedRaw = raw
+            cacheDate = Date()
+            cacheLock.unlock()
+        }
+        return raw
+    }
+
     private static let directSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [:]
@@ -369,7 +501,7 @@ public enum HotTopicsFetcher {
     private static func fetchBoard(_ board: Board) async -> [RawItem] {
         guard let url = URL(string: "https://tophub.today/n/\(board.id)") else { return [] }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 15
+        request.timeoutInterval = 8
         request.setValue(
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
             forHTTPHeaderField: "User-Agent"
@@ -414,7 +546,7 @@ public enum HotTopicsFetcher {
         return items
     }
 
-    private static func fetchWebFallback(directions: [String], range: String, limit: Int) async -> [HotTopicItem] {
+    private static func fetchWebFallback(directions: [String], range: String, limit: Int, excluding: Set<String> = []) async -> [HotTopicItem] {
         let rangeLabel = range == "today" ? "今天 今日" : "本周 最近7天"
         var collected: [HotTopicItem] = []
         var seen = Set<String>()
@@ -426,8 +558,10 @@ public enum HotTopicsFetcher {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 guard title.count >= 4 else { continue }
                 guard !isPlatformEntryTitle(title) else { continue }
+                let genericFragments = ["百度百科", "维基百科", "汉语词语", "词语解释", "的意思", "知乎", "汉典"]
+                guard !genericFragments.contains(where: { title.contains($0) }) else { continue }
                 let key = normalize(title)
-                guard key.count >= 3, seen.insert(key).inserted else { continue }
+                guard key.count >= 3, !excluding.contains(key), seen.insert(key).inserted else { continue }
                 collected.append(HotTopicItem(
                     id: "web-\(collected.count + 1)-\(abs(key.hashValue))",
                     platform: "web",
@@ -443,19 +577,10 @@ public enum HotTopicsFetcher {
     }
 
     /// 抓取公开热榜，按指定方向筛选最热内容；不要求与律师行业相关，最多返回 limit 条。
-    public static func fetch(directions: [String], range: String, limit: Int) async -> [HotTopicItem] {
+    public static func fetch(directions: [String], range: String, limit: Int, excluding: [String] = []) async -> [HotTopicItem] {
         let effectiveLimit = min(max(limit, 1), 20)
         let selectedDirections = directions.isEmpty ? ["社会新闻"] : directions
-        let raw: [RawItem] = await withTaskGroup(of: [RawItem].self) { group in
-            for board in boards {
-                group.addTask { await fetchBoard(board) }
-            }
-            var result: [RawItem] = []
-            for await list in group {
-                result.append(contentsOf: list)
-            }
-            return result
-        }
+        let raw = await loadRawItems()
 
         var candidates: [Candidate] = []
         var seen = Set<String>()
@@ -482,7 +607,9 @@ public enum HotTopicsFetcher {
             return lhs.raw.rank < rhs.raw.rank
         }
 
-        var chosen = Array(candidates.prefix(effectiveLimit))
+        let excludedKeys = Set(excluding.map(normalize))
+        let fresh = candidates.filter { !excludedKeys.contains($0.key) }
+        var chosen = Array((fresh.isEmpty ? candidates : fresh).prefix(effectiveLimit))
         if chosen.count < min(effectiveLimit, 3) {
             // 方向命中很少时，用公开热榜头部内容补足，但保持已命中的方向内容在前。
             let remaining = raw.sorted { lhs, rhs in
@@ -491,7 +618,7 @@ public enum HotTopicsFetcher {
             }
             for item in remaining {
                 let key = normalize(item.title)
-                guard key.count >= 3, seen.insert(key).inserted else { continue }
+                guard key.count >= 3, !excludedKeys.contains(key), seen.insert(key).inserted else { continue }
                 guard !isPlatformEntryTitle(item.title, platformName: item.board.name) else { continue }
                 chosen.append(Candidate(raw: item, score: 0, key: key))
                 if chosen.count >= min(effectiveLimit, 8) { break }
@@ -499,7 +626,7 @@ public enum HotTopicsFetcher {
         }
 
         if chosen.isEmpty {
-            let fallback = await fetchWebFallback(directions: selectedDirections, range: range, limit: effectiveLimit)
+            let fallback = await fetchWebFallback(directions: selectedDirections, range: range, limit: effectiveLimit, excluding: excludedKeys)
             if !fallback.isEmpty { return fallback }
         }
 

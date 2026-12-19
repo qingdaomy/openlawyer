@@ -116,6 +116,7 @@ final class AppState: ObservableObject {
     @Published var contentDraft = ""
     @Published var hotTopics: [HotTopicItem] = []
     @Published var topicsGenerating = false
+    private var hotTopicSeenTitles: [String] = []
     @Published var chatSeed: ChatComposerSeed?
     @Published var modelTestResult = ""
     @Published var caseSearchStatus: String?
@@ -3300,7 +3301,27 @@ final class AppState: ObservableObject {
         let directions = settingsSnapshot.effectiveHotTopicDirections
         let range = settingsSnapshot.effectiveHotTopicRange
         let limit = settingsSnapshot.effectiveHotTopicLimit
-        let fetched = await HotTopicsFetcher.fetch(directions: directions, range: range, limit: limit)
+        let previousDraft = contentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let excluded = Array(Set(hotTopicSeenTitles + hotTopics.map(\.title)))
+        var fetched = await HotTopicsFetcher.fetch(
+            directions: directions,
+            range: range,
+            limit: limit,
+            excluding: excluded
+        )
+        if fetched.isEmpty && !excluded.isEmpty {
+            hotTopicSeenTitles.removeAll()
+            fetched = await HotTopicsFetcher.fetch(
+                directions: directions,
+                range: range,
+                limit: limit,
+                excluding: hotTopics.map(\.title)
+            )
+        }
+        hotTopicSeenTitles.append(contentsOf: fetched.map(\.title))
+        if hotTopicSeenTitles.count > 80 {
+            hotTopicSeenTitles.removeFirst(hotTopicSeenTitles.count - 80)
+        }
         hotTopics = fetched
 
         guard settingsSnapshot.isModelConfigured else {
@@ -3329,8 +3350,13 @@ final class AppState: ObservableObject {
 
         当前热点（公开热榜，已按上述方向筛选；不要求与律师行业相关）：
         \(hotText)
+        \(previousDraft.isEmpty ? "" : """
 
-        请直接输出 3 个短视频选题结果。要求：
+        上一批已生成选题（本次是换一批，必须使用全新热点、全新案例与全新切入角度，不能重复上一批标题、事件或结论）：
+        \(String(previousDraft.prefix(700)))
+        """)
+
+        请直接输出 3 个短视频选题结果。本次必须是一批全新的选题。要求：
         - 只围绕本次热点方向挑选当前最热、时效最强的话题；
         - 只输出选题结果本身，禁止输出热点筛选过程、适配判断、铺垫、寒暄、总结或结尾追问；
         - 每个选题固定包含：标题（不超过20字，强钩子但不虚假标题党）、切入角度、核心事实、可引用法条、合规边界；

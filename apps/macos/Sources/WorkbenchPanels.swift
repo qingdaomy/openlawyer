@@ -366,19 +366,13 @@ struct WorkbenchTopicsPanel: View {
 
             if !app.hotTopics.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text("当前热点 · 左右滑动查看")
-                            .scaledFont(size: 10.5, weight: .medium)
-                            .foregroundStyle(Theme.secondary)
-                        Spacer()
-                        Text("共 \(app.hotTopics.count) 条")
-                            .scaledMono(8.5)
-                            .foregroundStyle(Theme.muted)
-                    }
+                    Text("当前热点")
+                        .scaledFont(size: 10.5, weight: .medium)
+                        .foregroundStyle(Theme.secondary)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 9) {
-                            ForEach(Array(app.hotTopics.enumerated()), id: \.element.id) { index, item in
-                                hotTopicCard(item, rank: index + 1)
+                            ForEach(app.hotTopics) { item in
+                                hotTopicCard(item)
                             }
                         }
                         .padding(.vertical, 1)
@@ -506,39 +500,18 @@ struct WorkbenchTopicsPanel: View {
         app.send(prompt, imageData: nil, thread: contentId, echoUserMessage: true)
     }
 
-    private func hotTopicCard(_ item: HotTopicItem, rank: Int) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 5) {
-                Text("#\(rank)")
-                    .scaledMono(9)
-                    .foregroundStyle(Theme.amber)
-                Text(item.platformName)
-                    .scaledFont(size: 9.5, weight: .semibold)
-                    .foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Theme.accent.opacity(0.12)))
-                Spacer(minLength: 0)
-            }
-            Text(item.title)
-                .scaledFont(size: 11.5, weight: .medium)
-                .foregroundStyle(Theme.text)
-                .lineLimit(3)
-                .multilineTextAlignment(.leading)
-            if !item.snippet.isEmpty {
-                Text(item.snippet)
-                    .scaledFont(size: 9.5)
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(2)
-            }
-        }
-        .padding(10)
-        .frame(width: 220, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.panel))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border, lineWidth: 1))
+    private func hotTopicCard(_ item: HotTopicItem) -> some View {
+        Text(item.title)
+            .scaledFont(size: 11.5, weight: .medium)
+            .foregroundStyle(Theme.text)
+            .lineLimit(3)
+            .multilineTextAlignment(.leading)
+            .frame(width: 220, alignment: .topLeading)
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.panel))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border, lineWidth: 1))
     }
 }
-
 
 /// 今日选题阅读窗口：工作台或聊天生成选题后自动弹出，可阅读全文、关闭或转给内容助理继续。
 private struct TopicReadingSheet: View {

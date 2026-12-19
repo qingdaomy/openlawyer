@@ -636,36 +636,20 @@ private fun TopicsCard(state: AndroidState) {
 
         if (state.hotTopics.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("当前热点 · 左右滑动查看", color = MTheme.secondary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.weight(1f))
-                    Text("共 ${state.hotTopics.size} 条", color = MTheme.muted, fontSize = 8.5.sp, fontFamily = FontFamily.Monospace)
-                }
+                Text("当前热点", color = MTheme.secondary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    state.hotTopics.forEachIndexed { index, item ->
-                        Column(
-                            Modifier.width(180.dp).clip(RoundedCornerShape(9.dp))
+                    state.hotTopics.forEach { item ->
+                        Text(
+                            item.title, color = MTheme.text, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 3, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.width(180.dp).clip(RoundedCornerShape(9.dp))
                                 .background(MTheme.panelAlt.copy(alpha = 0.8f))
                                 .border(1.dp, MTheme.border.copy(alpha = 0.8f), RoundedCornerShape(9.dp))
-                                .padding(9.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("#${index + 1}", color = MTheme.amber, fontSize = 8.5.sp, fontFamily = FontFamily.Monospace)
-                                Text(
-                                    item.platformName, color = MTheme.accent, fontSize = 9.sp, fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.clip(CircleShape).background(MTheme.accent.copy(alpha = 0.12f))
-                                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                                )
-                            }
-                            Text(item.title, color = MTheme.text, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            if (item.snippet.isNotEmpty()) {
-                                Text(item.snippet, color = MTheme.muted, fontSize = 9.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
+                                .padding(9.dp)
+                        )
                     }
                 }
             }

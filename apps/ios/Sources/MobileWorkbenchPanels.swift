@@ -416,47 +416,21 @@ struct MobileWorkbenchTopicsCard: View {
 
             if !state.hotTopics.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text("当前热点 · 左右滑动查看")
-                            .scaledFont(size: 10.5, weight: .medium)
-                            .foregroundStyle(MTheme.secondary)
-                        Spacer()
-                        Text("共 \(state.hotTopics.count) 条")
-                            .scaledMono(8.5)
-                            .foregroundStyle(MTheme.muted)
-                    }
+                    Text("当前热点")
+                        .scaledFont(size: 10.5, weight: .medium)
+                        .foregroundStyle(MTheme.secondary)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            ForEach(Array(state.hotTopics.enumerated()), id: \.element.id) { index, item in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 4) {
-                                        Text("#\(index + 1)")
-                                            .scaledMono(8.5)
-                                            .foregroundStyle(MTheme.amber)
-                                        Text(item.platformName)
-                                            .scaledFont(size: 9, weight: .semibold)
-                                            .foregroundStyle(MTheme.accent)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 2)
-                                            .background(Capsule().fill(MTheme.accent.opacity(0.12)))
-                                        Spacer(minLength: 0)
-                                    }
-                                    Text(item.title)
-                                        .scaledFont(size: 11, weight: .medium)
-                                        .foregroundStyle(MTheme.text)
-                                        .lineLimit(3)
-                                        .multilineTextAlignment(.leading)
-                                    if !item.snippet.isEmpty {
-                                        Text(item.snippet)
-                                            .scaledFont(size: 9)
-                                            .foregroundStyle(MTheme.muted)
-                                            .lineLimit(2)
-                                    }
-                                }
-                                .padding(9)
-                                .frame(width: 180, alignment: .topLeading)
-                                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(MTheme.panelAlt.opacity(0.8)))
-                                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(MTheme.border.opacity(0.8), lineWidth: 1))
+                            ForEach(state.hotTopics) { item in
+                                Text(item.title)
+                                    .scaledFont(size: 11, weight: .medium)
+                                    .foregroundStyle(MTheme.text)
+                                    .lineLimit(3)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(width: 180, alignment: .topLeading)
+                                    .padding(9)
+                                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(MTheme.panelAlt.opacity(0.8)))
+                                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(MTheme.border.opacity(0.8), lineWidth: 1))
                             }
                         }
                         .padding(.vertical, 1)
