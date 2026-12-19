@@ -169,6 +169,7 @@ final class MobileRecordingController: NSObject, ObservableObject {
     private var audioConverter: AVAudioConverter?
     private var recordingFormat: AVAudioFormat?
     private var recordingCAFURL: URL?
+    private var tapInstalled = false
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var speechRecognizer: SFSpeechRecognizer?
@@ -285,11 +286,17 @@ final class MobileRecordingController: NSObject, ObservableObject {
         recordingCAFURL = cafURL
         audioFile = try AVAudioFile(forWriting: cafURL, settings: targetFormat.settings)
         startRecognitionRequest()
+        tapInstalled = true
         inputNode.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] buffer, _ in
             self?.handleAudioBuffer(buffer, inputFormat: inputFormat)
         }
         audioEngine.prepare()
-        try audioEngine.start()
+        do {
+            try audioEngine.start()
+        } catch {
+            removeAudioTapIfNeeded()
+            throw error
+        }
     }
 
     private func cleanupAudio() {
@@ -303,8 +310,14 @@ final class MobileRecordingController: NSObject, ObservableObject {
         audioConverter = nil
         recordingFormat = nil
         audioEngine.stop()
-        audioEngine.inputNode.removeTap(onBus: 0)
+        removeAudioTapIfNeeded()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func removeAudioTapIfNeeded() {
+        guard tapInstalled else { return }
+        tapInstalled = false
+        audioEngine.inputNode.removeTap(onBus: 0)
     }
 
     // MARK: 音频采集
@@ -312,22 +325,33 @@ final class MobileRecordingController: NSObject, ObservableObject {
     private func handleAudioBuffer(_ buffer: AVAudioPCMBuffer, inputFormat: AVAudioFormat) {
         let currentLevel = computeLevel(buffer)
         guard let targetFormat = recordingFormat, let converter = audioConverter else { return }
+        // 注意：AVAudioConverter.convert(to:from:) 只能做简单转换，不能带采样率转换（48k→16k 会抛
+        // NSException 直接闪退）。带采样率转换必须使用 withInputFrom 输入回调版本。
         let ratio = 16000.0 / max(inputFormat.sampleRate, 1)
-        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 512
         if let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) {
-            do {
-                try converter.convert(to: outBuffer, from: buffer)
-                if outBuffer.frameLength > 0 {
-                    tapLock.lock()
-                    try? audioFile?.write(from: outBuffer)
-                    recognitionRequest?.append(outBuffer)
-                    tapLock.unlock()
+            var supplied = false
+            var conversionError: NSError?
+            let status = converter.convert(to: outBuffer, error: &conversionError) { _, inputStatus in
+                if supplied {
+                    inputStatus.pointee = .noDataNow
+                    return nil
                 }
-            } catch {
-                tapLock.lock()
-                recognitionRequest?.append(buffer)
-                tapLock.unlock()
+                supplied = true
+                inputStatus.pointee = .haveData
+                return buffer
             }
+            tapLock.lock()
+            if (status == .haveData || status == .inputRanDry), outBuffer.frameLength > 0 {
+                try? audioFile?.write(from: outBuffer)
+            }
+            // 语音识别直接喂原始 tap buffer（与硬件输入格式一致），避免识别框架对 16k Int16 缓冲的格式限制。
+            recognitionRequest?.append(buffer)
+            tapLock.unlock()
+        } else {
+            tapLock.lock()
+            recognitionRequest?.append(buffer)
+            tapLock.unlock()
         }
         DispatchQueue.main.async { [weak self] in
             self?.level = currentLevel
@@ -492,7 +516,7 @@ final class MobileRecordingController: NSObject, ObservableObject {
         tapLock.unlock()
         oldRequest?.endAudio()
         audioEngine.stop()
-        audioEngine.inputNode.removeTap(onBus: 0)
+        removeAudioTapIfNeeded()
         tapLock.lock()
         audioFile = nil
         tapLock.unlock()
