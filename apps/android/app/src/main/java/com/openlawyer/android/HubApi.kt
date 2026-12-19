@@ -287,6 +287,16 @@ object HubApi {
         )
     }
 
+    suspend fun workDirectory(baseUrl: String, token: String, path: String = ""): WorkDirectoryListing = withContext(Dispatchers.IO) {
+        val endpoint = if (path.isEmpty()) "/api/workdir" else query("/api/workdir", mapOf("path" to path))
+        parseWorkDirectoryListing(JSONObject(request(baseUrl, token, endpoint, "GET", null)))
+    }
+
+    suspend fun downloadWorkFile(baseUrl: String, token: String, path: String): ByteArray = withContext(Dispatchers.IO) {
+        val endpoint = query("/api/workdir/download", mapOf("path" to path))
+        requestBytes(baseUrl, token, endpoint, "GET", null, timeoutMs = 300_000)
+    }
+
     suspend fun downloadMedia(baseUrl: String, token: String, path: String): ByteArray = withContext(Dispatchers.IO) {
         val pathWithQuery = query("/api/media", mapOf("path" to path))
         requestBytes(baseUrl, token, pathWithQuery, "GET", null)

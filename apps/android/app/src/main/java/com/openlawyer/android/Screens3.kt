@@ -43,7 +43,6 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun MeScreen(state: AndroidState) {
-    val assistantNames = remember { mutableStateMapOf<String, String>().apply { state.assistants.forEach { put(it.id, it.name) } } }
     val context = LocalContext.current
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -57,19 +56,8 @@ fun MeScreen(state: AndroidState) {
 
     LaunchedEffect(Unit) { state.loadAvatarFromHub() }
 
-    LaunchedEffect(state.assistants.size) {
-        state.assistants.forEach { if (!assistantNames.containsKey(it.id)) assistantNames[it.id] = it.name }
-    }
-
     Column(Modifier.fillMaxSize().background(MTheme.bg)) {
-        OLTopBar(title = "我的", trailing = {
-            TopTextButton("保存") {
-                state.assistants.forEach { assistant ->
-                    val name = (assistantNames[assistant.id] ?: assistant.name).trim()
-                    if (name.isNotEmpty() && name != assistant.name) state.renameAssistant(assistant, name)
-                }
-            }
-        })
+        OLTopBar(title = "我的")
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -119,23 +107,10 @@ fun MeScreen(state: AndroidState) {
                 }
             }
 
-            FormSection("我的助理") {
-                state.assistants.forEachIndexed { idx, assistant ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MAvatar(assistant, 30.dp)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            BasicTextField(
-                                value = assistantNames[assistant.id] ?: assistant.name,
-                                onValueChange = { assistantNames[assistant.id] = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = MTheme.text, fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Text(roleTitle(assistant.roleKey), color = MTheme.muted, fontSize = 9.sp)
-                        }
-                    }
-                    if (idx < state.assistants.lastIndex) FormDivider()
-                }
+            FormSection("远程工作目录") {
+                FormActionRow("Agent 工作目录", "folder", MTheme.text) { state.push(Route.WorkDirectory) }
+                FormDivider()
+                Text("远程查看 Mac Agent 工作文档，支持下载、打开和分享。", color = MTheme.muted, fontSize = 10.sp, modifier = Modifier.padding(14.dp))
             }
 
             FormSection("律师工作") {

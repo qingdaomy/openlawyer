@@ -6,7 +6,6 @@ import OpenLawyerCore
 struct MobileMe: View {
     @EnvironmentObject var state: MobileState
 
-    @State private var assistantNames: [String: String] = [:]
     @State private var avatarItem: PhotosPickerItem?
 
     private var displayName: String {
@@ -74,25 +73,6 @@ struct MobileMe: View {
                 }
                 .listRowBackground(MTheme.panel)
 
-                Section("我的助理") {
-                    ForEach(state.assistants) { assistant in
-                        HStack(spacing: 10) {
-                            MAvatar(assistant: assistant, size: 30)
-                            VStack(alignment: .leading, spacing: 2) {
-                                TextField("助理名字", text: Binding(
-                                    get: { assistantNames[assistant.id] ?? assistant.name },
-                                    set: { assistantNames[assistant.id] = $0 }
-                                ))
-                                .scaledFont(size: 12, weight: .medium)
-                                Text(roleTitle(assistant.roleKey))
-                                    .scaledFont(size: 9)
-                                    .foregroundStyle(MTheme.muted)
-                            }
-                        }
-                    }
-                }
-                .listRowBackground(MTheme.panel)
-
                 Section("律师工作") {
                     NavigationLink {
                         MobileDeliverables()
@@ -133,6 +113,33 @@ struct MobileMe: View {
                 }
                 .listRowBackground(MTheme.panel)
 
+                Section("远程工作目录") {
+                    NavigationLink {
+                        MobileWorkDirectoryView()
+                            .environmentObject(state)
+                    } label: {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(MTheme.amber.opacity(0.14))
+                                Image(systemName: "folder.fill")
+                                    .scaledFont(size: 15, weight: .medium)
+                                    .foregroundStyle(MTheme.amber)
+                            }
+                            .frame(width: 34, height: 34)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Agent 工作目录")
+                                    .scaledFont(size: 13, weight: .medium)
+                                    .foregroundStyle(MTheme.text)
+                                Text("远程查看 Mac 工作文档，支持下载、打开和分享")
+                                    .scaledFont(size: 9.5)
+                                    .foregroundStyle(MTheme.muted)
+                            }
+                        }
+                    }
+                }
+                .listRowBackground(MTheme.panel)
+
                 Section("系统") {
                     NavigationLink {
                         MobileSettings()
@@ -156,12 +163,6 @@ struct MobileMe: View {
             .background(MTheme.bg)
             .navigationTitle("我的")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("保存") { save() }
-                }
-            }
-            .onAppear(perform: load)
             .task { await state.loadAvatarFromHub() }
             .onChange(of: avatarItem) { _, item in
                 guard let item else { return }
@@ -175,32 +176,6 @@ struct MobileMe: View {
                     }
                 }
             }
-        }
-    }
-
-    private func load() {
-        assistantNames = Dictionary(uniqueKeysWithValues: state.assistants.map { ($0.id, $0.name) })
-    }
-
-    private func save() {
-        for assistant in state.assistants {
-            let name = (assistantNames[assistant.id] ?? assistant.name)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !name.isEmpty, name != assistant.name {
-                state.renameAssistant(assistant, name: name)
-            }
-        }
-    }
-
-    private func roleTitle(_ key: String) -> String {
-        switch key {
-        case "chief": return "总控 · 调度与汇总"
-        case "content": return "内容 · 选题、文案、成片、发布"
-        case "client": return "客户 · 档案、维护周期、交付"
-        case "document": return "文书 · 合同、意见、校验"
-        case "schedule": return "日程 · 预约、期限、今日安排"
-        case "intel": return "资讯 · 法规、案例、热点"
-        default: return key
         }
     }
 }

@@ -6,7 +6,7 @@ struct PDFPreviewItem: Identifiable {
     let url: URL
 }
 
-private struct PDFKitRepresentedView: UIViewRepresentable {
+struct PDFKitRepresentedView: UIViewRepresentable {
     let url: URL
 
     func makeUIView(context: Context) -> PDFView {

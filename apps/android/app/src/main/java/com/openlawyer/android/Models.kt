@@ -669,6 +669,38 @@ fun parseCaseArticleResponse(root: JSONObject): CaseArticleResponse = CaseArticl
     message = root.str("message"),
 )
 
+data class WorkDirectoryEntry(
+    val name: String,
+    val relativePath: String,
+    val isDirectory: Boolean,
+    val size: Long = 0L,
+    val modifiedAt: Double = 0.0,
+    val mimeType: String = "application/octet-stream",
+) {
+    val id: String get() = relativePath
+}
+
+data class WorkDirectoryListing(
+    val path: String,
+    val entries: List<WorkDirectoryEntry>,
+)
+
+fun parseWorkDirectoryListing(root: JSONObject): WorkDirectoryListing {
+    val arr = root.optJSONArray("entries") ?: JSONArray()
+    val entries = (0 until arr.length()).mapNotNull { i ->
+        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+        WorkDirectoryEntry(
+            name = o.str("name"),
+            relativePath = o.str("relativePath"),
+            isDirectory = o.optBoolOr("isDirectory", false),
+            size = o.optLong("size", 0L),
+            modifiedAt = o.optDouble("modifiedAt", 0.0),
+            mimeType = o.str("mimeType", "application/octet-stream"),
+        )
+    }
+    return WorkDirectoryListing(path = root.str("path"), entries = entries)
+}
+
 data class CaseSearchResponse(
     val ok: Boolean,
     val count: Int = 0,

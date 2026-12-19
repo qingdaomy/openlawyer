@@ -139,6 +139,49 @@ public struct HubClient: Sendable {
         return data
     }
 
+    public func workDirectory(path: String = "") async throws -> WorkDirectoryListing {
+        guard var components = URLComponents(
+            url: baseURL.appendingPathComponent("api/workdir"),
+            resolvingAgainstBaseURL: false
+        ) else { throw HubError.invalidURL }
+        if !path.isEmpty {
+            components.queryItems = [URLQueryItem(name: "path", value: path)]
+        }
+        guard let url = components.url else { throw HubError.invalidURL }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let detail = String(data: data, encoding: .utf8) ?? ""
+            throw HubError.http(code, detail.isEmpty ? "读取工作目录失败" : String(detail.prefix(200)))
+        }
+        guard let listing = try? JSONDecoder().decode(WorkDirectoryListing.self, from: data) else {
+            throw HubError.decoding
+        }
+        return listing
+    }
+
+    public func downloadWorkFile(path: String) async throws -> Data {
+        guard var components = URLComponents(
+            url: baseURL.appendingPathComponent("api/workdir/download"),
+            resolvingAgainstBaseURL: false
+        ) else { throw HubError.invalidURL }
+        components.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components.url else { throw HubError.invalidURL }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 300
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let detail = String(data: data, encoding: .utf8) ?? ""
+            throw HubError.http(code, detail.isEmpty ? "文件下载失败" : String(detail.prefix(200)))
+        }
+        return data
+    }
+
     public func profileAvatar() async throws -> Data {
         let url = baseURL.appendingPathComponent("api/profile/avatar")
         var request = URLRequest(url: url)

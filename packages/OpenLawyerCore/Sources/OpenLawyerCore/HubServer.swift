@@ -512,6 +512,8 @@ public final class HubServer {
     public var caseLoginHandler: (() -> Void)?
     public var caseArticleHandler: ((String) async -> CaseArticleResponse)?
     public var scanUploadHandler: ((ScanUploadRequest) async -> ScanUploadResponse)?
+    /// Mac 端「工作文档」根目录提供者，用于移动端远程查看/下载/分享。
+    public var workDirectoryRootProvider: (() -> URL?)?
     public var topicsGenerateHandler: (() async -> HotTopicsResponse?)?
     public var contentProduceHandler: ((ContentProduceRequest) -> Void)?
     /// Lets the host app intercept a remote chat message (poster/PPT/H5/video
@@ -664,6 +666,34 @@ public final class HubServer {
         }
 
         switch (request.method, request.path) {
+        case ("GET", "/api/workdir"):
+            guard let root = workDirectoryRootProvider?() else {
+                respondError(connection, status: 503, message: "工作目录尚未就绪")
+                return
+            }
+            do {
+                let listing = try WorkDirectoryStore.listing(root: root, path: request.query["path"] ?? "")
+                respondEncodable(connection, status: 200, value: listing)
+            } catch let error as WorkDirectoryAccessError {
+                respondError(connection, status: error.statusCode, message: error.localizedDescription)
+            } catch {
+                respondError(connection, status: 500, message: "读取工作目录失败")
+            }
+
+        case ("GET", "/api/workdir/download"):
+            guard let root = workDirectoryRootProvider?() else {
+                respondError(connection, status: 503, message: "工作目录尚未就绪")
+                return
+            }
+            do {
+                let file = try WorkDirectoryStore.download(root: root, path: request.query["path"] ?? "")
+                respondRaw(connection, status: 200, data: file.data, contentType: file.mimeType)
+            } catch let error as WorkDirectoryAccessError {
+                respondError(connection, status: error.statusCode, message: error.localizedDescription)
+            } catch {
+                respondError(connection, status: 500, message: "文件下载失败")
+            }
+
         case ("GET", "/api/profile/avatar"):
             guard let data = ProfileAvatarStore.loadData(), !data.isEmpty else {
                 respondError(connection, status: 404, message: "尚未设置头像")

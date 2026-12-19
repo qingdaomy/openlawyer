@@ -12,6 +12,7 @@ struct MobileProfileEdit: View {
     @State private var practiceAreas: Set<String> = []
     @State private var avatarItem: PhotosPickerItem?
     @State private var loaded = false
+    @State private var assistantNames: [String: String] = [:]
 
     private let areas = [
         "劳动纠纷", "婚姻家事", "公司商事", "刑事辩护",
@@ -102,6 +103,31 @@ struct MobileProfileEdit: View {
                 }
             }
             .listRowBackground(MTheme.panel)
+
+            Section("我的助理") {
+                if state.assistants.isEmpty {
+                    Text("连接 Mac 后会自动同步助理列表")
+                        .scaledFont(size: 11)
+                        .foregroundStyle(MTheme.muted)
+                } else {
+                    ForEach(state.assistants) { assistant in
+                        HStack(spacing: 10) {
+                            MAvatar(assistant: assistant, size: 30)
+                            VStack(alignment: .leading, spacing: 2) {
+                                TextField("助理名字", text: Binding(
+                                    get: { assistantNames[assistant.id] ?? assistant.name },
+                                    set: { assistantNames[assistant.id] = $0 }
+                                ))
+                                .scaledFont(size: 12, weight: .medium)
+                                Text(roleTitle(assistant.roleKey))
+                                    .scaledFont(size: 9)
+                                    .foregroundStyle(MTheme.muted)
+                            }
+                        }
+                    }
+                }
+            }
+            .listRowBackground(MTheme.panel)
         }
         .scrollContentBackground(.hidden)
         .background(MTheme.bg)
@@ -139,6 +165,19 @@ struct MobileProfileEdit: View {
             ?? UserDefaults.standard.string(forKey: "practiceArea").map { [$0] }
             ?? []
         )
+        assistantNames = Dictionary(uniqueKeysWithValues: state.assistants.map { ($0.id, $0.name) })
+    }
+
+    private func roleTitle(_ key: String) -> String {
+        switch key {
+        case "chief": return "总控 · 调度与汇总"
+        case "content": return "内容 · 选题、文案、成片、发布"
+        case "client": return "客户 · 档案、维护周期、交付"
+        case "document": return "文书 · 合同、意见、校验"
+        case "schedule": return "日程 · 预约、期限、今日安排"
+        case "intel": return "资讯 · 法规、案例、热点"
+        default: return key
+        }
     }
 
     private func save() {
@@ -148,6 +187,12 @@ struct MobileProfileEdit: View {
         UserDefaults.standard.set(sorted, forKey: "openlawyer.practice_areas")
         state.settings.practiceAreas = sorted
         state.saveSettings()
+        for assistant in state.assistants {
+            let raw = (assistantNames[assistant.id] ?? assistant.name).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !raw.isEmpty, raw != assistant.name {
+                state.renameAssistant(assistant, name: raw)
+            }
+        }
         dismiss()
     }
 }

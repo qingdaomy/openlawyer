@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,6 +33,12 @@ fun ProfileEditScreen(state: AndroidState) {
     var firmName by remember { mutableStateOf(state.settings.firmName) }
     val practiceAreas = remember {
         mutableStateListOf<String>().apply { addAll(state.settings.practiceAreas ?: emptyList()) }
+    }
+    val assistantNames = remember {
+        mutableStateMapOf<String, String>().apply { state.assistants.forEach { put(it.id, it.name) } }
+    }
+    LaunchedEffect(state.assistants.size) {
+        state.assistants.forEach { if (!assistantNames.containsKey(it.id)) assistantNames[it.id] = it.name }
     }
     val areas = listOf(
         "劳动纠纷", "婚姻家事", "公司商事", "刑事辩护",
@@ -54,6 +62,10 @@ fun ProfileEditScreen(state: AndroidState) {
                     practiceAreas = practiceAreas.sorted(),
                 )
                 state.saveSettings()
+                state.assistants.forEach { assistant ->
+                    val name = (assistantNames[assistant.id] ?: assistant.name).trim()
+                    if (name.isNotEmpty() && name != assistant.name) state.renameAssistant(assistant, name)
+                }
                 state.pop()
             }
         })
@@ -123,6 +135,32 @@ fun ProfileEditScreen(state: AndroidState) {
                             }
                             repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
+                    }
+                }
+            }
+            FormSection("我的助理") {
+                if (state.assistants.isEmpty()) {
+                    Text("连接 Mac 后会自动同步助理列表", color = MTheme.muted, fontSize = 11.sp, modifier = Modifier.padding(14.dp))
+                } else {
+                    state.assistants.forEachIndexed { idx, assistant ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            MAvatar(assistant, 30.dp)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                BasicTextField(
+                                    value = assistantNames[assistant.id] ?: assistant.name,
+                                    onValueChange = { assistantNames[assistant.id] = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(color = MTheme.text, fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(roleTitle(assistant.roleKey), color = MTheme.muted, fontSize = 9.sp)
+                            }
+                        }
+                        if (idx < state.assistants.lastIndex) FormDivider()
                     }
                 }
             }

@@ -187,7 +187,7 @@ fun ScanActionMenu(
                 )
                 ScanMenuTile(
                     title = "录音",
-                    subtitle = "熄屏录音 · 同声传译",
+                    subtitle = "黑屏熄屏录音 · 同声传译",
                     icon = Icons.Rounded.Mic,
                     tint = MTheme.red,
                     modifier = Modifier.weight(1f),

@@ -38,7 +38,7 @@ struct MobilePlusMenuSheet: View {
                 )
                 actionCard(
                     title: "录音",
-                    subtitle: "熄屏录音 · 同声传译",
+                    subtitle: "黑屏熄屏录音 · 同声传译",
                     symbol: "mic.fill",
                     tint: MTheme.red,
                     action: onRecord

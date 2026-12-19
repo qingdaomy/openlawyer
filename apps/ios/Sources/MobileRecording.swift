@@ -29,7 +29,7 @@ enum MobileRecordingMode: String, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .screenOff: return "锁屏或切到后台也会继续录音，并实时转写文字"
+        case .screenOff: return "关闭屏幕（黑屏）或锁屏后仍继续录音，并实时转写文字"
         case .interpret: return "边说边识别，并实时翻译成目标语言（中英互译）"
         }
     }
@@ -890,8 +890,8 @@ struct MobileRecordingFlow: View {
                 startButton
                 Text(
                     mode == .interpret
-                        ? "录音期间可锁屏或切到后台，录音与识别会继续；返回 App 或点击顶部状态栏可查看。"
-                        : "熄屏或锁屏后会继续录音与转写；返回 App 可随时查看实时文字并结束保存。"
+                        ? "录音期间关闭屏幕（黑屏）、锁屏或切到后台，录音与识别会继续；点亮返回 App 或点顶部状态栏可查看。"
+                        : "开始后可按电源键关闭屏幕（黑屏）或锁屏，录音与转写会继续；点亮返回 App 可查看实时文字并结束保存。"
                 )
                 .scaledFont(size: 10.5)
                 .foregroundStyle(MTheme.muted)
@@ -925,7 +925,7 @@ struct MobileRecordingFlow: View {
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
-                featureRow("锁屏、熄屏或切到后台后仍继续录音与转写")
+                featureRow("手机关闭屏幕（黑屏）、锁屏或切到后台后仍继续录音与转写")
                 featureRow("一边录音，一边实时识别语音文字并自动分段")
                 featureRow("结束后保存音频与文字稿到本机「文件 → OpenLawyer → 录音」")
             }
@@ -1069,7 +1069,7 @@ struct MobileRecordingFlow: View {
                 Text(
                     controller.phase == .saving
                         ? "正在保存音频与文字稿…"
-                        : "可锁屏或熄屏，录音与实时转写会继续"
+                        : "手机黑屏/锁屏中，录音与实时转写会继续"
                 )
                 .scaledFont(size: 10.5)
                 .foregroundStyle(MTheme.muted)

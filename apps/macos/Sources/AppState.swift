@@ -585,6 +585,10 @@ final class AppState: ObservableObject {
             }
         }
 
+        HubServer.shared.workDirectoryRootProvider = {
+            WorkDocumentsFolder.prepare()
+        }
+
         HubServer.shared.scanUploadHandler = { request in
             let rawName = request.fileName.trimmingCharacters(in: .whitespacesAndNewlines)
             let baseName = rawName.isEmpty ? "扫描件-\(Int(Date().timeIntervalSince1970))" : (rawName as NSString).deletingPathExtension

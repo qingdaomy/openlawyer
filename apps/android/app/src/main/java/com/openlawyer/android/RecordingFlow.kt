@@ -92,7 +92,7 @@ fun RecordModeChooserDialog(
                     RecordModeCard(
                         mode = RecordingMode.SCREEN_OFF,
                         title = "熄屏录音",
-                        subtitle = "锁屏、熄屏或切到后台后继续录音与转写，适合会议、谈话记录。",
+                        subtitle = "手机关闭屏幕（黑屏）、锁屏或切到后台后继续录音与转写，适合会议、谈话记录。",
                         icon = Icons.Rounded.Mic,
                         tint = MTheme.accent,
                         modifier = Modifier.weight(1f),
@@ -444,7 +444,7 @@ private fun RecordingReadyView(
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(mode.title, color = MTheme.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        if (mode == RecordingMode.INTERPRET) "边说边识别，逐句翻译并保存双语文字稿" else "边录边转写文字，锁屏与熄屏后继续录音",
+                        if (mode == RecordingMode.INTERPRET) "边说边识别，逐句翻译并保存双语文字稿" else "边录边转写文字，手机黑屏/锁屏后继续录音",
                         color = MTheme.secondary,
                         fontSize = 11.sp
                     )
@@ -458,7 +458,7 @@ private fun RecordingReadyView(
                 )
             } else {
                 listOf(
-                    "锁屏、熄屏或切到后台后持续录音，不错过关键内容",
+                    "手机关闭屏幕（黑屏）、锁屏或切到后台后持续录音，不错过关键内容",
                     "录音同时实时转写为文字，自动分段",
                     "结束后保存音频与完整文字稿到本机",
                 )
@@ -597,7 +597,7 @@ private fun RecordingReadyView(
             if (mode == RecordingMode.INTERPRET) {
                 "录音期间可锁屏或切到后台，录音与识别会继续；点击通知栏或返回 App 可停止并保存。"
             } else {
-                "熄屏后仍会继续录音与转写；可从通知栏点击「停止并保存」，或返回 App 停止。"
+                "开始后可按电源键关闭屏幕（黑屏）或锁屏，录音与转写会继续；可从通知栏点击「停止并保存」，或点亮返回 App 停止。"
             },
             color = MTheme.muted,
             fontSize = 10.5.sp,
@@ -686,7 +686,7 @@ private fun RecordingActiveView(
                     when {
                         ui.finishing -> "正在保存…"
                         mode == RecordingMode.INTERPRET -> "同声传译中 · ${sourceLang.label} → ${sourceLang.other.label}"
-                        else -> "正在录音"
+                        else -> "熄屏录音中"
                     },
                     color = MTheme.text,
                     fontSize = 13.sp,
@@ -715,7 +715,7 @@ private fun RecordingActiveView(
                 }
             }
             Text(
-                if (ui.finishing) "正在保存音频与文字稿…" else "可锁屏或熄屏，录音与实时转写会继续",
+                if (ui.finishing) "正在保存音频与文字稿…" else "手机黑屏/锁屏中，录音与实时转写会继续",
                 color = MTheme.muted,
                 fontSize = 10.5.sp
             )
