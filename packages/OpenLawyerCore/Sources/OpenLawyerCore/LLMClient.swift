@@ -20,6 +20,9 @@ public enum LLMError: Error, LocalizedError {
         case .http(let code, let body):
             switch code {
             case 401:
+                if body.lowercased().contains("api_key_expired") || body.lowercased().contains("expired") {
+                    return "模型 API Key 已过期（401），请到模型服务商控制台重新生成 API Key，并在 设置 → 模型 中替换"
+                }
                 return "模型 API Key 与接口地址不匹配或已失效（401），请核对接口地址和 API Key"
             case 403:
                 return "模型拒绝访问（403），请检查 API Key 权限或模型开通状态"

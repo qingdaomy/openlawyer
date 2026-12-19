@@ -30,6 +30,8 @@ data class ChatReplyDto(
 
 data class ContractSendResult(val ok: Boolean, val message: String)
 
+data class ScanUploadResult(val ok: Boolean, val fileName: String, val message: String)
+
 object HubApi {
     private const val CONNECT_TIMEOUT = 10_000
     private const val READ_TIMEOUT = 120_000
@@ -267,6 +269,24 @@ object HubApi {
         Unit
     }
 
+    suspend fun uploadScan(
+        baseUrl: String,
+        token: String,
+        fileName: String,
+        pdfBytes: ByteArray,
+    ): ScanUploadResult = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("fileName", fileName)
+            .put("pdfBase64", android.util.Base64.encodeToString(pdfBytes, android.util.Base64.NO_WRAP))
+            .toString()
+        val root = JSONObject(request(baseUrl, token, "/api/scans/upload", "POST", payload, timeoutMs = 180_000))
+        ScanUploadResult(
+            ok = root.optBoolean("ok", false),
+            fileName = root.optString("fileName", ""),
+            message = root.optString("message", ""),
+        )
+    }
+
     suspend fun downloadMedia(baseUrl: String, token: String, path: String): ByteArray = withContext(Dispatchers.IO) {
         val pathWithQuery = query("/api/media", mapOf("path" to path))
         requestBytes(baseUrl, token, pathWithQuery, "GET", null)
@@ -307,8 +327,10 @@ object HubApi {
             setRequestProperty("Content-Type", "application/json")
         }
         if (body != null) {
+            val payload = body.toByteArray(Charsets.UTF_8)
             connection.setDoOutput(true)
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            connection.setFixedLengthStreamingMode(payload.size)
+            connection.outputStream.use { it.write(payload) }
         }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream

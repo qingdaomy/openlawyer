@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -87,6 +88,9 @@ fun DashboardScreen(state: AndroidState) {
     val pending = state.approvals.filter { it.isPending }
     var showAddContact by remember { mutableStateOf(false) }
     var showOrderEditor by remember { mutableStateOf(false) }
+    var showScanMenu by remember { mutableStateOf(false) }
+    var showDocumentScanner by remember { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         state.loadMetrics()
@@ -104,7 +108,7 @@ fun DashboardScreen(state: AndroidState) {
                 .padding(top = 14.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            GreetingHeader(state)
+            GreetingHeader(state, onAdd = { showScanMenu = true })
             QuickEntriesRow(state)
 
             state.workbenchSections.forEach { section ->
@@ -150,6 +154,28 @@ fun DashboardScreen(state: AndroidState) {
     }
     if (showOrderEditor) {
         WorkbenchOrderDialog(state) { showOrderEditor = false }
+    }
+    if (showScanMenu) {
+        ScanActionMenu(
+            onDismiss = { showScanMenu = false },
+            onScan = {
+                showScanMenu = false
+                showDocumentScanner = true
+            },
+            onQr = {
+                showScanMenu = false
+                showQrScanner = true
+            },
+        )
+    }
+    if (showDocumentScanner) {
+        DocumentScannerDialog(state) { showDocumentScanner = false }
+    }
+    if (showQrScanner) {
+        QRScannerSheet(onDismiss = { showQrScanner = false }) { code ->
+            showQrScanner = false
+            state.pair(code)
+        }
     }
 }
 
@@ -361,7 +387,7 @@ private fun WorkbenchOrderDialog(state: AndroidState, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun GreetingHeader(state: AndroidState) {
+private fun GreetingHeader(state: AndroidState, onAdd: () -> Unit) {
     val dateText = OLDateFormat.monthDayWeek(System.currentTimeMillis())
     val name = state.settings.lawyerName.trim().ifEmpty { "律师" }
     Row(
@@ -389,6 +415,18 @@ private fun GreetingHeader(state: AndroidState) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(greetingText(state), color = MTheme.text, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
             Text(dateText, color = MTheme.secondary, fontSize = 11.5.sp)
+        }
+        Spacer(Modifier.weight(1f))
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(MTheme.panel)
+                .border(1.dp, MTheme.border, CircleShape)
+                .clickable(onClick = onAdd),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Add, contentDescription = "添加", tint = MTheme.accent, modifier = Modifier.size(20.dp))
         }
     }
 }

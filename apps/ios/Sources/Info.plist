@@ -26,7 +26,11 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>扫描桌面端二维码，建立与 Mac 的配对。</string>
+	<string>扫描纸质文档并拍照生成 PDF，以及扫描桌面端二维码连接 Mac。</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>连接你本机的 OpenLawyer Hub，数据不经过第三方服务器。</string>
 	<key>UILaunchScreen</key>

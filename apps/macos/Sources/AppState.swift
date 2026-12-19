@@ -585,6 +585,34 @@ final class AppState: ObservableObject {
             }
         }
 
+        HubServer.shared.scanUploadHandler = { request in
+            let rawName = request.fileName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let baseName = rawName.isEmpty ? "扫描件-\(Int(Date().timeIntervalSince1970))" : (rawName as NSString).deletingPathExtension
+            let safeBase = baseName
+                .replacingOccurrences(of: "/", with: "-")
+                .replacingOccurrences(of: ":", with: "-")
+                .replacingOccurrences(of: "\\", with: "-")
+            guard let data = Data(base64Encoded: request.pdfBase64), !data.isEmpty else {
+                return ScanUploadResponse(ok: false, message: "扫描件 PDF 为空")
+            }
+            WorkDocumentsFolder.prepare()
+            let dir = WorkDocumentsFolder.exports
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var candidate = dir.appendingPathComponent("\(safeBase.isEmpty ? "扫描件" : safeBase).pdf")
+            var counter = 2
+            while FileManager.default.fileExists(atPath: candidate.path) {
+                candidate = dir.appendingPathComponent("\(safeBase.isEmpty ? "扫描件" : safeBase)-\(counter).pdf")
+                counter += 1
+            }
+            do {
+                try data.write(to: candidate, options: .atomic)
+                WorkDocumentHistoryStore.shared.scanNow()
+                return ScanUploadResponse(ok: true, fileName: candidate.lastPathComponent, path: candidate.path, message: "已保存到 Mac 工作文档")
+            } catch {
+                return ScanUploadResponse(ok: false, message: "保存失败：\(error.localizedDescription)")
+            }
+        }
+
         HubServer.shared.topicsGenerateHandler = { [weak self] in
             guard let self else { return nil }
             return await self.generateTopicsBundle()

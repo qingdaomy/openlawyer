@@ -192,6 +192,14 @@ public struct HubClient: Sendable {
         _ = try await post("/api/cases/open", body: EmptyRequest(), as: EmptyResponse.self)
     }
 
+    public func uploadScan(fileName: String, pdfData: Data) async throws -> ScanUploadResponse {
+        try await post(
+            "/api/scans/upload",
+            body: ScanUploadRequest(fileName: fileName, pdfBase64: pdfData.base64EncodedString()),
+            as: ScanUploadResponse.self
+        )
+    }
+
     public func generateTopics() async throws -> HotTopicsResponse {
         try await post("/api/topics/generate", body: EmptyRequest(), as: HotTopicsResponse.self)
     }

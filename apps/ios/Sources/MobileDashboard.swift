@@ -1,6 +1,11 @@
 import SwiftUI
 import OpenLawyerCore
 
+private enum PlusAction {
+    case scan
+    case qr
+}
+
 struct MobileDashboard: View {
     @EnvironmentObject var state: MobileState
     @State private var showApprovals = false
@@ -8,6 +13,10 @@ struct MobileDashboard: View {
     @State private var sectionOrder = MobileWorkbenchOrderStore.load()
     @State private var showOrderEditor = false
     @State private var smartDestination: MobileSmartDestination?
+    @State private var showPlusMenu = false
+    @State private var showDocumentScanner = false
+    @State private var showQRScanner = false
+    @State private var pendingPlusAction: PlusAction?
 
     private var calendar: Calendar { Calendar.current }
 
@@ -96,6 +105,36 @@ struct MobileDashboard: View {
             .sheet(isPresented: $showOrderEditor) {
                 MobileWorkbenchOrderSheet(order: $sectionOrder) {
                     MobileWorkbenchOrderStore.save(sectionOrder)
+                }
+            }
+            .sheet(isPresented: $showPlusMenu, onDismiss: {
+                switch pendingPlusAction {
+                case .scan: showDocumentScanner = true
+                case .qr: showQRScanner = true
+                case nil: break
+                }
+                pendingPlusAction = nil
+            }) {
+                MobilePlusMenuSheet(
+                    onScan: {
+                        pendingPlusAction = .scan
+                        showPlusMenu = false
+                    },
+                    onQR: {
+                        pendingPlusAction = .qr
+                        showPlusMenu = false
+                    }
+                )
+                .presentationDetents([.height(232)])
+                .presentationDragIndicator(.visible)
+            }
+            .fullScreenCover(isPresented: $showDocumentScanner) {
+                MobileScanFlow()
+                    .environmentObject(state)
+            }
+            .fullScreenCover(isPresented: $showQRScanner) {
+                QRScannerSheet { code in
+                    state.pair(with: code)
                 }
             }
             .onAppear {
@@ -325,6 +364,19 @@ struct MobileDashboard: View {
                     .foregroundStyle(MTheme.secondary)
             }
             Spacer(minLength: 0)
+
+            Button {
+                showPlusMenu = true
+            } label: {
+                Image(systemName: "plus")
+                    .scaledFont(size: 17, weight: .semibold)
+                    .foregroundStyle(MTheme.accent)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(MTheme.panel))
+                    .overlay(Circle().stroke(MTheme.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("添加")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 4)

@@ -435,6 +435,28 @@ public struct ChatRequest: Codable, Sendable {
     }
 }
 
+public struct ScanUploadRequest: Codable, Sendable {
+    public let fileName: String
+    public let pdfBase64: String
+    public init(fileName: String, pdfBase64: String) {
+        self.fileName = fileName
+        self.pdfBase64 = pdfBase64
+    }
+}
+
+public struct ScanUploadResponse: Codable, Sendable {
+    public let ok: Bool
+    public let fileName: String
+    public let path: String
+    public let message: String
+    public init(ok: Bool, fileName: String = "", path: String = "", message: String = "") {
+        self.ok = ok
+        self.fileName = fileName
+        self.path = path
+        self.message = message
+    }
+}
+
 public struct ChatResponse: Codable, Sendable {
     public let assistantId: String
     public let text: String
@@ -489,6 +511,7 @@ public final class HubServer {
     }
     public var caseLoginHandler: (() -> Void)?
     public var caseArticleHandler: ((String) async -> CaseArticleResponse)?
+    public var scanUploadHandler: ((ScanUploadRequest) async -> ScanUploadResponse)?
     public var topicsGenerateHandler: (() async -> HotTopicsResponse?)?
     public var contentProduceHandler: ((ContentProduceRequest) -> Void)?
     /// Lets the host app intercept a remote chat message (poster/PPT/H5/video
@@ -584,7 +607,7 @@ public final class HubServer {
                 connection.cancel()
                 return
             }
-            if accumulated.count > 2_000_000 {
+            if accumulated.count > 40_000_000 {
                 connection.cancel()
                 return
             }
@@ -691,6 +714,26 @@ public final class HubServer {
                 let result = await handler() ?? HotTopicsResponse(ok: false, message: "今日选题生成未配置")
                 self.respondEncodable(connection, status: 200, value: result)
             }
+
+        case ("POST", "/api/scans/upload"):
+            guard let body = try? JSONDecoder().decode(ScanUploadRequest.self, from: request.body),
+                  let data = Data(base64Encoded: body.pdfBase64),
+                  !data.isEmpty,
+                  data.count <= 24_000_000 else {
+                respondEncodable(connection, status: 200,
+                                 value: ScanUploadResponse(ok: false, message: "扫描件 PDF 格式不正确或过大"))
+                return
+            }
+            guard let handler = scanUploadHandler else {
+                respondEncodable(connection, status: 200,
+                                 value: ScanUploadResponse(ok: false, message: "扫描件保存未配置"))
+                return
+            }
+            Task {
+                let result = await handler(body)
+                self.respondEncodable(connection, status: 200, value: result)
+            }
+            return
 
         case ("POST", "/api/cases/open"):
             caseLoginHandler?()
