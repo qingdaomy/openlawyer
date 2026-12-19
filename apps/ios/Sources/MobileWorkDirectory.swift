@@ -15,8 +15,9 @@ private struct RemoteSharePayload: Identifiable {
 
 struct MobileWorkDirectoryView: View {
     @EnvironmentObject var state: MobileState
+    @Environment(\.dismiss) private var dismiss
 
-    @State private var path = ""
+    @State private var path: String
     @State private var entries: [WorkDirectoryEntry] = []
     @State private var loading = false
     @State private var loaded = false
@@ -24,6 +25,10 @@ struct MobileWorkDirectoryView: View {
     @State private var downloadingID: String?
     @State private var previewFile: RemoteDownloadedFile?
     @State private var sharePayload: RemoteSharePayload?
+
+    init(initialPath: String = "") {
+        _path = State(initialValue: initialPath)
+    }
 
     private var title: String {
         if path.isEmpty { return "Agent 工作目录" }
@@ -34,7 +39,7 @@ struct MobileWorkDirectoryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 pathHeader
-                if loading && !loaded {
+                if !loaded && errorText.isEmpty {
                     loadingCard
                 } else if !errorText.isEmpty && entries.isEmpty {
                     errorCard
@@ -82,7 +87,7 @@ struct MobileWorkDirectoryView: View {
             Spacer(minLength: 4)
             if !path.isEmpty {
                 Button("上一级") {
-                    goParent()
+                    dismiss()
                 }
                 .scaledFont(size: 11, weight: .medium)
                 .foregroundStyle(MTheme.accent)
@@ -170,49 +175,23 @@ struct MobileWorkDirectoryView: View {
 
     private func entryRow(_ entry: WorkDirectoryEntry) -> some View {
         HStack(spacing: 8) {
-            Button {
-                handleTap(entry)
-            } label: {
-                HStack(spacing: 11) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(entry.isDirectory ? MTheme.amber.opacity(0.15) : fileTint(entry).opacity(0.13))
-                        Image(systemName: symbol(for: entry))
-                            .scaledFont(size: 15, weight: .medium)
-                            .foregroundStyle(entry.isDirectory ? MTheme.amber : fileTint(entry))
-                    }
-                    .frame(width: 36, height: 36)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(entry.name)
-                            .scaledFont(size: 12.5, weight: .medium)
-                            .foregroundStyle(MTheme.text)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                        Text(subtitle(entry))
-                            .scaledFont(size: 9.5)
-                            .foregroundStyle(MTheme.muted)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    if downloadingID == entry.id {
-                        ProgressView().controlSize(.small)
-                    } else if entry.isDirectory {
-                        Image(systemName: "chevron.right")
-                            .scaledFont(size: 10, weight: .semibold)
-                            .foregroundStyle(MTheme.muted)
-                    } else {
-                        Image(systemName: "arrow.down.circle")
-                            .scaledFont(size: 15)
-                            .foregroundStyle(MTheme.accent)
-                    }
+            if entry.isDirectory {
+                NavigationLink {
+                    MobileWorkDirectoryView(initialPath: entry.relativePath)
+                        .environmentObject(state)
+                } label: {
+                    entryMainLabel(entry)
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(downloadingID != nil)
+                .buttonStyle(.plain)
+            } else {
+                Button {
+                    download(entry, shareAfter: false)
+                } label: {
+                    entryMainLabel(entry)
+                }
+                .buttonStyle(.plain)
+                .disabled(downloadingID != nil)
 
-            if !entry.isDirectory {
                 Button {
                     download(entry, shareAfter: true)
                 } label: {
@@ -230,6 +209,44 @@ struct MobileWorkDirectoryView: View {
         .padding(11)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(MTheme.panel))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(MTheme.border, lineWidth: 1))
+    }
+
+    private func entryMainLabel(_ entry: WorkDirectoryEntry) -> some View {
+        HStack(spacing: 11) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(entry.isDirectory ? MTheme.amber.opacity(0.15) : fileTint(entry).opacity(0.13))
+                Image(systemName: symbol(for: entry))
+                    .scaledFont(size: 15, weight: .medium)
+                    .foregroundStyle(entry.isDirectory ? MTheme.amber : fileTint(entry))
+            }
+            .frame(width: 36, height: 36)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.name)
+                    .scaledFont(size: 12.5, weight: .medium)
+                    .foregroundStyle(MTheme.text)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(subtitle(entry))
+                    .scaledFont(size: 9.5)
+                    .foregroundStyle(MTheme.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if downloadingID == entry.id {
+                ProgressView().controlSize(.small)
+            } else if entry.isDirectory {
+                Image(systemName: "chevron.right")
+                    .scaledFont(size: 10, weight: .semibold)
+                    .foregroundStyle(MTheme.muted)
+            } else {
+                Image(systemName: "arrow.down.circle")
+                    .scaledFont(size: 15)
+                    .foregroundStyle(MTheme.accent)
+            }
+        }
+        .contentShape(Rectangle())
     }
 
     private func subtitle(_ entry: WorkDirectoryEntry) -> String {
@@ -302,26 +319,6 @@ struct MobileWorkDirectoryView: View {
             entries = []
             errorText = "读取工作目录失败：\(error.localizedDescription)"
         }
-    }
-
-    private func handleTap(_ entry: WorkDirectoryEntry) {
-        if entry.isDirectory {
-            path = entry.relativePath
-            entries = []
-            loaded = false
-            Task { await reload() }
-        } else {
-            download(entry, shareAfter: false)
-        }
-    }
-
-    private func goParent() {
-        guard !path.isEmpty else { return }
-        let parent = (path as NSString).deletingLastPathComponent
-        path = parent == "." ? "" : parent
-        entries = []
-        loaded = false
-        Task { await reload() }
     }
 
     private func download(_ entry: WorkDirectoryEntry, shareAfter: Bool) {
