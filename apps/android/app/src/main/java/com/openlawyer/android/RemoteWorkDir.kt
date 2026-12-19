@@ -135,35 +135,6 @@ fun WorkDirectoryScreen(state: AndroidState) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                Modifier.fillMaxWidth().mCard(padding = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(MTheme.amber.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) { SymbolIcon("folder", MTheme.amber, 17.dp) }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        if (folderPath.isEmpty()) "Mac Agent · 工作文档" else folderPath,
-                        color = MTheme.text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        if (state.hubConnected) "已连接 Mac · 支持下载、打开和分享" else "未连接 Mac，无法读取远程目录",
-                        color = if (state.hubConnected) MTheme.secondary else MTheme.amber, fontSize = 10.sp
-                    )
-                }
-                if (folderPath.isNotEmpty()) {
-                    Text(
-                        "上一级", color = MTheme.accent, fontSize = 11.sp, fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clip(CircleShape).background(MTheme.accent.copy(alpha = 0.12f))
-                            .clickable { goParent() }.padding(horizontal = 9.dp, vertical = 6.dp)
-                    )
-                }
-            }
-
             when {
                 loading && !loadedOnce -> WorkDirectoryLoadingCard()
                 errorText.isNotEmpty() && entries.isEmpty() -> WorkDirectoryErrorCard(errorText) { load(folderPath) }

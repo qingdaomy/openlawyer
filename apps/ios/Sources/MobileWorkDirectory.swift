@@ -38,7 +38,6 @@ struct MobileWorkDirectoryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                pathHeader
                 if !loaded && errorText.isEmpty {
                     loadingCard
                 } else if !errorText.isEmpty && entries.isEmpty {
@@ -57,6 +56,18 @@ struct MobileWorkDirectoryView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await reload() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .scaledFont(size: 14, weight: .medium)
+                }
+                .disabled(loading)
+                .accessibilityLabel("刷新")
+            }
+        }
         .refreshable { await reload() }
         .task { await reload() }
         .sheet(item: $previewFile) { file in
@@ -65,52 +76,6 @@ struct MobileWorkDirectoryView: View {
         .sheet(item: $sharePayload) { payload in
             ActivityView(items: payload.items)
         }
-    }
-
-    private var pathHeader: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "externaldrive.connected.to.line.below.fill")
-                .scaledFont(size: 16, weight: .medium)
-                .foregroundStyle(MTheme.amber)
-                .frame(width: 36, height: 36)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(MTheme.amber.opacity(0.14)))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(path.isEmpty ? "Mac Agent · 工作文档" : path)
-                    .scaledFont(size: 12.5, weight: .semibold)
-                    .foregroundStyle(MTheme.text)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                Text(state.hubConnected ? "已连接 Mac · 支持下载、打开和分享" : "未连接 Mac，无法读取远程目录")
-                    .scaledFont(size: 10)
-                    .foregroundStyle(state.hubConnected ? MTheme.secondary : MTheme.amber)
-            }
-            Spacer(minLength: 4)
-            if !path.isEmpty {
-                Button("上一级") {
-                    dismiss()
-                }
-                .scaledFont(size: 11, weight: .medium)
-                .foregroundStyle(MTheme.accent)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(MTheme.accent.opacity(0.12)))
-                .buttonStyle(.plain)
-            }
-            Button {
-                Task { await reload() }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .scaledFont(size: 13, weight: .medium)
-                    .foregroundStyle(MTheme.accent)
-                    .frame(width: 30, height: 30)
-                    .background(Circle().fill(MTheme.accent.opacity(0.10)))
-            }
-            .buttonStyle(.plain)
-            .disabled(loading)
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(MTheme.panel))
-        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(MTheme.border, lineWidth: 1))
     }
 
     private var loadingCard: some View {
