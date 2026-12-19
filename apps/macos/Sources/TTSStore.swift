@@ -111,7 +111,7 @@ enum TTSVoiceStore {
                 process.executableURL = venv
                 process.arguments = [
                     "--voice", voiceID,
-                    "--rate", edgeRate(rate),
+                    "--rate=\(edgeRate(rate))",
                     "--text", "这是配音试听，律师可以选择更自然的声音。",
                     "--write-media", output.path
                 ]

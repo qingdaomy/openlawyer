@@ -38,6 +38,7 @@ public enum ContentText {
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
         let prefixes = [
+            "口播标题：", "口播标题:", "视频标题：", "视频标题:",
             "文案标题：", "文案标题:",
             "推荐标题：", "推荐标题:", "发布标题：", "发布标题:",
             "备选标题：", "备选标题:",
@@ -105,6 +106,7 @@ public enum ContentText {
 
         // 2. 显式标题标签。
         let prefixes = [
+            "口播标题：", "口播标题:", "视频标题：", "视频标题:",
             "文案标题：", "文案标题:", "推荐标题：", "推荐标题:", "发布标题：", "发布标题:",
             "备选标题：", "备选标题:", "标题：", "标题:", "推荐：", "推荐:",
             "备选一：", "备选一:", "备选二：", "备选二:", "备选三：", "备选三:", "备选：", "备选:"
@@ -155,6 +157,115 @@ public enum ContentText {
         }
 
         return nil
+    }
+
+    /// 清理真正要进入配音与字幕的口播正文：去掉标题标签、流程说明、AI 过程、分镜/字幕提示、
+    /// 以及“口播标题：”“正文：”等模型输出格式词，避免被 TTS 念出来。
+    public static func cleanSpokenScript(_ raw: String, lawyerName: String = "") -> String {
+        let text = sanitizeAssistantReply(raw, lawyerName: lawyerName)
+        var lines: [String] = []
+        let metaContains = [
+            "标题已锁定", "标题锁定", "文案已锁定", "现在走「生成成片」", "规格如下",
+            "回复「直接进成片」", "请审片", "请确认是否", "回复直接进成片"
+        ]
+        let skipPrefixes = [
+            "口播标题", "文案标题", "视频标题", "推荐标题", "发布标题", "备选标题", "标题",
+            "封面标题", "分镜脚本", "分镜", "画面", "镜头", "字幕", "角标字幕", "封面",
+            "备注", "说明", "提示", "标签", "话题", "关键词", "核心事实", "切入角度",
+            "引用法条", "可引用法条", "合规边界", "片头", "片尾"
+        ]
+        let keepLabels: Set<String> = [
+            "口播稿", "口播文案", "口播正文", "正文", "视频文案", "文案",
+            "逐字稿", "解说词", "旁白", "配音稿"
+        ]
+        let bareSkip: Set<String> = [
+            "正文", "口播稿", "口播文案", "口播正文", "文案", "标题", "口播标题",
+            "分镜脚本", "画面", "字幕", "片头", "片尾"
+        ]
+        let cutMarkers = ["发布标题", "推荐标题", "备选标题", "分镜脚本", "画面提示词", "生图提示词"]
+
+        let stopLabels = ["发布标题", "推荐标题", "备选标题", "分镜脚本", "画面提示词", "生图提示词"]
+        var stopped = false
+        for rawLine in text.components(separatedBy: .newlines) {
+            if stopped { break }
+            var line = rawLine
+                .replacingOccurrences(of: "^\\s*#{1,6}\\s*", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\\*\\*|__", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            if line.range(of: "^[-*_]\\s*([-*_]\\s*){2,}$", options: .regularExpression) != nil {
+                continue
+            }
+            if stopLabels.contains(where: { line.hasPrefix($0) }) { break }
+            for marker in cutMarkers {
+                if let range = line.range(of: marker) {
+                    if range.lowerBound == line.startIndex {
+                        stopped = true
+                        line = ""
+                    } else {
+                        line = String(line[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        stopped = true
+                    }
+                    break
+                }
+            }
+            guard !line.isEmpty else { continue }
+            if metaContains.contains(where: { line.contains($0) }) { continue }
+            if line.range(of: "^(?:AI|人工智能)\\s*(?:生成|制作|分析)?(?:过程|说明|记录|提示词)\\s*[：:]", options: .regularExpression) != nil {
+                continue
+            }
+            if line.range(of: "^(?:生成|分析|思考|制作)过程\\s*[：:]", options: .regularExpression) != nil { continue }
+            if line.range(of: "^(?:以下|下面).{0,20}(?:文案|口播|脚本|视频)", options: .regularExpression) != nil { continue }
+            if line.range(of: "^(?:已为|已帮)(?:您|你).{0,20}(?:生成|整理|写好|完成)", options: .regularExpression) != nil { continue }
+
+            var handledLabel = false
+            if let colon = line.firstIndex(where: { $0 == "：" || $0 == ":" }) {
+                let label = String(line[..<colon])
+                    .replacingOccurrences(of: " ", with: "")
+                    .replacingOccurrences(of: "\\u{3000}", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let tail = String(line[line.index(after: colon)...])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if skipPrefixes.contains(where: { label == $0 || label.hasPrefix($0) }) {
+                    continue
+                }
+                if keepLabels.contains(label)
+                    || keepLabels.contains(where: { label.hasSuffix($0) && label.count <= $0.count + 4 }) {
+                    line = tail
+                    if line.isEmpty { continue }
+                    handledLabel = true
+                }
+            }
+            if !handledLabel, bareSkip.contains(line) { continue }
+
+            line = line.replacingOccurrences(of: "^\\s*(?:[-*•·]|\\d+[.、．)）])\\s*", with: "", options: .regularExpression)
+            line = line.replacingOccurrences(
+                of: "[（(【\\[]\\s*(?:AI|人工智能)(?:生成|辅助|制作)?\\s*[）)】\\]]",
+                with: "",
+                options: .regularExpression
+            )
+            if trimmedQuotes(line) { line = unwrapQuotes(line) }
+            line = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.count <= 2 { continue }
+            lines.append(line)
+        }
+        var merged = lines.joined(separator: "\n")
+            .replacingOccurrences(of: "\\n{3,}", with: "\\n\\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // 整段被引号包住时 unwrap。
+        if merged.hasPrefix("“"), merged.hasSuffix("”"), merged.count > 2 {
+            merged = String(merged.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return merged
+    }
+
+    private static func trimmedQuotes(_ line: String) -> Bool {
+        (line.hasPrefix("“") && line.hasSuffix("”")) || (line.hasPrefix("\"") && line.hasSuffix("\""))
+    }
+
+    private static func unwrapQuotes(_ line: String) -> String {
+        guard line.count > 2 else { return line }
+        return String(line.dropFirst().dropLast())
     }
 
     /// 是否是“标题已锁定/进入成片规格”这类流程确认消息，不能拿来当口播稿或配音内容。

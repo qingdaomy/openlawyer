@@ -330,6 +330,7 @@ private fun AndroidState.scopeRefresh() {
 @Composable
 fun DeliverablesScreen(state: AndroidState) {
     LaunchedEffect(Unit) { state.loadDeliverables() }
+    val contentName = state.assistants.firstOrNull { it.roleKey == "content" }?.name ?: "内容助理"
     val items = state.deliverables
     val posterCount = items.count { it.type == "poster" }
     val pptCount = items.count { it.type == "ppt" }
@@ -343,8 +344,8 @@ fun DeliverablesScreen(state: AndroidState) {
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Column(Modifier.fillMaxWidth().mCard(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("让小媒直接做", color = MTheme.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text("不用填表。直接告诉小媒要什么，它会用你的资料生成，并把结果发回对话。", color = MTheme.secondary, fontSize = 10.5.sp, lineHeight = 16.sp)
+                Text("让${contentName}直接做", color = MTheme.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("不用填表。直接告诉${contentName}要什么，它会用你的资料生成，并把结果发回对话。", color = MTheme.secondary, fontSize = 10.5.sp, lineHeight = 16.sp)
             }
             val enabled = state.hubConnected
             DeliverableAction("photo.on.rectangle", MTheme.purple, "做一张专属海报", "用当前内容标题或律师资料生成竖版海报", enabled, 0.35f) {
@@ -383,7 +384,7 @@ fun DeliverablesScreen(state: AndroidState) {
                 }
                 Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MTheme.muted, modifier = Modifier.size(12.dp))
             }
-            Text("生成结果会回到群聊或小媒对话，并在「已生成」里按海报、PPT、H5 分类汇总。", color = MTheme.muted, fontSize = 9.5.sp)
+            Text("生成结果会回到群聊或${contentName}对话，并在「已生成」里按海报、PPT、H5 分类汇总。", color = MTheme.muted, fontSize = 9.5.sp)
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -392,6 +393,7 @@ fun DeliverablesScreen(state: AndroidState) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DeliverablesListScreen(state: AndroidState) {
+    val contentName = state.assistants.firstOrNull { it.roleKey == "content" }?.name ?: "内容助理"
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var filter by remember { mutableStateOf("all") }
@@ -448,7 +450,7 @@ fun DeliverablesListScreen(state: AndroidState) {
                         if (filter == "all") "还没有交付物" else "还没有${filters.first { it.first == filter }.second}",
                         color = MTheme.secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium
                     )
-                    Text("在对话里让小媒生成海报、PPT 或 H5，完成后会自动出现在这里", color = MTheme.muted, fontSize = 10.5.sp)
+                    Text("在对话里让${contentName}生成海报、PPT 或 H5，完成后会自动出现在这里", color = MTheme.muted, fontSize = 10.5.sp)
                 }
             } else {
                 filtered.forEach { item ->

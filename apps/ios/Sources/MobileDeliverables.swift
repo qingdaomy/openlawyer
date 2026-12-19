@@ -44,14 +44,18 @@ private enum MobileDeliverableFilter: String, CaseIterable, Identifiable {
 struct MobileDeliverables: View {
     @EnvironmentObject var state: MobileState
 
+    private var contentName: String {
+        state.assistants.first { $0.roleKey == "content" }?.name ?? "内容助理"
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("让小媒直接做")
+                    Text("让\(contentName)直接做")
                         .scaledFont(size: 16, weight: .semibold)
                         .foregroundStyle(MTheme.text)
-                    Text("不用填表。直接告诉小媒要什么，它会用你的资料生成，并把结果发回对话。")
+                    Text("不用填表。直接告诉\(contentName)要什么，它会用你的资料生成，并把结果发回对话。")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(MTheme.secondary)
                         .lineSpacing(3)
@@ -122,7 +126,7 @@ struct MobileDeliverables: View {
                 }
                 .buttonStyle(.plain)
 
-                Text("生成结果会回到群聊或小媒对话，并在「已生成」里按海报、PPT、H5 分类汇总。")
+                Text("生成结果会回到群聊或\(contentName)对话，并在「已生成」里按海报、PPT、H5 分类汇总。")
                     .scaledFont(size: 9.5)
                     .foregroundStyle(MTheme.muted)
             }
@@ -182,6 +186,10 @@ struct MobileDeliverablesList: View {
     @State private var shareURL: URL?
     @State private var showShare = false
 
+    private var contentName: String {
+        state.assistants.first { $0.roleKey == "content" }?.name ?? "内容助理"
+    }
+
     private var sortedItems: [DeliverableItem] {
         state.deliverables.sorted { $0.createdAt > $1.createdAt }
     }
@@ -236,7 +244,7 @@ struct MobileDeliverablesList: View {
                         Text("还没有\(filter == .all ? "交付物" : filter.title)")
                             .scaledFont(size: 12.5, weight: .medium)
                             .foregroundStyle(MTheme.secondary)
-                        Text("在对话里让小媒生成海报、PPT 或 H5，完成后会自动出现在这里")
+                        Text("在对话里让\(contentName)生成海报、PPT 或 H5，完成后会自动出现在这里")
                             .scaledFont(size: 10.5)
                             .foregroundStyle(MTheme.muted)
                             .multilineTextAlignment(.center)

@@ -202,26 +202,94 @@ def motif_for(text, seed=0):
     return ["scales", "gavel", "columns", "document", "shield"][seed % 5]
 
 
+def clean_title(text):
+    t = re.sub(r"\s+", " ", str(text or "").replace("\n", " ").replace("**", "").replace("__", "").replace("#", "")).strip()
+    t = re.sub(r"^(?:口播标题|视频标题|文案标题|推荐标题|标题)\s*[：:]\s*", "", t)
+    t = re.sub(r"^(?:AI|人工智能)\s*(?:生成|制作|分析)?(?:过程|说明|记录)?\s*[：:]\s*", "", t)
+    return t.strip("《》“”\"' ")
+
+
 def clean_script(text):
+    """只保留要念出来的口播正文：去掉口播标题/正文标签、分镜/字幕/发布标题、
+    模型流程说明和 AI 生成提示词等，绝不让这些字进入配音或字幕。"""
+    meta_words = [
+        "标题已锁定", "标题锁定", "文案已锁定", "现在走「生成成片」", "规格如下",
+        "回复「直接进成片」", "请审片", "请确认是否", "回复直接进成片",
+    ]
+    skip_labels = [
+        "口播标题", "文案标题", "视频标题", "推荐标题", "发布标题", "备选标题", "标题",
+        "封面标题", "分镜脚本", "分镜", "画面", "镜头", "字幕", "角标字幕", "封面",
+        "备注", "说明", "提示", "标签", "话题", "关键词", "核心事实", "切入角度",
+        "引用法条", "可引用法条", "合规边界", "片头", "片尾",
+    ]
+    keep_labels = {
+        "口播稿", "口播文案", "口播正文", "正文", "视频文案", "文案", "逐字稿", "解说词", "旁白", "配音稿"
+    }
+    bare_skip = {"正文", "口播稿", "口播文案", "口播正文", "文案", "标题", "口播标题", "分镜脚本", "画面", "字幕", "片头", "片尾"}
+    cut_markers = ["发布标题", "推荐标题", "备选标题", "分镜脚本", "画面提示词", "生图提示词"]
     lines = []
-    for raw in str(text).replace("\r", "\n").split("\n"):
+    stopped = False
+    stop_labels = ("发布标题", "推荐标题", "备选标题", "分镜脚本", "画面提示词", "生图提示词")
+    for raw in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if stopped:
+            break
         line = raw.strip()
-        line = re.sub(r"^#{1,6}\s*", "", line)
-        line = line.replace("**", "").replace("__", "")
         if not line:
             continue
-        if re.match(r"^(推荐标题|备选标题|发布标题|标题|角标字幕|分镜脚本|文案|口播稿|片头|片尾)\s*[：:]", line):
+        line = re.sub(r"^#{1,6}\s*", "", line)
+        line = line.replace("**", "").replace("__", "").strip()
+        if not line:
             continue
-        if re.match(r"^[（(]?第?\s*[一二三四五六七八九十\d]+\s*[）)]?\s*[条组版]", line) and "口播" in line:
+        if re.match(r"^[-*_]\s*([-*_]\s*){2,}$", line):
             continue
-        line = re.sub(r"^.{0,12}?口播稿\s*[：:]\s*", "", line)
-        line = re.sub(r"^[“\"](.*)[”\"]$", r"\1", line)
+        if line.startswith(stop_labels):
+            break
+        for marker in cut_markers:
+            m = re.search(re.escape(marker) + r"\s*[：:]", line)
+            if m:
+                if m.start() == 0:
+                    stopped = True
+                    line = ""
+                else:
+                    line = line[:m.start()].strip()
+                    stopped = True
+                break
+        if not line:
+            continue
+        if any(word in line for word in meta_words):
+            continue
+        if re.match(r"^(?:AI|人工智能)\s*(?:生成|制作|分析)?(?:过程|说明|记录|提示词)\s*[：:]", line):
+            continue
+        if re.match(r"^(?:生成|分析|思考|制作)过程\s*[：:]", line):
+            continue
+        if re.match(r"^(?:以下|下面).{0,20}(?:文案|口播|脚本|视频)", line):
+            continue
+        if re.match(r"^(?:已为|已帮)(?:您|你).{0,20}(?:生成|整理|写好|完成)", line):
+            continue
+        handled_label = False
+        m = re.match(r"^([^：:]{1,12})\s*[：:]\s*(.*)$", line)
+        if m:
+            label = m.group(1).replace(" ", "").replace("\u3000", "").strip()
+            tail = m.group(2).strip()
+            if any(label == p or label.startswith(p) for p in skip_labels):
+                continue
+            if label in keep_labels or any(label.endswith(k) and len(label) <= len(k) + 4 for k in keep_labels):
+                line = tail
+                if not line:
+                    continue
+                handled_label = True
+        if not handled_label and line in bare_skip:
+            continue
+        line = re.sub(r"^\s*(?:[-*•·]|\d+[.、．)）])\s*", "", line)
+        line = re.sub(r"[（(【\[]\s*(?:AI|人工智能)(?:生成|辅助|制作)?\s*[）)】\]]", "", line)
+        line = line.strip()
+        if len(line) > 1 and ((line.startswith("“") and line.endswith("”")) or (line.startswith('"') and line.endswith('"'))):
+            line = line[1:-1].strip()
         if len(line) <= 2:
             continue
         lines.append(line)
     merged = " ".join(lines)
-    merged = re.sub(r"\s+", " ", merged).strip()
-    merged = merged.strip("“”\"")
+    merged = re.sub(r"\s+", " ", merged).strip().strip("“”\"")
     return merged
 
 
@@ -948,7 +1016,7 @@ def tts(text, path, rate=55, voice=VOICE):
             percent = max(-30, min(40, (rate - 130) // 2))
             rate_arg = f"+{percent}%" if percent >= 0 else f"{percent}%"
             try:
-                run([venv, "--voice", voice[5:], "--rate", rate_arg,
+                run([venv, "--voice", voice[5:], f"--rate={rate_arg}",
                      "--text", text, "--write-media", mp3])
                 run(["ffmpeg", "-y", "-v", "error", "-i", mp3,
                      "-ar", "22050", "-ac", "1", wav])
@@ -1209,6 +1277,8 @@ def main():
     parser.add_argument("--areas", default="")
     parser.add_argument("--style", choices=["gold", "crimson", "ink"], default="gold")
     parser.add_argument("--music", choices=["soft", "off"], default="soft")
+    parser.add_argument("--skip-title", action="store_true")
+    parser.add_argument("--skip-outro", action="store_true")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
 
@@ -1216,7 +1286,7 @@ def main():
     lawyer = args.lawyer.strip()
     firm = args.firm.strip()
     areas = args.areas.strip()
-    title = args.title.strip() or "律师说法"
+    title = clean_title(args.title) or "律师说法"
 
     sentences = split_sentences(args.script)
     tmp = tempfile.mkdtemp(prefix="openlawyer-video-")
@@ -1228,10 +1298,10 @@ def main():
         wav, duration = tts(sentence, os.path.join(tmp, f"s{i}"), rate=args.rate, voice=args.voice)
         wavs.append(wav)
         durations.append(duration)
-    title_time = 2.4
+    title_time = 0.0 if args.skip_title else 2.4
     gap = 0.55
-    outro_time = 2.6
-    scene_times = [title_time] + [d + gap for d in durations] + [outro_time]
+    outro_time = 0.0 if args.skip_outro else 2.6
+    scene_times = ([] if args.skip_title else [title_time]) + [d + gap for d in durations] + ([] if args.skip_outro else [outro_time])
 
     # 2) Optional AI lawyer-style backgrounds; fallback to procedural legal art.
     ai_backgrounds = [None] * len(sentences)
@@ -1246,18 +1316,19 @@ def main():
             except Exception:  # noqa: BLE001
                 probe = {"reachable": False, "error": "probe failed"}
             if probe.get("reachable") and (probe.get("unet_on_disk") or probe.get("unet")):
-                title_bg_path = os.path.join(tmp, "ai_title.png")
-                try:
-                    comfy.generate(
-                        image_prompt(title, " ".join(sentences[:2])), "",
-                        args.image_width, args.image_height,
-                        steps=args.image_steps, out=title_bg_path,
-                        timeout=args.image_timeout,
-                        base=args.image_endpoint or None, models=probe,
-                    )
-                    ai_title_bg = title_bg_path
-                except Exception as exc:  # noqa: BLE001
-                    print(f"片头配图失败：{exc}", file=sys.stderr)
+                if not args.skip_title:
+                    title_bg_path = os.path.join(tmp, "ai_title.png")
+                    try:
+                        comfy.generate(
+                            image_prompt(title, " ".join(sentences[:2])), "",
+                            args.image_width, args.image_height,
+                            steps=args.image_steps, out=title_bg_path,
+                            timeout=args.image_timeout,
+                            base=args.image_endpoint or None, models=probe,
+                        )
+                        ai_title_bg = title_bg_path
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"片头配图失败：{exc}", file=sys.stderr)
                 ai_backgrounds = build_images(
                     comfy, args.image_endpoint, title, sentences, tmp,
                     args.image_timeout, args.image_steps,
@@ -1292,16 +1363,19 @@ def main():
                     clip_path, zoom_to=zoom)
         return clip_path
 
-    # Title card
-    if ai_title_bg:
-        try:
-            title_bg = grade_ai_bg(ai_title_bg, palette, rng.randint(0, 9999))
-        except Exception:  # noqa: BLE001
-            title_bg = make_abstract_bg(title, rng.randint(0, 9999), palette, prefer_motif="scales")
-    else:
-        title_bg = make_abstract_bg(title + " 天平 法典", 10, palette, prefer_motif="scales")
-    title_fg = compose_title_fg(title, args.intro.strip(), lawyer, firm, areas, palette)
-    clips.append(make_scene("c00", title_bg, title_fg, scene_times[0], 1.06))
+    # Title card（可被律师要求跳过）
+    body_offset = 0
+    if not args.skip_title:
+        if ai_title_bg:
+            try:
+                title_bg = grade_ai_bg(ai_title_bg, palette, rng.randint(0, 9999))
+            except Exception:  # noqa: BLE001
+                title_bg = make_abstract_bg(title, rng.randint(0, 9999), palette, prefer_motif="scales")
+        else:
+            title_bg = make_abstract_bg(title + " 天平 法典", 10, palette, prefer_motif="scales")
+        title_fg = compose_title_fg(title, args.intro.strip(), lawyer, firm, areas, palette)
+        clips.append(make_scene("c00", title_bg, title_fg, scene_times[0], 1.06))
+        body_offset = 1
 
     # Body cards
     for i, sentence in enumerate(sentences):
@@ -1315,12 +1389,13 @@ def main():
             bg_src = make_abstract_bg(sentence, 100 + i + rng.randint(0, 50), palette)
         fg = compose_body_fg(sentence, i, n_scenes, lawyer, firm, palette)
         zoom = 1.045 + (i % 3) * 0.012
-        clips.append(make_scene(f"c{i + 1:02d}", bg_src, fg, scene_times[i + 1], zoom))
+        clips.append(make_scene(f"c{i + 1:02d}", bg_src, fg, scene_times[body_offset + i], zoom))
 
-    # Outro card
-    outro_bg = make_abstract_bg(title + " 天平 法典", 778, palette, prefer_motif="scales")
-    outro_fg = compose_outro_fg(title, args.outro.strip(), lawyer, firm, areas, palette)
-    clips.append(make_scene(f"c{n_scenes + 1:02d}", outro_bg, outro_fg, scene_times[-1], 1.04))
+    # Outro card（可被律师要求跳过）
+    if not args.skip_outro:
+        outro_bg = make_abstract_bg(title + " 天平 法典", 778, palette, prefer_motif="scales")
+        outro_fg = compose_outro_fg(title, args.outro.strip(), lawyer, firm, areas, palette)
+        clips.append(make_scene(f"c{n_scenes + 1:02d}", outro_bg, outro_fg, scene_times[body_offset + n_scenes], 1.04))
 
     # 4) Build audio with matching timeline.
     voice_wav = os.path.join(tmp, "voice.wav")

@@ -629,6 +629,10 @@ struct BriefDetailSheet: View {
     @EnvironmentObject var state: MobileState
     @Environment(\.dismiss) private var dismiss
 
+    private var contentName: String {
+        state.assistants.first { $0.roleKey == "content" }?.name ?? "内容助理"
+    }
+
     private var tint: Color {
         switch section.kind {
         case "intel": return MTheme.red
@@ -736,7 +740,7 @@ struct BriefDetailSheet: View {
     private var kindLabel: String {
         switch section.kind {
         case "intel": return "资讯 · 小讯"
-        case "content": return "内容 · 小媒"
+        case "content": return "内容 · \(contentName)"
         case "goal": return "目标进度"
         default: return section.kind
         }

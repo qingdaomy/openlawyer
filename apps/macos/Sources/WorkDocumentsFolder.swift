@@ -81,6 +81,7 @@ struct WorkDocumentRecord: Codable, Identifiable, Hashable {
     var modifiedAt: Date
     var size: Int64
     var exists: Bool
+    var contactId: String?
     var versions: [WorkDocumentVersion]
 
     var fileName: String {
@@ -156,6 +157,98 @@ final class WorkDocumentHistoryStore: ObservableObject {
                 self?.records = sorted
             }
         }
+    }
+
+    /// 给工作文档指定/取消关联客户。写入历史元数据，客户端详情页也会同步展示。
+    func assignClient(recordID: String, contactID: String?) {
+        queue.async { [weak self] in
+            guard let self, let index = self.storedRecords.firstIndex(where: { $0.id == recordID }) else { return }
+            self.storedRecords[index].contactId = contactID
+            self.persist(self.storedRecords)
+            let sorted = Self.sorted(self.storedRecords)
+            DispatchQueue.main.async { [weak self] in
+                self?.records = sorted
+            }
+        }
+    }
+
+    /// 从文件选择器导入文件：按类型自动归档到工作目录对应位置，随后自动加入版本记录。
+    func importFiles(_ urls: [URL], completion: @escaping (_ imported: [String], _ failures: [String]) -> Void) {
+        queue.async { [weak self] in
+            WorkDocumentsFolder.prepare()
+            let manager = FileManager.default
+            var imported: [String] = []
+            var failures: [String] = []
+            for url in urls {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey])
+                    if values?.isDirectory == true {
+                        // 导入文件夹时保留整个目录结构，作为工作目录下的子目录存放。
+                        let destination = Self.uniqueDirectoryDestination(for: url, in: WorkDocumentsFolder.root)
+                        try manager.copyItem(at: url, to: destination)
+                        imported.append(destination.lastPathComponent + "/")
+                    } else if values?.isRegularFile == true {
+                        let folder = Self.importDestination(for: url)
+                        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+                        let destination = Self.uniqueDestination(for: url, in: folder)
+                        try manager.copyItem(at: url, to: destination)
+                        imported.append(destination.lastPathComponent)
+                    }
+                } catch {
+                    failures.append("\(url.lastPathComponent)：\(error.localizedDescription)")
+                }
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.scanNow()
+                completion(imported, failures)
+            }
+        }
+    }
+
+    private static func importDestination(for url: URL) -> URL {
+        let ext = url.pathExtension.lowercased()
+        let imageExts: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "gif", "webp", "bmp", "tif", "tiff", "svg"]
+        let videoExts: Set<String> = ["mp4", "mov", "m4v", "avi", "mkv", "webm"]
+        let audioExts: Set<String> = ["mp3", "wav", "m4a", "flac", "aac"]
+        let name = url.lastPathComponent.lowercased()
+        if imageExts.contains(ext) || audioExts.contains(ext) {
+            return WorkDocumentsFolder.root.appendingPathComponent("图片与素材", isDirectory: true)
+        }
+        if videoExts.contains(ext) {
+            return WorkDocumentsFolder.root.appendingPathComponent("视频", isDirectory: true)
+        }
+        if name.contains("合同") || name.contains("协议") || name.contains("contract") {
+            return WorkDocumentsFolder.root.appendingPathComponent("合同", isDirectory: true)
+        }
+        return WorkDocumentsFolder.exports
+    }
+
+    private static func uniqueDirectoryDestination(for url: URL, in folder: URL) -> URL {
+        let manager = FileManager.default
+        let base = sanitizeName(url.lastPathComponent)
+        var candidate = folder.appendingPathComponent(base, isDirectory: true)
+        var counter = 2
+        while manager.fileExists(atPath: candidate.path) {
+            candidate = folder.appendingPathComponent("\(base)-\(counter)", isDirectory: true)
+            counter += 1
+        }
+        return candidate
+    }
+
+    private static func uniqueDestination(for url: URL, in folder: URL) -> URL {
+        let manager = FileManager.default
+        let ext = url.pathExtension
+        let base = (url.lastPathComponent as NSString).deletingPathExtension
+        let suffix = ext.isEmpty ? "" : ".\(ext)"
+        var candidate = folder.appendingPathComponent(url.lastPathComponent)
+        var counter = 2
+        while manager.fileExists(atPath: candidate.path) {
+            candidate = folder.appendingPathComponent("\(base)-\(counter)\(suffix)")
+            counter += 1
+        }
+        return candidate
     }
 
     static func formatSize(_ size: Int64) -> String {
@@ -259,6 +352,7 @@ final class WorkDocumentHistoryStore: ObservableObject {
                     modifiedAt: mtime,
                     size: size,
                     exists: true,
+                    contactId: nil,
                     versions: [version]
                 )
                 byPath[relativePath] = record
@@ -444,6 +538,7 @@ struct WorkDocumentsHistoryView: View {
     @ObservedObject private var history = WorkDocumentHistoryStore.shared
     @State private var query = ""
     @State private var period: WorkDocumentPeriod = .all
+    @State private var importingFiles = false
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -464,9 +559,13 @@ struct WorkDocumentsHistoryView: View {
         var result: [(record: WorkDocumentRecord, versions: [WorkDocumentVersion])] = []
         for record in history.records {
             let sortedVersions = record.versions.sorted { $0.timestamp > $1.timestamp }
+            let clientName = record.contactId.flatMap { id in
+                app.contacts.first(where: { $0.id == id })?.name
+            } ?? ""
             let nameMatches = q.isEmpty
                 || record.fileName.lowercased().contains(q)
                 || record.relativePath.lowercased().contains(q)
+                || clientName.lowercased().contains(q)
             var versions = sortedVersions.filter { period.matches($0.timestamp) }
             if !q.isEmpty && !nameMatches {
                 versions = versions.filter { version in
@@ -503,7 +602,7 @@ struct WorkDocumentsHistoryView: View {
                             symbol: "clock.arrow.circlepath",
                             title: query.isEmpty && period == .all ? "还没有工作文档记录" : "没有匹配的历史记录",
                             detail: query.isEmpty && period == .all
-                                ? "直接从 Finder 把 Word、PDF、TXT 等文件丢进工作文档目录，或将对话文档导出到工作文档，系统会自动读取并记录版本。"
+                                ? "点击右上角「导入文件」自动归档并读取，或直接把 Word、PDF、TXT 等文件丢进工作文档目录，系统会自动记录版本。"
                                 : "可尝试按文件名、日期时间（如 2026-12-19）搜索，或切换时间范围。"
                         )
                         .panel(padding: 22)
@@ -532,6 +631,23 @@ struct WorkDocumentsHistoryView: View {
                     .foregroundStyle(Theme.secondary)
             }
             Spacer()
+            Button {
+                pickFilesForImport()
+            } label: {
+                HStack(spacing: 5) {
+                    if importingFiles {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "square.and.arrow.down")
+                            .scaledFont(size: 10.5, weight: .semibold)
+                    }
+                    Text(importingFiles ? "导入中…" : "导入文件")
+                        .scaledFont(size: 11.5, weight: .semibold)
+                }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(importingFiles)
+            .help("选择文件导入工作目录，系统会按文件类型自动存放并读取记录版本")
             Button("立即扫描") { history.scanNow() }
                 .buttonStyle(GhostButtonStyle())
             Button("在 Finder 打开工作目录") {
@@ -674,6 +790,11 @@ struct WorkDocumentsHistoryView: View {
                                 .scaledMono(9)
                                 .foregroundStyle(Theme.muted)
                         }
+                        if let clientName = assignedClientName(record) {
+                            Text("客户：\(clientName)")
+                                .scaledMono(9)
+                                .foregroundStyle(Theme.green)
+                        }
                         if !record.exists {
                             Text("当前文件已移出目录")
                                 .scaledMono(9)
@@ -682,6 +803,7 @@ struct WorkDocumentsHistoryView: View {
                     }
                 }
                 Spacer(minLength: 8)
+                clientAssignMenu(record)
                 if record.exists {
                     Button("打开编辑") {
                         NSWorkspace.shared.open(record.currentURL)
@@ -776,6 +898,84 @@ struct WorkDocumentsHistoryView: View {
             return NSItemProvider(contentsOf: snapshotURL) ?? NSItemProvider()
         }
         .help("按住此版本行拖到桌面或其他位置可复制该时间版本；保存后的版本文件已带时间戳")
+    }
+
+    private func pickFilesForImport() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.message = "选择要导入的文件或文件夹：文件按类型自动归档，文件夹会作为工作目录下的子目录保留并记录版本"
+        panel.prompt = "导入"
+        if panel.runModal() == .OK {
+            importSelectedFiles(panel.urls)
+        }
+    }
+
+    private func importSelectedFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        importingFiles = true
+        history.importFiles(urls) { imported, failures in
+            importingFiles = false
+            if !imported.isEmpty {
+                app.showToast("已导入 \(imported.count) 个文件/文件夹到工作目录，并开始版本记录")
+            }
+            if let first = failures.first {
+                app.showToast(imported.isEmpty ? "导入失败：\(first)" : "部分文件导入失败：\(first)")
+            }
+        }
+    }
+
+    private func assignedClient(_ record: WorkDocumentRecord) -> Contact? {
+        guard let id = record.contactId else { return nil }
+        return app.contacts.first { $0.id == id }
+    }
+
+    private func assignedClientName(_ record: WorkDocumentRecord) -> String? {
+        guard let id = record.contactId else { return nil }
+        return app.contacts.first { $0.id == id }?.name ?? "已删除客户"
+    }
+
+    private func clientAssignMenu(_ record: WorkDocumentRecord) -> some View {
+        let currentName = assignedClientName(record)
+        return Menu {
+            Button("不指定客户") { assignClient(record, contactID: nil) }
+            if !app.contacts.isEmpty {
+                Divider()
+                ForEach(app.contacts) { contact in
+                    Button {
+                        assignClient(record, contactID: contact.id)
+                    } label: {
+                        Text(contact.company.isEmpty ? contact.name : "\(contact.name) · \(contact.company)")
+                    }
+                }
+            }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(currentName == nil ? Theme.panelAlt.opacity(0.9) : Theme.green.opacity(0.16))
+                Image(systemName: currentName == nil ? "person.crop.circle.badge.plus" : "person.crop.circle.fill")
+                    .scaledFont(size: 12, weight: .medium)
+                    .foregroundStyle(currentName == nil ? Theme.secondary : Theme.green)
+            }
+            .frame(width: 28, height: 28)
+            .overlay(
+                Circle()
+                    .stroke(currentName == nil ? Theme.border.opacity(0.8) : Theme.green.opacity(0.45), lineWidth: 1)
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(currentName.map { "已指定客户：\($0)，点击修改" } ?? "指定客户")
+    }
+
+    private func assignClient(_ record: WorkDocumentRecord, contactID: String?) {
+        history.assignClient(recordID: record.id, contactID: contactID)
+        if let contactID, let contact = app.contacts.first(where: { $0.id == contactID }) {
+            app.showToast("已将「\(record.fileName)」指定给客户 \(contact.name)")
+        } else {
+            app.showToast("已取消客户指定")
+        }
     }
 
     private func fileSymbol(_ name: String) -> String {

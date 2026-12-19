@@ -5,6 +5,7 @@ import OpenLawyerCore
 
 struct InspectorView: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject private var workDocHistory = WorkDocumentHistoryStore.shared
     @State private var showEmail = false
     @State private var showActivity = false
     @State private var showProposal = false
@@ -17,20 +18,35 @@ struct InspectorView: View {
     @State private var draggingQuickActionID: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            switch app.section {
-            case .clients:
-                contactDetail
-            case .team:
-                assistantDetail
-            default:
-                overview
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    switch app.section {
+                    case .clients:
+                        contactDetail
+                    case .team:
+                        assistantDetail
+                    default:
+                        overview
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 16)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
 
-            Spacer(minLength: 0)
+            if app.section != .clients && app.section != .team {
+                Divider().overlay(Theme.border)
+                    .padding(.horizontal, 16)
+                workDocumentFooter
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, 14)
+            }
         }
-        .padding(.top, 16)
-        .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.sidebar)
         .sheet(isPresented: $showEmail) {
@@ -228,6 +244,56 @@ struct InspectorView: View {
                     }
                 }
 
+                if !assignedWorkDocuments(contact).isEmpty {
+                    Divider().overlay(Theme.border)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("工作文档")
+                                .scaledMono(9)
+                                .foregroundStyle(Theme.muted)
+                            Spacer()
+                            Text("\(assignedWorkDocuments(contact).count) 份")
+                                .scaledMono(8.5)
+                                .foregroundStyle(Theme.muted)
+                            Button("全部") { app.showWorkDocuments = true }
+                                .scaledFont(size: 9.5, weight: .medium)
+                                .buttonStyle(.plain)
+                                .foregroundStyle(Theme.accent)
+                        }
+                        ForEach(assignedWorkDocuments(contact)) { record in
+                            Button {
+                                if record.exists { NSWorkspace.shared.open(record.currentURL) }
+                            } label: {
+                                HStack(spacing: 7) {
+                                    Image(systemName: "doc.text.fill")
+                                        .scaledFont(size: 10)
+                                        .foregroundStyle(Theme.accent)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(record.fileName)
+                                            .scaledFont(size: 10.5, weight: .medium)
+                                            .foregroundStyle(Theme.text)
+                                            .lineLimit(1)
+                                        Text("\(record.versions.count) 个版本" + (record.exists ? "" : " · 文件已移出"))
+                                            .scaledMono(8)
+                                            .foregroundStyle(record.exists ? Theme.muted : Theme.amber)
+                                    }
+                                    Spacer(minLength: 0)
+                                    if record.exists {
+                                        Image(systemName: "arrow.up.forward.square")
+                                            .scaledFont(size: 9)
+                                            .foregroundStyle(Theme.muted)
+                                    }
+                                }
+                                .padding(7)
+                                .background(RoundedRectangle(cornerRadius: 7).fill(Theme.panel))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("打开指定给该客户的工作文档")
+                        }
+                    }
+                }
+
                 Divider().overlay(Theme.border)
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -273,6 +339,10 @@ struct InspectorView: View {
             EmptyHint(symbol: "person.crop.circle", title: "未选择客户",
                       detail: "在左侧列表中选择一位客户")
         }
+    }
+
+    private func assignedWorkDocuments(_ contact: Contact) -> [WorkDocumentRecord] {
+        workDocHistory.records.filter { $0.contactId == contact.id }
     }
 
     private func nextFollowupText(_ contact: Contact) -> String {
@@ -468,41 +538,6 @@ struct InspectorView: View {
                 .help(app.quickActions.count >= QuickActionsStore.maxCount ? "最多添加 10 个快捷动作" : "添加快捷动作")
             }
 
-            Spacer(minLength: 0)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Button {
-                    openWorkingDirectory()
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "folder.fill")
-                            .scaledFont(size: 10, weight: .medium)
-                            .foregroundStyle(Theme.accent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("工作文档 · 历史记录与文件")
-                                .scaledFont(size: 9.5, weight: .medium)
-                                .foregroundStyle(Theme.secondary)
-                            Text(workingDirectoryURL.path)
-                                .scaledMono(8.5)
-                                .foregroundStyle(Theme.muted)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        Spacer(minLength: 4)
-                        Image(systemName: "arrow.up.forward.square")
-                            .scaledFont(size: 10, weight: .medium)
-                            .foregroundStyle(Theme.muted)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panel.opacity(0.6)))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border.opacity(0.7), lineWidth: 1))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("打开工作文档与历史记录页面：\(workingDirectoryURL.path)")
-
-            }
         }
         .sheet(isPresented: $showPersonalSettings) {
             PersonalSettingsSheet()
@@ -526,6 +561,39 @@ struct InspectorView: View {
         } message: {
             Text("确认从右侧快捷动作中删除「\(quickActionToDelete?.title ?? "")」？")
         }
+    }
+
+    private var workDocumentFooter: some View {
+        Button {
+            openWorkingDirectory()
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "folder.fill")
+                    .scaledFont(size: 10, weight: .medium)
+                    .foregroundStyle(Theme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("工作文档 · 历史记录与文件")
+                        .scaledFont(size: 9.5, weight: .medium)
+                        .foregroundStyle(Theme.secondary)
+                    Text(workingDirectoryURL.path)
+                        .scaledMono(8.5)
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.up.forward.square")
+                    .scaledFont(size: 10, weight: .medium)
+                    .foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panel.opacity(0.6)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border.opacity(0.7), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("打开工作文档与历史记录页面：\(workingDirectoryURL.path)")
     }
 
     private var workingDirectoryURL: URL {

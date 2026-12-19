@@ -30,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -588,6 +590,19 @@ private fun shortMetric(value: Int): String {
 @Composable
 private fun TopicsCard(state: AndroidState) {
     val contentId = state.assistants.firstOrNull { it.roleKey == "content" }?.id ?: "content"
+    val contentName = state.assistants.firstOrNull { it.roleKey == "content" }?.name ?: "内容助理"
+    var showTopicsDialog by remember { mutableStateOf(false) }
+    var pendingTopicsDialog by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    val topicPrompt = "基于我刚生成的今日选题继续帮我：\n\n${state.contentDraft.trim()}\n\n请先帮我比较这 3 个选题，再挑一个最适合拍的，直接写成 60 秒可拍口播文案。"
+    LaunchedEffect(state.topicsGenerating) {
+        if (state.topicsGenerating) {
+            pendingTopicsDialog = true
+        } else if (pendingTopicsDialog) {
+            pendingTopicsDialog = false
+            if (state.contentDraft.isNotBlank()) showTopicsDialog = true
+        }
+    }
     Column(
         Modifier.fillMaxWidth().mCard(padding = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -600,6 +615,13 @@ private fun TopicsCard(state: AndroidState) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("今日选题", color = MTheme.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text("按 Mac 设置方向抓取热点，直接给 3 个选题", color = MTheme.muted, fontSize = 10.5.sp)
+            }
+            if (state.contentDraft.isNotBlank()) {
+                Text(
+                    "预览", color = MTheme.accent, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(MTheme.panelAlt)
+                        .clickable { showTopicsDialog = true }.padding(horizontal = 8.dp, vertical = 6.dp)
+                )
             }
             val generating = state.topicsGenerating
             Text(
@@ -655,7 +677,7 @@ private fun TopicsCard(state: AndroidState) {
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text("还没有今日选题", color = MTheme.secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Text("点右上角「生成选题」，小媒会按 Mac 设置里的热点方向抓取当前热点，直接给 3 个选题。", color = MTheme.muted, fontSize = 10.5.sp, lineHeight = 16.sp)
+                Text("点右上角「生成选题」，${contentName}会按 Mac 设置里的热点方向抓取当前热点，直接给 3 个选题。", color = MTheme.muted, fontSize = 10.5.sp, lineHeight = 16.sp)
             }
         } else {
             Text(
@@ -664,6 +686,7 @@ private fun TopicsCard(state: AndroidState) {
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                     .background(MTheme.panelAlt.copy(alpha = 0.72f))
                     .border(1.dp, MTheme.border.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
+                    .clickable { showTopicsDialog = true }
                     .padding(13.dp)
             )
         }
@@ -671,12 +694,19 @@ private fun TopicsCard(state: AndroidState) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.clip(RoundedCornerShape(8.dp)).background(MTheme.panelAlt)
-                    .clickable { state.openChat(contentId) }.padding(horizontal = 10.dp, vertical = 7.dp),
+                    .clickable {
+                        val draft = state.contentDraft.trim()
+                        if (draft.isEmpty()) {
+                            state.openChat(contentId)
+                        } else {
+                            state.openChatWithDraft(contentId, topicPrompt)
+                        }
+                    }.padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 SymbolIcon("bubble", MTheme.secondary, 13.dp)
-                Text("问小媒", color = MTheme.text, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Text("问${contentName}", color = MTheme.text, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             }
             Row(
                 Modifier.clip(RoundedCornerShape(8.dp)).background(MTheme.panelAlt)
@@ -686,6 +716,42 @@ private fun TopicsCard(state: AndroidState) {
             ) {
                 SymbolIcon("square.stack.3d.up", MTheme.secondary, 13.dp)
                 Text("交付物", color = MTheme.text, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+
+        if (showTopicsDialog) {
+            Dialog(onDismissRequest = { showTopicsDialog = false }) {
+                Column(
+                    Modifier.fillMaxWidth().fillMaxHeight(0.78f).clip(RoundedCornerShape(16.dp))
+                        .background(MTheme.panel).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("今日选题阅读", color = MTheme.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text("可关闭继续留在工作台，也可以转给${contentName}比较并写口播文案", color = MTheme.muted, fontSize = 10.sp)
+                        }
+                        Text("关闭", color = MTheme.secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(MTheme.panelAlt)
+                                .clickable { showTopicsDialog = false }.padding(horizontal = 10.dp, vertical = 7.dp))
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        Text(state.contentDraft, color = MTheme.text, fontSize = 13.sp, lineHeight = 21.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("复制全部", color = MTheme.text, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(MTheme.panelAlt)
+                                .clickable { clipboard.setText(AnnotatedString(state.contentDraft)); state.showToast("选题已复制") }
+                                .padding(horizontal = 12.dp, vertical = 9.dp))
+                        Spacer(Modifier.weight(1f))
+                        Text("转${contentName}", color = MTheme.onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(MTheme.accent)
+                                .clickable(enabled = state.contentDraft.isNotBlank()) {
+                                    showTopicsDialog = false
+                                    state.openChatWithDraft(contentId, topicPrompt)
+                                }.padding(horizontal = 14.dp, vertical = 9.dp))
+                    }
+                }
             }
         }
     }

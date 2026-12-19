@@ -480,8 +480,14 @@ fun ChatScreen(state: AndroidState, assistantId: String, isGroup: Boolean) {
         val seed = state.chatSeed
         if (seed != null && seed.threadId == state.chatThread) {
             state.chatSeed = null
-            activeSkill = seed
-            skillTaskId = newId()
+            if (seed.skillKind.isEmpty()) {
+                activeSkill = null
+                skillTaskId = null
+            } else {
+                activeSkill = seed
+                skillTaskId = newId()
+            }
+            if (seed.text.isNotEmpty()) input = seed.text
         }
     }
 

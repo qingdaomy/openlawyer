@@ -172,8 +172,33 @@ public enum ChatTaskResolver {
                     || trimmed.hasPrefix("对，") || trimmed.hasPrefix("不是")) {
                 return active.taskId
             }
+            // 工作台选题/多个候选方案后的短序号追问（“二”“第二个”“选2”等）
+            // 必须继续当前任务，避免新建任务导致前面选题内容被任务隔离隐藏。
+            let taskText = active.messages.map(\.text).joined(separator: "\n") + "\n" + reply.text
+            let hasNumberedOptions = (taskText.contains("选题一") && taskText.contains("选题二"))
+                || (taskText.contains("方案一") && taskText.contains("方案二"))
+                || (taskText.contains("第一个") && taskText.contains("第二个"))
+                || (text.contains("1.") && text.contains("2."))
+                || (text.contains("1、") && text.contains("2、"))
+                || (text.contains("一、") && text.contains("二、"))
+                || (reply.quickReplies ?? []).count >= 2
+            if hasNumberedOptions, isOrdinalSelection(trimmed) {
+                return active.taskId
+            }
         }
         return nil
+    }
+
+    /// 识别“一 / 二 / 2 / 第二个 / 选二 / 选题二 / 第二篇”等序号选择。
+    private static func isOrdinalSelection(_ input: String) -> Bool {
+        let compact = input
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
+        guard !compact.isEmpty, compact.count <= 12 else { return false }
+        let pattern = "^(?:确认|确定|定下|就定|我?(?:想|要|选)|就|那就|还是)?(?:选择|选|要|用|按|就)?(?:第)?(?:选题|方案|标题|版)?([一二三四五六七八九十]|[1-9])(?:(?:个|条|项|篇|题)?(?:选题|方案|版)?)?(?:吧|的|就行|可以|那个)?$"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
+        let range = NSRange(compact.startIndex..<compact.endIndex, in: compact)
+        return regex.firstMatch(in: compact, range: range) != nil
     }
 
     /// 模型对话使用的历史消息：同一任务内的消息优先；

@@ -26,6 +26,9 @@ struct SettingsView: View {
     @State private var customAPIKey = TTSVoiceStore.customAPIKey
     @State private var videoIntro = VideoBrandingStore.intro
     @State private var videoOutro = VideoBrandingStore.outro
+    @State private var videoStyle = VideoStyleStore.style
+    @State private var videoMusic = VideoStyleStore.music
+    @State private var videoImages = VideoStyleStore.images
     @State private var imageEndpoint = ComfyImageStore.endpoint
     @State private var imageApiKey = ComfyImageStore.apiKey
     @State private var imageProbe: ComfyProbeResult?
@@ -623,10 +626,56 @@ struct SettingsView: View {
                     .foregroundStyle(Theme.muted)
 
                 Divider().overlay(Theme.border)
+                Text("成片风格与声音")
+                    .scaledFont(size: 11.5, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("画面风格")
+                            .scaledFont(size: 10.5)
+                            .foregroundStyle(Theme.secondary)
+                        Picker("", selection: $videoStyle) {
+                            ForEach(VideoStyleStore.styles, id: \.id) { item in
+                                Text(item.title).tag(item.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 160)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("AI 配图")
+                            .scaledFont(size: 10.5)
+                            .foregroundStyle(Theme.secondary)
+                        Picker("", selection: $videoImages) {
+                            ForEach(VideoStyleStore.imageModes, id: \.id) { item in
+                                Text(item.title).tag(item.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 120)
+                    }
+                    Toggle("背景音乐", isOn: Binding(
+                        get: { videoMusic == "soft" },
+                        set: { videoMusic = $0 ? "soft" : "off" }
+                    ))
+                    .toggleStyle(.switch)
+                    .scaledFont(size: 11.5)
+                    Spacer()
+                }
+                .onChange(of: videoStyle) { _, value in VideoStyleStore.saveStyle(value) }
+                .onChange(of: videoMusic) { _, value in VideoStyleStore.saveMusic(value) }
+                .onChange(of: videoImages) { _, value in VideoStyleStore.saveImages(value) }
+
+                Text("以上是默认成片设置。律师出片前可在对话里直接提要求，例如：稳重男声、语速慢一点、不要背景音乐、红金/墨绿画面、不要 AI 配图、不要片头片尾、片头：……/片尾：……；本次要求会覆盖这里的默认值。成片前小媒也会提示可指定这些要求。")
+                    .scaledFont(size: 9.5)
+                    .foregroundStyle(Theme.muted)
+                    .lineSpacing(3)
+
+                Divider().overlay(Theme.border)
                 Text("片头片尾")
                     .scaledFont(size: 11.5, weight: .semibold)
                     .foregroundStyle(Theme.text)
-                Text("留空则片头用内容标题，片尾自动生成律师专属关注页。成片默认使用墨金律师视觉（深墨蓝 + 香槟金 + 宋体标题），小媒会在出片前询问是否自定义片头片尾。")
+                Text("留空则片头用本期标题，片尾自动生成律师专属关注页。成片前小媒会提示是否自定义片头片尾，以及配音音色、语速、背景音乐、画面风格等要求。")
                     .scaledFont(size: 9.5)
                     .foregroundStyle(Theme.muted)
                 TextField("片头文字，例如：注册资本一千万", text: $videoIntro)

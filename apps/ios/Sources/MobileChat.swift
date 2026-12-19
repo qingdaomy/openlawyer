@@ -543,8 +543,15 @@ struct MobileChat: View {
     private func consumeChatSeed() {
         guard let seed = state.chatSeed, seed.threadId == state.chatThread else { return }
         state.chatSeed = nil
-        activeSkill = seed
-        skillTaskId = UUID().uuidString
+        if seed.skillKind.isEmpty {
+            activeSkill = nil
+            skillTaskId = nil
+            if !seed.text.isEmpty { input = seed.text }
+        } else {
+            activeSkill = seed
+            skillTaskId = UUID().uuidString
+            if !seed.text.isEmpty { input = seed.text }
+        }
     }
 
     private func sendComposer() {

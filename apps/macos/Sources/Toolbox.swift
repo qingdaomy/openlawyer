@@ -85,26 +85,29 @@ enum Toolbox {
             try? manager.removeItem(at: to)
             try? manager.copyItem(at: from, to: to)
         }
-        // 同步裁判文书网浏览器检索脚本
-        if let publisherSource = repoTools?.appendingPathComponent("publisher", isDirectory: true) {
-            let scriptName = "wenshu-case.mjs"
-            let from = publisherSource.appendingPathComponent(scriptName)
-            let targetDir = supportRoot.appendingPathComponent("publisher", isDirectory: true)
-            let to = targetDir.appendingPathComponent(scriptName)
-            if manager.fileExists(atPath: from.path) {
-                let differs: Bool
-                if let fromData = try? Data(contentsOf: from),
-                   let toData = try? Data(contentsOf: to) {
-                    differs = fromData != toData
-                } else {
-                    differs = true
-                }
-                if differs {
-                    try? manager.createDirectory(at: targetDir, withIntermediateDirectories: true)
-                    try? manager.removeItem(at: to)
-                    try? manager.copyItem(at: from, to: to)
-                }
+        // 同步裁判文书网浏览器检索脚本与视频成片脚本（升级出片约束/去AI标签时也自动更新）。
+        let syncFiles: [(folder: String, file: String)] = [
+            ("publisher", "wenshu-case.mjs"),
+            ("video", "make_video.py")
+        ]
+        for item in syncFiles {
+            guard let from = repoTools?
+                .appendingPathComponent(item.folder, isDirectory: true)
+                .appendingPathComponent(item.file) else { continue }
+            let targetDir = supportRoot.appendingPathComponent(item.folder, isDirectory: true)
+            let to = targetDir.appendingPathComponent(item.file)
+            guard manager.fileExists(atPath: from.path) else { continue }
+            let differs: Bool
+            if let fromData = try? Data(contentsOf: from),
+               let toData = try? Data(contentsOf: to) {
+                differs = fromData != toData
+            } else {
+                differs = true
             }
+            guard differs else { continue }
+            try? manager.createDirectory(at: targetDir, withIntermediateDirectories: true)
+            try? manager.removeItem(at: to)
+            try? manager.copyItem(at: from, to: to)
         }
     }
 

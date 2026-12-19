@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import OpenLawyerCore
 
 // MARK: - Shared small components
@@ -347,9 +348,20 @@ struct MobileWorkbenchMediaDataCard: View {
 
 struct MobileWorkbenchTopicsCard: View {
     @EnvironmentObject var state: MobileState
+    @State private var showTopicsPreview = false
+    @State private var pendingTopicPreview = false
 
     private var contentId: String {
         state.assistants.first { $0.roleKey == "content" }?.id ?? "content"
+    }
+
+    private var contentName: String {
+        state.assistants.first { $0.roleKey == "content" }?.name ?? "内容助理"
+    }
+
+    private var topicPrompt: String {
+        let draft = state.contentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "基于我刚生成的今日选题继续帮我：\n\n\(draft)\n\n请先帮我比较这 3 个选题，再挑一个最适合拍的，直接写成 60 秒可拍口播文案。"
     }
 
     var body: some View {
@@ -372,6 +384,14 @@ struct MobileWorkbenchTopicsCard: View {
                         .foregroundStyle(MTheme.muted)
                 }
                 Spacer(minLength: 4)
+                if !state.contentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("预览") { showTopicsPreview = true }
+                        .scaledFont(size: 11, weight: .medium)
+                        .foregroundStyle(MTheme.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(MTheme.panelAlt))
+                }
                 Button {
                     state.generateTopics()
                 } label: {
@@ -449,7 +469,7 @@ struct MobileWorkbenchTopicsCard: View {
                     Text("还没有今日选题")
                         .scaledFont(size: 12, weight: .medium)
                         .foregroundStyle(MTheme.secondary)
-                    Text("点右上角「生成选题」，小媒会按 Mac 设置里的热点方向抓取当前热点，直接给 3 个选题。")
+                    Text("点右上角「生成选题」，\(contentName)会按 Mac 设置里的热点方向抓取当前热点，直接给 3 个选题。")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(MTheme.muted)
                         .lineSpacing(3)
@@ -477,13 +497,31 @@ struct MobileWorkbenchTopicsCard: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .stroke(MTheme.border.opacity(0.75), lineWidth: 1)
                     )
+                    .overlay(alignment: .topTrailing) {
+                        Text("点击预览")
+                            .scaledMono(8)
+                            .foregroundStyle(MTheme.accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(MTheme.panel))
+                            .overlay(Capsule().stroke(MTheme.accent.opacity(0.3), lineWidth: 1))
+                            .padding(8)
+                            .allowsHitTesting(false)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { showTopicsPreview = true }
             }
 
             HStack(spacing: 8) {
                 Button {
-                    state.openChat(threadId: contentId)
+                    let draft = state.contentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if draft.isEmpty {
+                        state.openChat(threadId: contentId)
+                    } else {
+                        state.openChatWithDraft(threadId: contentId, text: topicPrompt)
+                    }
                 } label: {
-                    Label("问小媒", systemImage: "bubble.left.and.text.bubble.right")
+                    Label("问\(contentName)", systemImage: "bubble.left.and.text.bubble.right")
                         .scaledFont(size: 11, weight: .medium)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -510,6 +548,84 @@ struct MobileWorkbenchTopicsCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .mCard(padding: 16)
+        .onChange(of: state.topicsGenerating) { _, generating in
+            if generating {
+                pendingTopicPreview = true
+            } else if pendingTopicPreview {
+                pendingTopicPreview = false
+                if !state.contentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    showTopicsPreview = true
+                }
+            }
+        }
+        .sheet(isPresented: $showTopicsPreview) {
+            MobileTopicsReadingSheet(content: state.contentDraft, assistantName: contentName) {
+                showTopicsPreview = false
+                let draft = state.contentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !draft.isEmpty else { return }
+                state.openChatWithDraft(threadId: contentId, text: topicPrompt)
+            }
+            .presentationDetents([.large])
+        }
+    }
+}
+
+private struct MobileTopicsReadingSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let content: String
+    let assistantName: String
+    let onSendToAssistant: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                ScrollView {
+                    Text(content)
+                        .scaledFont(size: 13)
+                        .foregroundStyle(MTheme.text)
+                        .lineSpacing(6)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                }
+                .background(MTheme.bg)
+                Divider().overlay(MTheme.border)
+                HStack(spacing: 10) {
+                    Button {
+                        UIPasteboard.general.string = content
+                    } label: {
+                        Label("复制全部", systemImage: "doc.on.doc")
+                            .scaledFont(size: 12, weight: .medium)
+                            .padding(.horizontal, 12).padding(.vertical, 9)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(MTheme.panelAlt))
+                            .foregroundStyle(MTheme.text)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Button {
+                        onSendToAssistant()
+                        dismiss()
+                    } label: {
+                        Label("转\(assistantName)", systemImage: "paperplane.fill")
+                            .scaledFont(size: 12, weight: .semibold)
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(MTheme.accent))
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(14)
+            }
+            .background(MTheme.bg)
+            .navigationTitle("今日选题阅读")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
     }
 }
 

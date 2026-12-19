@@ -142,11 +142,11 @@ private enum EvidenceFileReader {
             case .wrongPassword:
                 return .failure(.wrongPassword)
             case .noText:
-                // 加密 PDF 或普通 PDF 没有文字层时，自动按页 OCR（最多处理前 20 页）。
+                // 加密 PDF、扫描件或只有水印文字层的 PDF，自动按页 OCR（最多处理前 120 页）。
                 guard let document = unlockedPDF(url, password: password) else {
                     return .failure(.message("PDF 无法打开，请确认文件未损坏"))
                 }
-                let maxPages = 20
+                let maxPages = 120
                 let ocrText = ocrPDF(document, maxPages: maxPages)
                 guard let ocrText, ocrText.count >= 2 else {
                     return .failure(.message("PDF 已解锁，但未识别出文字；可能是空白扫描件或清晰度不足"))
@@ -231,6 +231,916 @@ private enum EvidenceReadError: Error {
     case wrongPassword
 }
 
+/// 16 组子 Agent 深度阅卷：先分组并行阅卷，再汇总阅卷分析，最后起草辩护词、
+/// 证据质证意见与法庭辩论意见（含模拟控辩交锋）。
+private enum DeepEvidenceReviewer {
+    struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    static func shouldRun(_ instructions: String) -> Bool {
+        let text = instructions
+        if text.contains("子Agent") || text.contains("子 Agent") || text.contains("子agent") || text.contains("子代理") {
+            return true
+        }
+        if text.contains("辩护词") && (text.contains("质证意见") || text.contains("法庭辩论意见") || text.contains("庭审辩论")) {
+            return true
+        }
+        return false
+    }
+
+    static func isCriminalInstruction(_ text: String) -> Bool {
+        ["刑事", "辩护人", "辩护词", "公诉人", "被告人", "会见", "取保", "批捕", "量刑"].contains {
+            text.contains($0)
+        }
+    }
+
+    private static func splitChunks(_ text: String, count: Int) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let ns = trimmed as NSString
+        let total = ns.length
+        let target = max(1, count)
+        guard total > target else {
+            return (0..<total).map { ns.substring(with: NSRange(location: $0, length: 1)) }
+        }
+        let approximate = max(1, total / target)
+        var chunks: [String] = []
+        var start = 0
+        for index in 0..<target {
+            guard start < total else { break }
+            var end = index == target - 1 ? total : min(total, start + approximate)
+            if end < total {
+                let searchLength = min(total - end, max(200, approximate / 5))
+                let range = ns.range(of: "\n", options: [], range: NSRange(location: end, length: searchLength))
+                if range.location != NSNotFound { end = range.location + 1 }
+            }
+            let piece = ns.substring(with: NSRange(location: start, length: end - start))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !piece.isEmpty { chunks.append(piece) }
+            start = end
+        }
+        return chunks
+    }
+
+    private static func lawyerIdentity(settings: AppSettings) -> String {
+        let lawyer = settings.lawyerName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let firm = settings.firmName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let areas = PracticeAreaStore.load().sorted().joined(separator: "、")
+        let displayLawyer = lawyer.isEmpty ? "值班律师" : lawyer
+        let displayFirm = firm.isEmpty ? "律师事务所" : firm
+        let areaText = areas.isEmpty ? "刑事辩护" : areas
+        return "\(displayFirm) \(displayLawyer)律师（执业方向：\(areaText)）"
+    }
+
+    static func run(
+        files: [EvidenceReadingFile],
+        caseType: EvidenceCaseType,
+        facts: String,
+        settings: AppSettings,
+        progress: @escaping @MainActor (String) -> Void
+    ) async throws -> String {
+        let identity = lawyerIdentity(settings: settings)
+        let combined = files.enumerated().map { index, file in
+            "【证据文件 \(index + 1)：\(file.name)】\n\(file.text)"
+        }.joined(separator: "\n\n")
+        let limited = String(combined.prefix(96_000))
+        let chunks = splitChunks(limited, count: 16)
+        guard !chunks.isEmpty else {
+            throw Failure(message: "没有可供深度阅卷的证据文本")
+        }
+        let groupCount = chunks.count
+        let roleLabel: String
+        switch caseType {
+        case .criminal: roleLabel = "刑事辩护律师"
+        case .civil: roleLabel = "民商事诉讼律师"
+        case .admin: roleLabel = "行政案件代理律师"
+        }
+        await progress("启动 \(groupCount) 组子 Agent 并行阅卷…")
+
+        var summaries = Array(repeating: "", count: groupCount)
+        var failures: [String] = []
+        let batchSize = 4
+
+        for start in stride(from: 0, to: groupCount, by: batchSize) {
+            let end = min(groupCount, start + batchSize)
+            await progress("子 Agent 阅卷中（第 \(start + 1)-\(end) 组 / 共 \(groupCount) 组）…")
+            await withTaskGroup(of: (Int, Result<String, Error>).self) { group in
+                for index in start..<end {
+                    let chunk = chunks[index]
+                    group.addTask {
+                        let system = """
+                        你是一名中国执业律师的阅卷子助理，服务于\(identity)。你是\(roleLabel)，负责第 \(index + 1)/\(groupCount) 组证据的初步阅卷。
+                        只依据律师给出的任务说明和本组证据片段，不得编造证据、人物、时间、金额、法条、案号、罪名、程序节点或案件细节；无法确认的必须标注【待核实：需核对原件】。输出简体中文 Markdown，要点化、具体、克制。
+                        """
+                        let user = """
+                        律师给出的任务说明与案情（节选）：
+                        \(facts.isEmpty ? "（律师未填写额外说明，按\(roleLabel)证据阅卷处理）" : facts)
+
+                        案件类型：\(caseType.title)
+                        本组证据片段（第 \(index + 1)/\(groupCount) 组；可能跨文件、跨页）：
+                        \(chunk)
+
+                        请完成本组阅卷并只输出以下六部分：
+                        1. 本组证据来源线索（文件名/页码/证据名称，材料未显示页码就写文件名片段）
+                        2. 关键事实、人物、时间、地点、金额、行为（逐条列出）
+                        3. 取证来源、法定证据种类、合法性/真实性/关联性疑点
+                        4. 与其他证据、供述或常理可能存在的矛盾、缺口
+                        5. 对辩护/代理有利与不利的要点
+                        6. 需打开原件或补充核实的事项
+                        """
+                        do {
+                            let reply = try await LLMClient().complete(
+                                settings: settings,
+                                system: system,
+                                user: user,
+                                temperature: 0.15
+                            )
+                            return (index, .success(reply.trimmingCharacters(in: .whitespacesAndNewlines)))
+                        } catch {
+                            return (index, .failure(error))
+                        }
+                    }
+                }
+                for await (index, result) in group {
+                    switch result {
+                    case .success(let text):
+                        summaries[index] = text
+                    case .failure(let error):
+                        failures.append("第 \(index + 1) 组：\(error.localizedDescription)")
+                    }
+                }
+            }
+        }
+
+        let usable = summaries.enumerated().filter { !$0.element.isEmpty }
+        guard !usable.isEmpty else {
+            throw Failure(message: "子 Agent 阅卷均失败：\(failures.first ?? "未知错误")")
+        }
+        let subText = usable.map { item in
+            "【第 \(item.offset + 1)/\(groupCount) 组子 Agent 摘要】\n\(item.element)"
+        }.joined(separator: "\n\n")
+
+        await progress("汇总 \(usable.count) 组子 Agent 阅卷结果…")
+        let aggregateSystem = """
+        你是\(identity)，一位经验丰富的\(roleLabel)和阅卷主办律师。
+        你只能依据子 Agent 对真实证据材料的摘要进行汇总，不得补写材料中没有的证据、人物、日期、金额、法条或程序节点；摘要不足的地方写【待核实：需核对原件】。用简体中文 Markdown，直接输出，不要寒暄。
+        """
+        let aggregateUser = """
+        律师原始任务说明：
+        \(facts.isEmpty ? "（未提供额外说明）" : facts)
+
+        案件类型：\(caseType.title)
+        子 Agent 已分 \(groupCount) 组完成阅卷，以下是各组的真实摘要：
+        \(subText)
+
+        请汇总为一份可直接用于起草辩护文书的《阅卷分析报告》，至少包括：
+        1. 案件材料与证据清单概览（按证据/文件分组，注明来源组号/文件名）
+        2. 事实时间线（时间 | 事件 | 证据依据 | 争议/待核实）
+        3. 控辩双方可能的争议焦点
+        4. 各类证据的三性审查与证明力分析（重点：笔录、鉴定意见、电子数据、搜查扣押、辨认、到案经过等）
+        5. 对我方有利/不利的证据与事实，证据链缺口、非法证据排除或瑕疵线索
+        6. 法律适用、定罪量刑或处理意见的初步分析（只写有把握的现行法条，不虚构条文与案例；不确定标注【待核实】）
+        7. 下一步补充阅卷、调取证据、申请证人/鉴定人出庭、非法证据排除等建议
+        如果某组阅卷失败，在报告末尾明确注明未覆盖范围，不得凭空补齐。
+        """
+        let aggregated = try await LLMClient().complete(
+            settings: settings,
+            system: aggregateSystem,
+            user: aggregateUser,
+            temperature: 0.2
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !aggregated.isEmpty else {
+            throw Failure(message: "汇总阅卷没有返回内容")
+        }
+
+        await progress("正在起草辩护文书（辩护词 / 质证意见 / 法庭辩论意见）…")
+        let defenseTitle: String
+        switch caseType {
+        case .criminal: defenseTitle = "辩护词"
+        case .civil: defenseTitle = "代理词"
+        case .admin: defenseTitle = "行政诉讼代理词"
+        }
+        let styleRule = """
+        语言风格（必须严格遵守）：去除 AI 腔，以自然人尤其是执业\(roleLabel)的实务语言起草；短句与长句结合，少用空泛排比、口号、模板化过渡词，不要出现“综上所述”“值得注意的是”“不难发现”“作为一名AI”“本文认为”等腔调；意见要具体落到证据名称、卷宗页码、人物、时间、金额与争点上，逻辑直接、有分寸，像律师准备提交法庭的文书。
+        不得编造证据、事实、法条、案号、程序节点或承诺办案结果；材料没有的姓名、罪名、阶段、页码等写【待核实：需核对原件】；只引用有把握的现行法律条文，不确定的法条写“相关法条【待核实】”。
+        """
+        let draftContext = String((aggregated + "\n\n【子 Agent 摘要备查】\n" + subText).prefix(38_000))
+        let baseInfo = """
+        律师身份：\(identity)
+        案件类型：\(caseType.title)
+        律师原始任务说明：
+        \(facts.isEmpty ? "（未提供额外说明）" : facts)
+        """
+
+        struct DraftSpec: Sendable {
+            let key: String
+            let title: String
+            let instruction: String
+        }
+        let specs: [DraftSpec] = [
+            DraftSpec(
+                key: "defense",
+                title: defenseTitle,
+                instruction: """
+                请起草一份《\(defenseTitle)》。
+                要求：
+                - 以律师本人第一人称，使用真实律师信息（\(identity)）；若材料显示被告人/委托人姓名则使用，未显示写【被告人/委托人姓名待核实】；
+                - 结构：标题、致送法庭称谓（刑事用“审判长、审判员：”）、前言（依法接受委托或指派担任辩护人/代理人）、事实与证据分析、辩护/代理意见（从定性、证据、程序、量刑或裁量情节分点展开）、结论、落款（\(identity)及日期）；
+                - 每一组辩护意见尽量对应具体证据文件和阅卷汇总中的依据；没有原文支撑的细节写【待核实：需核对原件】，不要补写；
+                - 如涉及庭审策略，可在适当位置写明“以上意见，请合议庭充分考虑”。
+                """
+            ),
+            DraftSpec(
+                key: "evidence",
+                title: "证据质证意见",
+                instruction: """
+                请起草一份《证据质证意见》。
+                要求：
+                - 先以简明表格列证据总览（证据名称/来源 | 证据种类 | 证明目的 | 合法性 | 真实性 | 关联性 | 证明力与初步意见）；
+                - 然后按证据组逐项展开质证意见，重点关注来源与取证程序、笔录制作、鉴定意见、电子数据提取、搜查扣押、辨认笔录、到案经过等审查要点；
+                - 结合阅卷汇总指出瑕疵、矛盾、缺口以及可申请补正、调取原件、通知证人/鉴定人出庭或申请非法证据排除的事项；
+                - 不得编造证据内容或页码；未核实的写【待核实：需核对原件】，落款为\(identity)及日期。
+                """
+            ),
+            DraftSpec(
+                key: "debate",
+                title: "法庭辩论意见",
+                instruction: """
+                请起草一份《法庭辩论意见》。
+                要求：
+                - 围绕事实认定、证据采信、法律适用、程序问题以及量刑/裁量情节展开，回应公诉人（或对方当事人）可能提出的观点；
+                - 末尾必须附一节“模拟控辩交锋（公诉人/对方可能观点与辩护回应）”，用 Markdown 表格列出：对方可能观点 | 我方回应依据与要点；把 \(roleLabel)在庭审中可能被追问的问题和回应准备写具体；
+                - 不得编造证据、法条或程序节点，未核实内容写【待核实：需核对原件】，落款为\(identity)及日期。
+                """
+            )
+        ]
+
+        var draftResults: [String: String] = [:]
+        var draftErrors: [String] = []
+        await withTaskGroup(of: (String, Result<String, Error>).self) { group in
+            for spec in specs {
+                group.addTask {
+                    let system = """
+                    你是一名中国执业律师，\(identity)，正在以本人身份起草诉讼文书。
+                    \(styleRule)
+                    只能依据提供的阅卷汇总和证据摘要写作，不得虚构材料；直接输出完整 Markdown 正文，不要输出写作说明或过程。
+                    """
+                    let user = """
+                    \(baseInfo)
+
+                    阅卷分析汇总与证据摘要：
+                    \(draftContext)
+
+                    \(spec.instruction)
+                    """
+                    do {
+                        let reply = try await LLMClient().complete(
+                            settings: settings,
+                            system: system,
+                            user: user,
+                            temperature: 0.3
+                        )
+                        let trimmed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if trimmed.isEmpty { throw Failure(message: "返回为空") }
+                        return (spec.key, .success(trimmed))
+                    } catch {
+                        return (spec.key, .failure(error))
+                    }
+                }
+            }
+            for await (key, result) in group {
+                switch result {
+                case .success(let text):
+                    draftResults[key] = text
+                case .failure(let error):
+                    draftErrors.append("\(key)：\(error.localizedDescription)")
+                }
+            }
+        }
+
+        guard let defense = draftResults["defense"],
+              let evidence = draftResults["evidence"],
+              let debate = draftResults["debate"] else {
+            throw Failure(message: "文书起草失败：\(draftErrors.joined(separator: "；"))")
+        }
+
+        var parts: [String] = []
+        if !failures.isEmpty || !draftErrors.isEmpty {
+            let notes = (failures + draftErrors).joined(separator: "；")
+            parts.append("> 说明：本次部分子任务未完成，已在下方标注未覆盖范围。\(notes)")
+        }
+        parts.append("# 一、阅卷分析汇总\n\n\(aggregated)")
+        parts.append("# 二、\(defenseTitle)\n\n\(defense)")
+        parts.append("# 三、证据质证意见\n\n\(evidence)")
+        parts.append("# 四、法庭辩论意见\n\n\(debate)")
+        return parts.joined(separator: "\n\n---\n\n")
+    }
+}
+
+
+// MARK: - 从工作目录调取（按文件 / 按目录）
+
+private enum WorkDirPickMode: String, CaseIterable, Identifiable {
+    case files = "按文件"
+    case directories = "按目录"
+
+    var id: String { rawValue }
+}
+
+private struct WorkDirPickFile: Identifiable, Hashable {
+    let url: URL
+    let relativePath: String
+    let size: Int64
+    let modifiedAt: Date
+
+    var id: String { url.standardizedFileURL.path }
+    var name: String { url.lastPathComponent }
+    var folder: String { (relativePath as NSString).deletingLastPathComponent }
+}
+
+private struct WorkDirPickDirectory: Identifiable, Hashable {
+    let url: URL
+    let relativePath: String
+    let count: Int
+
+    var id: String { url.standardizedFileURL.path }
+    var title: String { relativePath.isEmpty ? "工作文档（全部）" : relativePath }
+    var name: String { (relativePath as NSString).lastPathComponent }
+}
+
+private struct WorkDirectoryEvidencePicker: View {
+    @Environment(\.dismiss) private var dismiss
+    let existingPaths: Set<String>
+    let onPick: ([URL]) -> Void
+
+    @State private var mode: WorkDirPickMode = .files
+    @State private var allFiles: [WorkDirPickFile] = []
+    @State private var directories: [WorkDirPickDirectory] = []
+    @State private var selectedFiles = Set<String>()
+    @State private var selectedDirectories = Set<String>()
+    @State private var currentDirectoryPath = ""
+    @State private var query = ""
+    @State private var loaded = false
+
+    private static let supportedExtensions: Set<String> = [
+        "pdf", "doc", "docx", "docm", "rtf", "rtfd", "txt", "text", "md", "markdown", "wps",
+        "png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "bmp", "gif", "webp"
+    ]
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter
+    }()
+
+    private var filteredFiles: [WorkDirPickFile] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return allFiles.filter { file in
+            q.isEmpty || file.name.lowercased().contains(q) || file.relativePath.lowercased().contains(q)
+        }
+    }
+
+    private var currentDirectory: WorkDirPickDirectory? {
+        directories.first { $0.id == currentDirectoryPath }
+            ?? directories.first { $0.relativePath.isEmpty }
+    }
+
+    private var childDirectories: [WorkDirPickDirectory] {
+        guard let current = currentDirectory else { return [] }
+        let parentPath = current.id
+        return directories
+            .filter { dir in
+                guard dir.id != parentPath else { return false }
+                return dir.url.deletingLastPathComponent().standardizedFileURL.path == parentPath
+            }
+            .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+    }
+
+    private var visibleDirectories: [WorkDirPickDirectory] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !q.isEmpty {
+            return directories.filter { $0.title.lowercased().contains(q) }
+        }
+        return childDirectories
+    }
+
+    private var allVisibleDirectoriesSelected: Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targets: [WorkDirPickDirectory]
+        if q.isEmpty, let current = currentDirectory {
+            targets = [current] + visibleDirectories
+        } else {
+            targets = visibleDirectories
+        }
+        return !targets.isEmpty && targets.allSatisfy { selectedDirectories.contains($0.id) }
+    }
+
+    private var selectedURLs: [URL] {
+        if mode == .files {
+            return allFiles
+                .filter { selectedFiles.contains($0.id) && !existingPaths.contains($0.id) }
+                .map(\.url)
+        }
+        let chosen = directories.filter { selectedDirectories.contains($0.id) }
+        var seen = Set<String>()
+        var result: [URL] = []
+        for directory in chosen {
+            let prefix = directory.url.standardizedFileURL.path + "/"
+            for file in allFiles where file.url.standardizedFileURL.path.hasPrefix(prefix) {
+                guard !existingPaths.contains(file.id), seen.insert(file.id).inserted else { continue }
+                result.append(file.url)
+            }
+        }
+        return result
+    }
+
+    private var selectedCount: Int { selectedURLs.count }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider().overlay(Theme.border)
+            VStack(alignment: .leading, spacing: 12) {
+                filterBar
+                if loaded && mode == .directories && currentDirectory != nil {
+                    directoryNavigation
+                    currentDirectoryRow
+                }
+                if !loaded {
+                    ProgressView("正在读取工作目录…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if mode == .files && filteredFiles.isEmpty {
+                    EmptyHint(
+                        symbol: "folder",
+                        title: "工作目录里没有可阅卷文件",
+                        detail: "请先在「工作文档」页面点击「导入文件」，或切到「按目录」查看已有目录。"
+                    )
+                    .panel(padding: 20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if mode == .directories && currentDirectory == nil {
+                    EmptyHint(
+                        symbol: "folder",
+                        title: "没有包含可阅卷文档的目录",
+                        detail: "请先在工作文档页导入文件或整个文件夹。"
+                    )
+                    .panel(padding: 20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 7) {
+                            if mode == .files {
+                                ForEach(filteredFiles) { file in
+                                    fileRow(file)
+                                }
+                            } else if visibleDirectories.isEmpty {
+                                Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                     ? "当前目录下没有更多子目录，可点击上方「选择当前目录」整目录调取"
+                                     : "没有匹配的目录")
+                                    .scaledFont(size: 11)
+                                    .foregroundStyle(Theme.muted)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 22)
+                            } else {
+                                ForEach(visibleDirectories) { dir in
+                                    directoryRow(dir)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider().overlay(Theme.border)
+            footer
+        }
+        .frame(width: 760, height: 640)
+        .background(Theme.bg)
+        .onAppear {
+            if !loaded { reload() }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Theme.accent.opacity(0.13))
+                Image(systemName: "folder.fill")
+                    .scaledFont(size: 15, weight: .semibold)
+                    .foregroundStyle(Theme.accent)
+            }
+            .frame(width: 36, height: 36)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("从工作目录调取")
+                    .scaledFont(size: 15, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                Text("工作文件较多时，可按文件勾选，或按目录整批调取；已加入阅卷的文件不会重复添加")
+                    .scaledFont(size: 10.5)
+                    .foregroundStyle(Theme.secondary)
+            }
+            Spacer()
+            Button("刷新") { reload() }
+                .buttonStyle(GhostButtonStyle())
+            Button("关闭") { dismiss() }
+                .buttonStyle(GhostButtonStyle())
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+    }
+
+    private var filterBar: some View {
+        HStack(spacing: 10) {
+            Picker("", selection: $mode) {
+                ForEach(WorkDirPickMode.allCases) { item in
+                    Text(item.rawValue).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 160)
+
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .scaledFont(size: 10.5)
+                    .foregroundStyle(Theme.muted)
+                TextField(mode == .files ? "搜索文件名或文件夹…" : "搜索目录名…", text: $query)
+                    .textFieldStyle(.plain)
+                    .scaledFont(size: 11.5)
+                    .foregroundStyle(Theme.text)
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .scaledFont(size: 11)
+                            .foregroundStyle(Theme.muted)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.panel))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
+
+            Text(mode == .files ? "\(filteredFiles.count) 份文件" : "\(visibleDirectories.count) 个子目录")
+                .scaledMono(9.5)
+                .foregroundStyle(Theme.muted)
+                .fixedSize()
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            Button(mode == .files
+                   ? (filteredFiles.allSatisfy { existingPaths.contains($0.id) || selectedFiles.contains($0.id) } ? "取消全选" : "全选文件")
+                   : (allVisibleDirectoriesSelected ? "取消全选" : "全选目录")) {
+                toggleSelectAll()
+            }
+            .buttonStyle(GhostButtonStyle())
+
+            if !selectedFiles.isEmpty || !selectedDirectories.isEmpty {
+                Button("清空选择") {
+                    selectedFiles.removeAll()
+                    selectedDirectories.removeAll()
+                }
+                .buttonStyle(GhostButtonStyle())
+            }
+            Spacer()
+            Text("已选 \(selectedCount) 份文档")
+                .scaledMono(10)
+                .foregroundStyle(selectedCount > 0 ? Theme.accent : Theme.muted)
+            Button("取消") { dismiss() }
+                .buttonStyle(GhostButtonStyle())
+            Button("调取所选") {
+                let urls = selectedURLs
+                guard !urls.isEmpty else { return }
+                onPick(urls)
+                dismiss()
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(selectedCount == 0)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+    }
+
+    private func fileRow(_ file: WorkDirPickFile) -> some View {
+        let alreadyAdded = existingPaths.contains(file.id)
+        let selected = selectedFiles.contains(file.id)
+        return Button {
+            guard !alreadyAdded else { return }
+            if selected { selectedFiles.remove(file.id) } else { selectedFiles.insert(file.id) }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .scaledFont(size: 13, weight: .semibold)
+                    .foregroundStyle(alreadyAdded ? Theme.muted.opacity(0.5) : (selected ? Theme.accent : Theme.muted))
+                Image(systemName: fileIcon(file.name))
+                    .scaledFont(size: 12, weight: .medium)
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(file.name)
+                        .scaledFont(size: 11.5, weight: .medium)
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    HStack(spacing: 7) {
+                        if !file.folder.isEmpty {
+                            Text(file.folder)
+                                .scaledMono(8.5)
+                                .foregroundStyle(Theme.muted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
+                            .scaledMono(8.5)
+                            .foregroundStyle(Theme.muted)
+                        Text(Self.dateFormatter.string(from: file.modifiedAt))
+                            .scaledMono(8.5)
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
+                Spacer(minLength: 8)
+                if alreadyAdded {
+                    Text("已在阅卷列表")
+                        .scaledMono(8.5)
+                        .foregroundStyle(Theme.muted)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(selected ? Theme.accent.opacity(0.10) : Theme.panel)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(selected ? Theme.accent.opacity(0.45) : Theme.border, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(alreadyAdded)
+    }
+
+    private var directoryNavigation: some View {
+        let rootPath = WorkDocumentsFolder.root.standardizedFileURL.path
+        let atRoot = currentDirectoryPath == rootPath
+        return HStack(spacing: 8) {
+            Button {
+                guard let current = currentDirectory else { return }
+                let parent = current.url.deletingLastPathComponent().standardizedFileURL.path
+                if parent.hasPrefix(rootPath) {
+                    currentDirectoryPath = parent
+                    query = ""
+                }
+            } label: {
+                Label("上一级", systemImage: "chevron.left")
+                    .scaledFont(size: 10.5, weight: .medium)
+            }
+            .buttonStyle(GhostButtonStyle())
+            .disabled(atRoot)
+
+            Image(systemName: "folder.fill")
+                .scaledFont(size: 10.5)
+                .foregroundStyle(Theme.amber)
+            Text("当前目录：\(currentDirectory?.title ?? "工作文档（全部）")")
+                .scaledFont(size: 11, weight: .medium)
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer()
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("正在搜索全部目录")
+                    .scaledMono(8.5)
+                    .foregroundStyle(Theme.muted)
+            }
+        }
+    }
+
+    private var currentDirectoryRow: some View {
+        Group {
+            if let current = currentDirectory {
+                let selected = selectedDirectories.contains(current.id)
+                HStack(spacing: 10) {
+                    Button {
+                        if selected { selectedDirectories.remove(current.id) } else { selectedDirectories.insert(current.id) }
+                    } label: {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .scaledFont(size: 13, weight: .semibold)
+                            .foregroundStyle(selected ? Theme.accent : Theme.muted)
+                    }
+                    .buttonStyle(.plain)
+                    Image(systemName: "folder.fill.badge.plus")
+                        .scaledFont(size: 13, weight: .medium)
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 18)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("选择当前目录：\(current.relativePath.isEmpty ? "工作文档（全部）" : current.relativePath)")
+                            .scaledFont(size: 11.5, weight: .medium)
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text("包含当前目录及全部子目录共 \(current.count) 份可阅卷文档，整目录调取并自动去重")
+                            .scaledMono(8.5)
+                            .foregroundStyle(Theme.muted)
+                    }
+                    Spacer(minLength: 8)
+                    Button(selected ? "已选择" : "选择当前目录") {
+                        if selected { selectedDirectories.remove(current.id) } else { selectedDirectories.insert(current.id) }
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(selected ? Theme.accent.opacity(0.10) : Theme.panel)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(selected ? Theme.accent.opacity(0.45) : Theme.border, lineWidth: 1)
+                )
+            }
+        }
+    }
+
+    private func directoryRow(_ dir: WorkDirPickDirectory) -> some View {
+        let selected = selectedDirectories.contains(dir.id)
+        return HStack(spacing: 8) {
+            Button {
+                if selected { selectedDirectories.remove(dir.id) } else { selectedDirectories.insert(dir.id) }
+            } label: {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .scaledFont(size: 13, weight: .semibold)
+                    .foregroundStyle(selected ? Theme.accent : Theme.muted)
+                    .frame(width: 20, height: 26)
+            }
+            .buttonStyle(.plain)
+            .help(selected ? "取消选择此目录" : "选择此目录整批调取")
+
+            Button {
+                currentDirectoryPath = dir.id
+                query = ""
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "folder.fill")
+                        .scaledFont(size: 13, weight: .medium)
+                        .foregroundStyle(Theme.amber)
+                        .frame(width: 18)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? dir.name : dir.title)
+                            .scaledFont(size: 11.5, weight: .medium)
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                        Text("包含 \(dir.count) 份可阅卷文档 · 点击进入子目录")
+                            .scaledMono(8.5)
+                            .foregroundStyle(Theme.muted)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .scaledFont(size: 9.5, weight: .semibold)
+                        .foregroundStyle(Theme.muted)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(selected ? Theme.accent.opacity(0.08) : Theme.panel)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(selected ? Theme.accent.opacity(0.40) : Theme.border, lineWidth: 1)
+        )
+    }
+
+    private func toggleSelectAll() {
+        if mode == .files {
+            let selectable = filteredFiles.filter { !existingPaths.contains($0.id) }
+            let allSelected = !selectable.isEmpty && selectable.allSatisfy { selectedFiles.contains($0.id) }
+            if allSelected {
+                selectable.forEach { selectedFiles.remove($0.id) }
+            } else {
+                selectable.forEach { selectedFiles.insert($0.id) }
+            }
+        } else {
+            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let targets: [WorkDirPickDirectory]
+            if q.isEmpty, let current = currentDirectory {
+                targets = [current] + visibleDirectories
+            } else {
+                targets = visibleDirectories
+            }
+            if allVisibleDirectoriesSelected {
+                targets.forEach { selectedDirectories.remove($0.id) }
+            } else {
+                targets.forEach { selectedDirectories.insert($0.id) }
+            }
+        }
+    }
+
+    private func fileIcon(_ name: String) -> String {
+        switch (name as NSString).pathExtension.lowercased() {
+        case "pdf": return "doc.richtext.fill"
+        case "doc", "docx", "docm", "rtf", "rtfd", "wps", "txt", "text", "md", "markdown": return "doc.text.fill"
+        case "png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "bmp", "gif", "webp": return "photo.fill"
+        default: return "doc.plaintext.fill"
+        }
+    }
+
+    private func reload() {
+        loaded = false
+        WorkDocumentsFolder.prepare()
+        let root = WorkDocumentsFolder.root
+        let rootPath = root.standardizedFileURL.path
+        let manager = FileManager.default
+        var files: [WorkDirPickFile] = []
+        var visited = Set<String>()
+
+        func walk(_ directory: URL) {
+            let key = directory.resolvingSymlinksInPath().standardizedFileURL.path
+            guard visited.insert(key).inserted else { return }
+            guard let entries = try? manager.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
+                options: [.skipsHiddenFiles]
+            ) else { return }
+            for entry in entries {
+                let name = entry.lastPathComponent
+                if name == "工作文档的历史记录" || name == "视频" || name.hasPrefix("~$") || name.hasPrefix(".") { continue }
+                let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .contentModificationDateKey, .fileSizeKey])
+                if values?.isDirectory == true {
+                    if ["pages", "key", "numbers", "rtfd"].contains(entry.pathExtension.lowercased()) { continue }
+                    walk(entry)
+                } else if values?.isRegularFile == true,
+                          Self.supportedExtensions.contains(entry.pathExtension.lowercased()) {
+                    let path = entry.standardizedFileURL.path
+                    guard path.hasPrefix(rootPath + "/") else { continue }
+                    let relative = String(path.dropFirst(rootPath.count + 1))
+                    files.append(WorkDirPickFile(
+                        url: entry,
+                        relativePath: relative,
+                        size: Int64(values?.fileSize ?? 0),
+                        modifiedAt: values?.contentModificationDate ?? Date()
+                    ))
+                }
+            }
+        }
+        walk(root)
+        files.sort { lhs, rhs in
+            if lhs.modifiedAt != rhs.modifiedAt { return lhs.modifiedAt > rhs.modifiedAt }
+            return lhs.relativePath.localizedCompare(rhs.relativePath) == .orderedAscending
+        }
+
+        // 生成“按目录”列表：根目录以及所有包含可阅卷文件的目录。
+        var dirURLs = Set<URL>([root])
+        for file in files {
+            var dir = file.url.deletingLastPathComponent()
+            while dir.standardizedFileURL.path.hasPrefix(rootPath) {
+                dirURLs.insert(dir)
+                if dir.standardizedFileURL.path == rootPath { break }
+                let parent = dir.deletingLastPathComponent()
+                if parent.path == dir.path { break }
+                dir = parent
+            }
+        }
+        let dirs: [WorkDirPickDirectory] = dirURLs.compactMap { dir in
+            let dirPath = dir.standardizedFileURL.path
+            let prefix = dirPath == rootPath ? rootPath + "/" : dirPath + "/"
+            let count = files.filter { file in
+                dirPath == rootPath ? file.url.standardizedFileURL.path.hasPrefix(prefix) : file.url.standardizedFileURL.path.hasPrefix(prefix)
+            }.count
+            guard count > 0 else { return nil }
+            let relative = dirPath == rootPath ? "" : String(dirPath.dropFirst(rootPath.count + 1))
+            return WorkDirPickDirectory(url: dir, relativePath: relative, count: count)
+        }.sorted { lhs, rhs in
+            if lhs.relativePath.isEmpty != rhs.relativePath.isEmpty { return lhs.relativePath.isEmpty }
+            return lhs.relativePath.localizedCompare(rhs.relativePath) == .orderedAscending
+        }
+
+        allFiles = files
+        directories = dirs
+        if currentDirectoryPath.isEmpty || !dirs.contains(where: { $0.id == currentDirectoryPath }) {
+            currentDirectoryPath = rootPath
+        }
+        selectedFiles = selectedFiles.intersection(Set(files.map(\.id)))
+        selectedDirectories = selectedDirectories.intersection(Set(dirs.map(\.id)))
+        loaded = true
+    }
+}
+
 struct EvidenceReadingView: View {
     @EnvironmentObject var app: AppState
     @Environment(\.fontScale) private var fontScale
@@ -240,8 +1150,15 @@ struct EvidenceReadingView: View {
     @State private var caseFacts = ""
     @State private var pdfPassword = ""
     @State private var passwordRetryTask: Task<Void, Never>?
+    @State private var showPasswordPrompt = false
+    @State private var passwordPromptInput = ""
+    @State private var passwordPromptFileNames: [String] = []
+    @State private var passwordPromptError: String?
+    @State private var passwordPromptCancelled = false
     @State private var isDropTargeted = false
     @State private var generating = false
+    @State private var deepStatus = ""
+    @State private var showWorkDirectoryPicker = false
     @State private var result = ""
     @State private var errorMessage = ""
 
@@ -279,6 +1196,30 @@ struct EvidenceReadingView: View {
                 stepLabel("STEP3", "添加文件并输入案情")
                 VStack(alignment: .leading, spacing: 12) {
                     uploadArea
+                    HStack(spacing: 8) {
+                        Button {
+                            showWorkDirectoryPicker = true
+                        } label: {
+                            Label("从工作目录调取", systemImage: "folder.fill")
+                                .scaledFont(size: 11, weight: .medium)
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                        .help("打开工作目录文件列表：支持按文件勾选或按目录整批调取")
+
+                        Button {
+                            pickFiles()
+                        } label: {
+                            Label("选择文件/文件夹", systemImage: "folder.badge.plus")
+                                .scaledFont(size: 11, weight: .medium)
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                        .help("通过 Finder 文件选择器选择文件或整个卷宗文件夹")
+
+                        Text("两种方式：直接抓工作目录已导入文档，或用 Finder 选择文件/文件夹；案情中写“解压密码是XXXX”即可自动解锁")
+                            .scaledFont(size: 9.5)
+                            .foregroundStyle(Theme.muted)
+                        Spacer(minLength: 0)
+                    }
                     passwordField
                     if !files.isEmpty {
                         VStack(spacing: 6) {
@@ -320,12 +1261,19 @@ struct EvidenceReadingView: View {
                         } else {
                             Image(systemName: "sparkles")
                         }
-                        Text(generating ? "正在阅卷分析…" : "开始阅卷")
+                        Text(generating ? (deepStatus.isEmpty ? "正在阅卷分析…" : "深度阅卷中…") : "开始阅卷")
                             .scaledFont(size: 13, weight: .semibold)
                     }
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(generating || files.isEmpty || !hasReadableFile)
+
+                if generating, !deepStatus.isEmpty {
+                    Text(deepStatus)
+                        .scaledFont(size: 10.5)
+                        .foregroundStyle(Theme.accent)
+                        .lineLimit(2)
+                }
 
                 if !result.isEmpty {
                     Button("复制结果") {
@@ -408,6 +1356,30 @@ struct EvidenceReadingView: View {
                 await retryLockedFiles(with: password)
             }
         }
+        .sheet(isPresented: $showWorkDirectoryPicker) {
+            WorkDirectoryEvidencePicker(
+                existingPaths: Set(files.map { $0.url.standardizedFileURL.path })
+            ) { urls in
+                let existing = Set(files.map { $0.url.standardizedFileURL.path })
+                let newURLs = urls.filter { !existing.contains($0.standardizedFileURL.path) }
+                guard !newURLs.isEmpty else {
+                    app.showToast("所选文档已经在阅卷列表中")
+                    return
+                }
+                addFiles(newURLs)
+                app.showToast("已从工作目录调取 \(newURLs.count) 份文档")
+            }
+        }
+        .alert(passwordPromptError == nil ? "需要 PDF 解密密码" : "PDF 密码不正确", isPresented: $showPasswordPrompt) {
+            TextField("请输入 PDF 解密密码", text: $passwordPromptInput)
+            Button("解锁") { unlockFromPrompt() }
+            Button("取消", role: .cancel) {
+                passwordPromptCancelled = true
+                passwordPromptInput = ""
+            }
+        } message: {
+            Text(passwordPromptMessage)
+        }
     }
 
     private var hasReadableFile: Bool {
@@ -423,7 +1395,7 @@ struct EvidenceReadingView: View {
                 .scaledFont(size: 22, weight: .bold)
                 .foregroundStyle(Theme.text)
                 .multilineTextAlignment(.center)
-            Text("支持 PDF（含加密 PDF）、Word、TXT、Markdown 与图片 OCR，覆盖民商事、刑事与行政案件证据阅卷")
+            Text("支持加密 PDF 自动解锁、扫描件 OCR、工作目录直接调取，以及 16 子 Agent 深度阅卷起草辩护词/质证意见/法庭辩论意见")
                 .scaledFont(size: 11)
                 .foregroundStyle(Theme.muted)
         }
@@ -593,10 +1565,10 @@ struct EvidenceReadingView: View {
                     .scaledFont(size: 22)
                     .foregroundStyle(Theme.accent)
             }
-            Text("点击、拖拽到此处，上传证据文件")
+            Text("点击、拖拽到此处，上传证据文件或整个文件夹")
                 .scaledFont(size: 13, weight: .medium)
                 .foregroundStyle(Theme.text)
-            Text("文件格式：PDF（支持加密 PDF 密码解锁与扫描件 OCR）、Word、图片、TXT；单文件最大 1.5GB")
+            Text("支持 PDF（加密 PDF 会自动弹窗提示输入密码，并支持扫描件 OCR）、Word、图片、TXT；可拖入文件或文件夹")
                 .scaledFont(size: 10.5)
                 .foregroundStyle(Theme.muted)
         }
@@ -615,12 +1587,45 @@ struct EvidenceReadingView: View {
         )
         .contentShape(Rectangle())
         .onTapGesture { pickFiles() }
-        .dropDestination(for: URL.self) { urls, _ in
-            addFiles(urls)
-            return true
-        } isTargeted: { targeted in
-            isDropTargeted = targeted
+        .onDrop(of: [UTType.fileURL.identifier], isTargeted: $isDropTargeted) { providers in
+            handleDroppedProviders(providers)
         }
+    }
+
+    private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+        guard !providers.isEmpty else { return false }
+        let group = DispatchGroup()
+        var urls: [URL] = []
+        for provider in providers {
+            guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else { continue }
+            group.enter()
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                var resolved: URL?
+                if let data = item as? Data {
+                    if let string = String(data: data, encoding: .utf8), let url = URL(string: string) {
+                        resolved = url
+                    } else {
+                        resolved = URL(dataRepresentation: data, relativeTo: nil)
+                    }
+                } else if let url = item as? URL {
+                    resolved = url
+                } else if let nsurl = item as? NSURL {
+                    resolved = nsurl as URL
+                } else if let string = item as? String {
+                    resolved = URL(string: string)
+                }
+                DispatchQueue.main.async {
+                    if let resolved { urls.append(resolved) }
+                    group.leave()
+                }
+            }
+        }
+        group.notify(queue: .main) {
+            if !urls.isEmpty {
+                addFiles(urls)
+            }
+        }
+        return true
     }
 
     private func fileRow(_ file: EvidenceReadingFile) -> some View {
@@ -688,22 +1693,123 @@ struct EvidenceReadingView: View {
         }
     }
 
-    private func pickFiles() {
+    private func pickFiles(fromWorkDirectory: Bool = false) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = EvidenceFileReader.allowedTypes
         panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.canChooseFiles = true
+        panel.prompt = fromWorkDirectory ? "调入阅卷" : "打开"
+        panel.message = fromWorkDirectory
+            ? "从工作目录选择已导入的卷宗文件或整个文件夹"
+            : "选择卷宗文件或整个文件夹（加密 PDF 密码可写在案情里，如“解压密码是83012515”）"
+        if fromWorkDirectory {
+            panel.directoryURL = WorkDocumentsFolder.prepare()
+        }
         if panel.runModal() == .OK {
             addFiles(panel.urls)
         }
     }
 
+    /// 直接抓取工作目录里已经导入（或导出）的文档，无需再次弹文件选择器。
+    private func workDirectoryEvidenceURLs() -> [URL] {
+        WorkDocumentsFolder.prepare()
+        let docExtensions: Set<String> = [
+            "pdf", "doc", "docx", "docm", "rtf", "rtfd", "txt", "text", "md", "markdown", "wps"
+        ]
+        let manager = FileManager.default
+        var result: [URL] = []
+        var visited = Set<String>()
+
+        func walk(_ directory: URL) {
+            let key = directory.resolvingSymlinksInPath().standardizedFileURL.path
+            guard visited.insert(key).inserted else { return }
+            guard let entries = try? manager.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else { return }
+            for entry in entries {
+                let name = entry.lastPathComponent
+                if name == "工作文档的历史记录" || name.hasPrefix("~$") || name.hasPrefix(".") { continue }
+                let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+                if values?.isDirectory == true {
+                    if ["视频", "交付物", "图片与素材"].contains(name) { continue }
+                    walk(entry)
+                } else if values?.isRegularFile == true,
+                          docExtensions.contains(entry.pathExtension.lowercased()) {
+                    result.append(entry)
+                }
+            }
+        }
+        walk(WorkDocumentsFolder.root)
+        return result.sorted { lhs, rhs in
+            let l = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let r = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if l != r { return l > r }
+            return lhs.lastPathComponent.localizedCompare(rhs.lastPathComponent) == .orderedAscending
+        }
+    }
+
+    private func loadFromWorkDirectory() {
+        errorMessage = ""
+        let urls = workDirectoryEvidenceURLs()
+        guard !urls.isEmpty else {
+            errorMessage = "工作目录里还没有可阅卷的 PDF / Word / TXT 文档。请先在「工作文档」页面点击「导入文件」，或直接上传文件。"
+            return
+        }
+        let existing = Set(files.map { $0.url.standardizedFileURL.path })
+        let newURLs = urls.filter { !existing.contains($0.standardizedFileURL.path) }
+        guard !newURLs.isEmpty else {
+            app.showToast("工作目录中的文档已经在阅卷列表中")
+            return
+        }
+        addFiles(newURLs)
+        app.showToast("已从工作目录调取 \(newURLs.count) 份文档")
+    }
+
+    private func expandInputURLs(_ urls: [URL]) -> [URL] {
+        let supported: Set<String> = [
+            "pdf", "doc", "docx", "rtf", "rtfd", "txt", "text", "md", "markdown",
+            "png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "bmp", "gif", "webp"
+        ]
+        var result: [URL] = []
+        let manager = FileManager.default
+        for url in urls {
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+            if values?.isDirectory == true {
+                if url.lastPathComponent == "工作文档的历史记录" { continue }
+                if let enumerator = manager.enumerator(
+                    at: url,
+                    includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
+                    options: [.skipsHiddenFiles, .skipsPackageDescendants]
+                ) {
+                    for case let item as URL in enumerator {
+                        if item.lastPathComponent == "工作文档的历史记录" {
+                            enumerator.skipDescendants()
+                            continue
+                        }
+                        let v = try? item.resourceValues(forKeys: [.isRegularFileKey])
+                        guard v?.isRegularFile == true else { continue }
+                        if supported.contains(item.pathExtension.lowercased()) {
+                            result.append(item)
+                        }
+                    }
+                }
+            } else if values?.isRegularFile == true {
+                result.append(url)
+            }
+        }
+        return result
+    }
+
     private func addFiles(_ urls: [URL]) {
         errorMessage = ""
+        passwordPromptCancelled = false
+        let inputURLs = expandInputURLs(urls)
         let initialPassword = detectedPassword(from: caseFacts)
             ?? (pdfPassword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : pdfPassword.trimmingCharacters(in: .whitespacesAndNewlines))
-        for url in urls {
+        for url in inputURLs {
             let values = try? url.resourceValues(forKeys: [.fileSizeKey])
             let size = Int64(values?.fileSize ?? 0)
             guard size <= maxFileSize else {
@@ -768,8 +1874,79 @@ struct EvidenceReadingView: View {
                 files[index].status = .failed(message)
             case .passwordRequired:
                 files[index].status = .needsPassword
+                let known = pdfPassword.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !known.isEmpty {
+                    let url = files[index].url
+                    files[index].status = .reading
+                    Task { @MainActor in
+                        await loadFile(id: id, url: url, password: known)
+                    }
+                } else {
+                    queuePasswordPrompt()
+                }
             case .wrongPassword:
                 files[index].status = .wrongPassword
+            }
+        }
+    }
+
+    private var passwordPromptMessage: String {
+        let names = passwordPromptFileNames
+        let shown = names.prefix(3).joined(separator: "、")
+        let more = names.count > 3 ? " 等共 \(names.count) 个文件" : ""
+        let front = names.isEmpty ? "检测到加密 PDF。" : "检测到加密 PDF：\(shown)\(more)。"
+        var text = "\(front)请输入解密密码，系统会在本地解锁并继续解析、OCR 和阅卷。"
+        if let error = passwordPromptError, !error.isEmpty {
+            text = "\(error)\n" + text
+        }
+        return text
+    }
+
+    @MainActor
+    private func queuePasswordPrompt() {
+        let names = files.filter { $0.status.needsPasswordRetry }.map(\.name)
+        guard !names.isEmpty, !passwordPromptCancelled else { return }
+        passwordPromptFileNames = names
+        if !showPasswordPrompt {
+            passwordPromptError = nil
+            passwordPromptInput = ""
+            showPasswordPrompt = true
+        }
+    }
+
+    private func unlockFromPrompt() {
+        let pwd = passwordPromptInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        passwordPromptInput = ""
+        guard !pwd.isEmpty else {
+            passwordPromptError = "请输入解密密码"
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                showPasswordPrompt = true
+            }
+            return
+        }
+        passwordPromptError = nil
+        passwordRetryTask?.cancel()
+        let targets = files.filter { $0.status.needsPasswordRetry }.map { ($0.id, $0.url) }
+        for (id, _) in targets {
+            if let index = files.firstIndex(where: { $0.id == id }) {
+                files[index].status = .reading
+            }
+        }
+        pdfPassword = pwd
+        Task { @MainActor in
+            for (id, url) in targets {
+                await loadFile(id: id, url: url, password: pwd)
+            }
+            let stillLocked = files.filter { $0.status.needsPasswordRetry }
+            if stillLocked.isEmpty {
+                passwordPromptCancelled = false
+                app.showToast("加密 PDF 已解锁")
+            } else {
+                passwordPromptFileNames = stillLocked.map(\.name)
+                passwordPromptError = "密码不正确，请核对后重新输入"
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                showPasswordPrompt = true
             }
         }
     }
@@ -801,8 +1978,12 @@ struct EvidenceReadingView: View {
             pdfPassword = detected
         }
         let effectivePassword = (detected ?? pdfPassword).trimmingCharacters(in: .whitespacesAndNewlines)
+        let sanitizedFacts = factsWithoutPassword(caseFacts)
+        let deepMode = DeepEvidenceReviewer.shouldRun(sanitizedFacts)
+        let effectiveCaseType: EvidenceCaseType = (deepMode && DeepEvidenceReviewer.isCriminalInstruction(sanitizedFacts)) ? .criminal : caseType
         passwordRetryTask?.cancel()
         generating = true
+        deepStatus = deepMode ? "准备深度阅卷…" : ""
         result = ""
         Task { @MainActor in
             if !effectivePassword.isEmpty {
@@ -831,9 +2012,31 @@ struct EvidenceReadingView: View {
                 errorMessage = "请先等待文件解析完成，或添加可读取的证据文件。"
                 return
             }
+            if deepMode {
+                do {
+                    let output = try await DeepEvidenceReviewer.run(
+                        files: readableFiles,
+                        caseType: effectiveCaseType,
+                        facts: sanitizedFacts,
+                        settings: settings,
+                        progress: { message in deepStatus = message }
+                    )
+                    result = output.trimmingCharacters(in: .whitespacesAndNewlines)
+                    generating = false
+                    deepStatus = ""
+                    if result.isEmpty {
+                        errorMessage = "模型没有返回阅卷结果，请重试。"
+                    }
+                } catch {
+                    generating = false
+                    deepStatus = ""
+                    errorMessage = "深度阅卷失败：\(error.localizedDescription)"
+                }
+                return
+            }
             let materials = selectedMaterials
-            let facts = factsWithoutPassword(caseFacts)
-            let caseLabel = caseType.title
+            let facts = sanitizedFacts
+            let caseLabel = effectiveCaseType.title
 
         var evidenceBlocks: [String] = []
         var remaining = 90_000
@@ -929,6 +2132,7 @@ struct EvidenceReadingView: View {
                 }
             } catch {
                 generating = false
+                deepStatus = ""
                 errorMessage = "阅卷分析失败：\(error.localizedDescription)"
             }
         }

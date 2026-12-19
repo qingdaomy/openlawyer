@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.sp
 
 private data class AndroidSmartRoute(val kind: String, val title: String, val target: String? = null)
 
-private fun androidSmartRoute(raw: String): AndroidSmartRoute? {
+private fun androidSmartRoute(raw: String, contentName: String = "内容助理"): AndroidSmartRoute? {
     val text = raw.trim()
     if (text.isEmpty()) return null
     if (text.startsWith("@")) return AndroidSmartRoute("chat", "指定助理对话")
@@ -50,7 +50,7 @@ private fun androidSmartRoute(raw: String): AndroidSmartRoute? {
         return AndroidSmartRoute("law", "法规检索 · 离线法规库", "laws")
     }
     if (listOf("选题", "文案", "口播", "短视频", "成片", "抖音", "视频号", "小红书", "快手", "多平台发布", "新媒体", "评论", "配图", "封面", "海报", "ppt", "PPT", "h5", "H5", "视频").any { text.contains(it) }) {
-        return AndroidSmartRoute("content", "小媒 · 内容制作")
+        return AndroidSmartRoute("content", "$contentName · 内容制作")
     }
     if (listOf("日程", "日历", "开庭", "预约", "面谈", "开会", "期限", "排期", "提醒", "安排时间", "今天有什么安排", "明天有什么安排").any { text.contains(it) }) {
         return AndroidSmartRoute("calendar", "日历与日程")
@@ -108,7 +108,8 @@ private fun cleanedLawQuery(raw: String): String {
 fun MobileSmartSearchSection(state: AndroidState, onLongPress: () -> Unit) {
     var query by remember { mutableStateOf("") }
     val trimmed = query.trim()
-    val route = if (trimmed.isNotEmpty()) androidSmartRoute(trimmed) else null
+    val contentName = state.assistants.firstOrNull { it.roleKey == "content" }?.name ?: "内容助理"
+    val route = if (trimmed.isNotEmpty()) androidSmartRoute(trimmed, contentName) else null
     val suggestions = listOf(
         Triple("帮我整理证据材料并生成案件时间轴", "证据阅卷", "doc.text.viewfinder"),
         Triple("查一下山东省近两年招摇撞骗罪的类似判决案例", "裁判文书网", "building.columns.fill"),
@@ -121,7 +122,7 @@ fun MobileSmartSearchSection(state: AndroidState, onLongPress: () -> Unit) {
     fun execute(text: String) {
         val value = text.trim()
         if (value.isEmpty()) return
-        val next = androidSmartRoute(value) ?: return
+        val next = androidSmartRoute(value, contentName) ?: return
         query = ""
         val documentId = state.assistants.firstOrNull { it.roleKey == "document" }?.id ?: "document"
         val contentId = state.assistants.firstOrNull { it.roleKey == "content" }?.id ?: "content"

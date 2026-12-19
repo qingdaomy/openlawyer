@@ -239,6 +239,41 @@ public enum HotTopicsFetcher {
         let key: String
     }
 
+    private static let entryTitleFragments: [String] = [
+        "记录美好生活", "发现好玩有趣的游戏", "记录世界记录你", "拥抱每一种生活",
+        "你的生活兴趣社区", "内容加热和营销推广工具", "营销推广工具", "创作服务平台",
+        "创作者服务平台", "开放平台", "电商平台", "商家入驻", "广告投放", "广告服务",
+        "品牌营销", "使用帮助", "帮助中心", "法律声明", "用户协议", "隐私政策",
+        "隐私保护", "举报专区", "网上有害信息举报", "侵权投诉", "版权声明", "关于我们",
+        "联系我们", "加入我们", "网站地图", "备案号", "京icp", "营业执照", "安全中心",
+        "规则中心", "社区公约", "自律公约", "无障碍", "适老化", "未成年人保护",
+        "平台介绍", "网站介绍", "直播入口", "频道导航", "版本更新", "更新日志",
+        "电脑版下载", "客户端下载", "app下载", "app 下载", "立即下载", "下载安装",
+        "扫码登录", "登录/注册", "注册/登录", "官方入口", "下载地址", "网页版入口",
+        "电脑客户端", "移动客户端", "服务协议", "个人信息保护"
+    ]
+
+    /// 平台官网、下载页、登录页、帮助/举报/协议等入口标题不是热点事件，不能进入选题。
+    private static func isPlatformEntryTitle(_ rawTitle: String, platformName: String = "") -> Bool {
+        let title = rawTitle
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return true }
+        let compact = normalize(title)
+        let platformCompact = normalize(platformName)
+        if !platformCompact.isEmpty {
+            if compact == platformCompact { return true }
+            for suffix in ["官网", "首页", "下载", "电脑版", "客户端", "登录", "注册"] {
+                if compact == platformCompact + suffix || compact == platformName.lowercased() + suffix { return true }
+            }
+        }
+        let lower = title.lowercased()
+        if entryTitleFragments.contains(where: { lower.contains($0) }) { return true }
+        let pattern = "^(抖音|快手|小红书|微信|视频号|微博|百度|今日头条|头条)\\s*[-—_｜|·:：]?\\s*(官网|首页|电脑版|客户端|下载|登录|注册|记录美好生活|发现好玩有趣的游戏|拥抱每一种生活|你的生活兴趣社区|帮助中心|使用帮助|法律声明|开放平台|创作者|电商|小店|营销|广告)"
+        if title.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil { return true }
+        return false
+    }
+
     private static let boards: [Board] = [
         Board(id: "K7GdaMgdQy", platform: "douyin", name: "抖音", order: 0),
         Board(id: "L4MdA5ldxD", platform: "xiaohongshu", name: "小红书", order: 1),
@@ -390,6 +425,7 @@ public enum HotTopicsFetcher {
                     .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 guard title.count >= 4 else { continue }
+                guard !isPlatformEntryTitle(title) else { continue }
                 let key = normalize(title)
                 guard key.count >= 3, seen.insert(key).inserted else { continue }
                 collected.append(HotTopicItem(
@@ -426,6 +462,7 @@ public enum HotTopicsFetcher {
         for item in raw {
             let key = normalize(item.title)
             guard key.count >= 3 else { continue }
+            guard !isPlatformEntryTitle(item.title, platformName: item.board.name) else { continue }
             guard let score = HotTopicDirection.matchScore(title: item.title, directions: selectedDirections) else {
                 continue
             }
@@ -455,6 +492,7 @@ public enum HotTopicsFetcher {
             for item in remaining {
                 let key = normalize(item.title)
                 guard key.count >= 3, seen.insert(key).inserted else { continue }
+                guard !isPlatformEntryTitle(item.title, platformName: item.board.name) else { continue }
                 chosen.append(Candidate(raw: item, score: 0, key: key))
                 if chosen.count >= min(effectiveLimit, 8) { break }
             }

@@ -55,9 +55,10 @@ sealed class Route {
 data class ChatComposerSeed(
     val id: String = newId(),
     val threadId: String,
-    val skillKind: String,
-    val skillId: String,
-    val skillName: String,
+    val skillKind: String = "",
+    val skillId: String = "",
+    val skillName: String = "",
+    val text: String = "",
 )
 
 class AndroidState(context: Context) {
@@ -156,6 +157,15 @@ class AndroidState(context: Context) {
         tab = MobileTab.CHAT
         routeStack.clear()
         push(Route.Chat(threadId, threadId == "group"))
+    }
+
+    fun openChatWithDraft(threadId: String, text: String) {
+        chatThread = threadId
+        unreadThreads.remove(threadId)
+        tab = MobileTab.CHAT
+        routeStack.clear()
+        push(Route.Chat(threadId, threadId == "group"))
+        send(text)
     }
 
     fun useLegalSkill(kind: String, id: String, name: String) {

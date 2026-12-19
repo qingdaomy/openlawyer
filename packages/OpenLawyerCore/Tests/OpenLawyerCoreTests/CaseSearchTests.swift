@@ -76,6 +76,46 @@ final class CaseSearchTests: XCTestCase {
         XCTAssertEqual(parsed?.remainder, "")
     }
 
+    func testOrdinalFollowupStaysInSameTask() {
+        let taskId = UUID().uuidString
+        let topicUser = ChatMessage(
+            id: taskId,
+            role: "user",
+            text: "基于我刚生成的今日选题继续帮我：\n**选题一** 酒店试剂\n**选题二** 尊界召回\n**选题三** 行情数据",
+            threadId: "content",
+            taskId: taskId
+        )
+        let reply = ChatMessage(
+            role: "assistant",
+            assistantId: "content",
+            text: "三个选题放在一起比，选第一个。选题二留到厂家公告明确后再做，选题三合规压力最大。",
+            threadId: "content",
+            taskId: taskId
+        )
+        let messages = [topicUser, reply]
+        XCTAssertEqual(
+            ChatTaskResolver.resolveTaskId(for: "二", in: messages, assistants: []),
+            taskId
+        )
+        XCTAssertEqual(
+            ChatTaskResolver.resolveTaskId(for: "第二个", in: messages, assistants: []),
+            taskId
+        )
+        XCTAssertEqual(
+            ChatTaskResolver.resolveTaskId(for: "选2", in: messages, assistants: []),
+            taskId
+        )
+        XCTAssertEqual(
+            ChatTaskResolver.resolveTaskId(for: "确认选题二", in: messages, assistants: []),
+            taskId
+        )
+        XCTAssertEqual(
+            ChatTaskResolver.resolveTaskId(for: "确认第二个选题", in: messages, assistants: []),
+            taskId
+        )
+        XCTAssertNil(ChatTaskResolver.resolveTaskId(for: "帮我写起诉状", in: messages, assistants: []))
+    }
+
     func testArticleFormatterClassifiesLegalDocumentBlocks() {
         let text = """
         山东省青岛市中级人民法院

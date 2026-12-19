@@ -120,9 +120,25 @@ object ChatTaskResolver {
                     (trimmed == "对" || trimmed == "是" || trimmed == "不是" ||
                         trimmed.startsWith("对，") || trimmed.startsWith("不是"))
                 ) return active.taskId
+                val taskText = active.messages.joinToString("\n") { it.text } + "\n" + text
+                val hasNumberedOptions = (taskText.contains("选题一") && taskText.contains("选题二")) ||
+                    (taskText.contains("方案一") && taskText.contains("方案二")) ||
+                    (taskText.contains("第一个") && taskText.contains("第二个")) ||
+                    (text.contains("1.") && text.contains("2.")) ||
+                    (text.contains("1、") && text.contains("2、")) ||
+                    (text.contains("一、") && text.contains("二、")) ||
+                    (reply.quickReplies?.size ?: 0) >= 2
+                if (hasNumberedOptions && isOrdinalSelection(trimmed)) return active.taskId
             }
         }
         return null
+    }
+
+    private fun isOrdinalSelection(input: String): Boolean {
+        val compact = input.trim().replace(Regex("\\s+"), "")
+        if (compact.isEmpty() || compact.length > 12) return false
+        val pattern = Regex("^(?:确认|确定|定下|就定|我?(?:想|要|选)|就|那就|还是)?(?:选择|选|要|用|按|就)?(?:第)?(?:选题|方案|标题|版)?([一二三四五六七八九十]|[1-9])(?:(?:个|条|项|篇|题)?(?:选题|方案|版)?)?(?:吧|的|就行|可以|那个)?$")
+        return pattern.matches(compact)
     }
 
     fun history(

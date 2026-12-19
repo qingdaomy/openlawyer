@@ -900,8 +900,9 @@ struct ChatView: View {
         if let skill = activeSkill {
             return "描述你要「\(skill.skillName ?? "这个技能")」处理的具体需求…"
         }
+        let contentName = app.assistants.first { $0.roleKey == "content" }?.name ?? "内容助理"
         return app.chatThread == "group"
-            ? "输入 @小媒 可指定助理，或直接说需求…"
+            ? "输入 @\(contentName) 可指定助理，或直接说需求…"
             : "给 \(app.assistants.first { $0.id == app.chatThread }?.name ?? "助理") 发消息…"
     }
 

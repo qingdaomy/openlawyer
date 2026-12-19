@@ -301,6 +301,16 @@ struct WorkbenchMediaDataPanel: View {
 
 struct WorkbenchTopicsPanel: View {
     @EnvironmentObject var app: AppState
+    @State private var showTopicsPreview = false
+    @State private var pendingTopicPreview = false
+
+    private var contentAssistantName: String {
+        app.assistants.first { $0.roleKey == "content" }?.name ?? "内容助理"
+    }
+
+    private var contentId: String {
+        app.assistants.first { $0.roleKey == "content" }?.id ?? "content"
+    }
 
     private var topicDraft: String {
         if !app.contentDraft.isEmpty { return app.contentDraft }
@@ -334,6 +344,11 @@ struct WorkbenchTopicsPanel: View {
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 8)
+
+                if !topicDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("预览选题") { showTopicsPreview = true }
+                        .buttonStyle(GhostButtonStyle())
+                }
 
                 Button {
                     app.generateTopics(openChat: false)
@@ -376,7 +391,7 @@ struct WorkbenchTopicsPanel: View {
                     Text("还没有今日选题")
                         .scaledFont(size: 12.5, weight: .medium)
                         .foregroundStyle(Theme.secondary)
-                    Text("点右上角「生成选题」，小媒会按设置里的热点方向抓取当前最热内容，直接给 3 个选题结果。")
+                    Text("点右上角「生成选题」，\(contentAssistantName)会按设置里的热点方向抓取当前最热内容，直接给 3 个选题结果。")
                         .scaledFont(size: 11)
                         .foregroundStyle(Theme.muted)
                         .lineSpacing(4)
@@ -406,6 +421,24 @@ struct WorkbenchTopicsPanel: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .stroke(Theme.border.opacity(0.7), lineWidth: 1)
                 )
+                .overlay(alignment: .topTrailing) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .scaledFont(size: 8.5, weight: .semibold)
+                        Text("点击预览")
+                            .scaledMono(8)
+                    }
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Theme.panel))
+                    .overlay(Capsule().stroke(Theme.accent.opacity(0.3), lineWidth: 1))
+                    .padding(8)
+                    .allowsHitTesting(false)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { showTopicsPreview = true }
+                .help("点击打开今日选题阅读窗口")
             }
 
             HStack(spacing: 8) {
@@ -426,13 +459,53 @@ struct WorkbenchTopicsPanel: View {
                         .buttonStyle(GhostButtonStyle())
                 }
                 Spacer(minLength: 0)
-                Button("问小媒") { app.openChat(threadId: "group") }
-                    .buttonStyle(GhostButtonStyle())
+                Button("问\(contentAssistantName)") {
+                    sendTopicsToAssistant()
+                }
+                .buttonStyle(GhostButtonStyle())
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .panel(padding: 18)
+        .onChange(of: app.topicsGenerating) { _, generating in
+            if generating {
+                pendingTopicPreview = true
+            } else if pendingTopicPreview {
+                pendingTopicPreview = false
+                if !topicDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    showTopicsPreview = true
+                }
+            }
+        }
+        .sheet(isPresented: $showTopicsPreview) {
+            TopicReadingSheet(
+                content: topicDraft,
+                assistantName: contentAssistantName
+            ) {
+                showTopicsPreview = false
+                DispatchQueue.main.async {
+                    sendTopicsToAssistant()
+                }
+            }
+        }
     }
+
+    private func sendTopicsToAssistant() {
+        let draft = topicDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.isEmpty {
+            app.openChat(threadId: contentId)
+            return
+        }
+        let prompt = """
+        基于我刚生成的今日选题继续帮我：
+        \(draft)
+
+        请先帮我比较这 3 个选题，再挑一个最适合拍的，直接写成 60 秒可拍口播文案。
+        """
+        app.openChat(threadId: contentId)
+        app.send(prompt, imageData: nil, thread: contentId, echoUserMessage: true)
+    }
+
     private func hotTopicCard(_ item: HotTopicItem, rank: Int) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
@@ -463,6 +536,74 @@ struct WorkbenchTopicsPanel: View {
         .frame(width: 220, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.panel))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border, lineWidth: 1))
+    }
+}
+
+
+/// 今日选题阅读窗口：工作台或聊天生成选题后自动弹出，可阅读全文、关闭或转给内容助理继续。
+private struct TopicReadingSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let content: String
+    let assistantName: String
+    let onSendToAssistant: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Theme.accent.opacity(0.14))
+                    Image(systemName: "sparkles")
+                        .scaledFont(size: 13, weight: .semibold)
+                        .foregroundStyle(Theme.accent)
+                }
+                .frame(width: 34, height: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("今日选题阅读")
+                        .scaledFont(size: 15, weight: .semibold)
+                        .foregroundStyle(Theme.text)
+                    Text("可在这里查看完整选题；关闭不影响工作台预览，也可以直接转给\(assistantName)继续比较和写口播文案。")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.secondary)
+                }
+                Spacer()
+                Button("关闭") { dismiss() }
+                    .buttonStyle(GhostButtonStyle())
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 13)
+
+            Divider().overlay(Theme.border)
+
+            ScrollView {
+                LegalMarkdownView(markdown: content, tint: Theme.accent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(22)
+            }
+            .background(Theme.bg)
+
+            Divider().overlay(Theme.border)
+            HStack(spacing: 10) {
+                Button("复制全部") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(content, forType: .string)
+                }
+                .buttonStyle(GhostButtonStyle())
+                Spacer()
+                Button("关闭") { dismiss() }
+                    .buttonStyle(GhostButtonStyle())
+                Button("转\(assistantName)") {
+                    onSendToAssistant()
+                    dismiss()
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+        }
+        .frame(width: 760, height: 680)
+        .background(Theme.bg)
     }
 }
 

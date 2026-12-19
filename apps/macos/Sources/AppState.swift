@@ -906,6 +906,13 @@ final class AppState: ObservableObject {
         chatTaskSelection.removeValue(forKey: threadId)
     }
 
+    /// 带着当前内容/草稿打开对话：打开指定助理会话并把文本预填到输入框，不自动发送。
+    func openChatWithDraft(threadId: String, text: String) {
+        chatTaskSelection.removeValue(forKey: threadId)
+        openChat(threadId: threadId)
+        chatSeed = ChatComposerSeed(threadId: threadId, text: text)
+    }
+
     // MARK: - Chat tasks (new task / archive / delete)
 
     private func archiveKey(threadId: String, taskId: String) -> String {
@@ -2179,12 +2186,12 @@ final class AppState: ObservableObject {
             ].contains { trimmed.contains($0) })
         guard wantsProduction else { return false }
         let script = latestProductionScript(thread: thread, taskId: taskId)
-        let started = startProduction(script: script, thread: thread, taskId: taskId)
+        let started = startProduction(script: script, thread: thread, taskId: taskId, requirements: trimmed)
         if started {
             appendAssistantMessage(ChatMessage(
                 role: "assistant",
                 assistantId: "content",
-                text: "开始按律师专属墨金风格制作成片，完成后我第一时间发到这里，请你审片。",
+                text: "开始按你的要求制作成片（\(lastProductionSummary)），完成后我第一时间发到这里，请你审片。",
                 threadId: thread,
                 taskId: taskId,
                 quickReplies: []
@@ -2219,12 +2226,43 @@ final class AppState: ObservableObject {
             || lastText.contains("请直接发：片头")
             || lastText.contains("片头用本期标题")
             || lastText.contains("回复「直接进成片」")
+            || lastText.contains("视频要求")
         let explicitLines = trimmed.components(separatedBy: .newlines).contains {
             let line = $0.trimmingCharacters(in: .whitespaces)
             return line.hasPrefix("片头：") || line.hasPrefix("片头:")
                 || line.hasPrefix("片尾：") || line.hasPrefix("片尾:")
         }
         guard asked || explicitLines else { return false }
+
+        // 律师在确认文案时同时提交风格/配音/背景音乐/不要片头片尾等要求时，
+        // 记录片头片尾后交给 handleProductionIntent 统一解析约束并出片。
+        let productionWithRequirements = trimmed.contains("直接进成片")
+            || trimmed.contains("确认文案")
+            || trimmed.contains("确认这版")
+            || trimmed.contains("不要片头")
+            || trimmed.contains("不要片尾")
+            || trimmed.contains("去掉片头")
+            || trimmed.contains("去掉片尾")
+            || trimmed.contains("无片头")
+            || trimmed.contains("无片尾")
+        if productionWithRequirements {
+            var intro = VideoBrandingStore.intro
+            var outro = VideoBrandingStore.outro
+            var changed = false
+            for line in trimmed.components(separatedBy: .newlines) {
+                let clean = line.trimmingCharacters(in: .whitespaces)
+                if clean.hasPrefix("片头：") || clean.hasPrefix("片头:") {
+                    intro = String(clean.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    changed = true
+                }
+                if clean.hasPrefix("片尾：") || clean.hasPrefix("片尾:") {
+                    outro = String(clean.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    changed = true
+                }
+            }
+            if changed { VideoBrandingStore.save(intro: intro, outro: outro) }
+            return false
+        }
 
         if asked && trimmed.contains("默认") {
             VideoBrandingStore.save(intro: "", outro: "")
@@ -2266,7 +2304,7 @@ final class AppState: ObservableObject {
                 appendAssistantMessage(ChatMessage(
                     role: "assistant",
                     assistantId: "content",
-                    text: "片头片尾已记录，画面继续使用律师专属墨金风格。回复「直接进成片」开始制作。",
+                    text: "片头片尾已记录。你也可以同时说明配音音色、语速、背景音乐、画面风格（墨金/红金/墨绿）或不要 AI 配图；回复「直接进成片」开始制作。",
                     threadId: thread,
                     taskId: taskId,
                     quickReplies: ChatQuickReplies.videoReady
@@ -2655,10 +2693,33 @@ final class AppState: ObservableObject {
         var eta: Date
     }
 
+    private var lastProductionOptions: VideoGenerationOptions?
+    private var lastProductionSummary: String {
+        lastProductionOptions?.summary ?? "当前默认设置"
+    }
+
+    private func videoInstructionText(thread: String?, taskId: String?, extra: String = "") -> String {
+        var parts: [String] = []
+        if let thread, let taskId, let snapshot = taskSnapshot(thread: thread, taskId: taskId) {
+            parts.append(contentsOf: snapshot.messages.filter { $0.role == "user" }.map(\.text))
+        } else if let thread {
+            let list = messages.filter { $0.role == "user" && $0.threadId == thread }
+            parts.append(contentsOf: list.suffix(4).map(\.text))
+        } else {
+            let list = messages.filter { $0.role == "user" && ($0.threadId == "content" || $0.threadId == "group") }
+            parts.append(contentsOf: list.suffix(4).map(\.text))
+        }
+        if !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append(extra)
+        }
+        return parts.joined(separator: "\n")
+    }
+
     @discardableResult
     func startProduction(script providedScript: String? = nil,
                          thread overrideThread: String? = nil,
-                         taskId explicitTaskId: String? = nil) -> Bool {
+                         taskId explicitTaskId: String? = nil,
+                         requirements: String = "") -> Bool {
         guard production == nil else { return false }
         let replyThread = overrideThread ?? (chatThread == "content" ? "content" : "group")
         let taskId = explicitTaskId
@@ -2669,11 +2730,31 @@ final class AppState: ObservableObject {
             showToast("没有找到完整口播文案")
             return false
         }
+        let baseImages: String
+        if VideoStyleStore.images == "off" {
+            baseImages = "off"
+        } else if VideoStyleStore.images == "on" {
+            baseImages = "auto"
+        } else {
+            baseImages = MediaProviderStore.selected(.textToImage) == MediaProviderStore.comfyImage ? "auto" : "off"
+        }
+        let instruction = videoInstructionText(thread: replyThread, taskId: taskId, extra: requirements)
+        let options = VideoGenerationOptions.resolve(
+            instruction: instruction,
+            baseStyle: VideoStyleStore.style,
+            baseMusic: VideoStyleStore.music,
+            baseImages: baseImages,
+            baseVoice: TTSVoiceStore.voice,
+            baseRate: TTSVoiceStore.rate,
+            baseIntro: VideoBrandingStore.intro,
+            baseOutro: VideoBrandingStore.outro
+        )
+        lastProductionOptions = options
         let eta = Date().addingTimeInterval(3 * 60)
         let title = latestContentTitle(thread: replyThread, taskId: taskId)
-        production = ProductionState(title: title, stage: "律师风格画面与配音合成", progress: 0.35, eta: eta)
+        production = ProductionState(title: title, stage: "按律师要求合成画面与配音", progress: 0.35, eta: eta)
         startWorkflow(id: "production", title: "成片制作 · \(title)", threadId: replyThread, taskId: taskId)
-        updateContentTask("生成墨金律师风格成片 · 预计 \(Self.timeString(eta))")
+        updateContentTask("生成成片（\(options.summary)）· 预计 \(Self.timeString(eta))")
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         let videoDir = base.appendingPathComponent("OpenLawyer/videos", isDirectory: true)
@@ -2689,22 +2770,26 @@ final class AppState: ObservableObject {
             let videoScript = Toolbox.path("video/make_video.py")
                 ?? FileManager.default.homeDirectoryForCurrentUser
                     .appendingPathComponent("Library/Application Support/OpenLawyer/tools/make_video.py").path
-            process.arguments = [
+            var arguments = [
                 videoScript,
                 "--title", title,
                 "--script", script,
                 "--out", out.path,
-                "--voice", TTSVoiceStore.voice,
-                "--rate", "\(TTSVoiceStore.rate)",
-                "--intro", VideoBrandingStore.intro,
-                "--outro", VideoBrandingStore.outro,
-                "--images", MediaProviderStore.selected(.textToImage) == MediaProviderStore.comfyImage ? "auto" : "off",
+                "--voice", options.voice,
+                "--rate", "\(options.rate)",
+                "--intro", options.intro,
+                "--outro", options.outro,
+                "--images", options.images,
                 "--image-endpoint", ComfyImageStore.endpoint,
                 "--lawyer", lawyerName,
                 "--firm", firmName,
                 "--areas", areas,
-                "--style", "gold"
+                "--style", options.style,
+                "--music", options.music
             ]
+            if options.skipTitle { arguments.append("--skip-title") }
+            if options.skipOutro { arguments.append("--skip-outro") }
+            process.arguments = arguments
             process.standardOutput = Pipe()
             process.standardError = Pipe()
 
@@ -2725,7 +2810,7 @@ final class AppState: ObservableObject {
                     let message = ChatMessage(
                         role: "assistant",
                         assistantId: "content",
-                        text: "成片已生成（墨金律师风格），请审片。确认通过后我再安排发布。",
+                        text: "成片已生成（\(self.lastProductionSummary)），请审片。确认通过后我再安排发布。",
                         mediaPath: out.path,
                         mediaKind: "video",
                         threadId: thread,
@@ -2764,13 +2849,20 @@ final class AppState: ObservableObject {
     private func isContentStatusText(_ text: String) -> Bool {
         let statusMarkers = [
             "成片已生成", "请审片", "开始按律师专属墨金风格", "已收到，正在执行",
-            "片头用本期标题", "片头片尾已记录", "回复「直接进成片」",
+            "片头用本期标题", "片头片尾已记录",
             "审片已通过", "已暂停发布", "发布已确认", "当前还没有可审", "没有找到可用文案",
             "重新生成一版成片", "⏰", "✅ 成片制作", "已发布", "发布失败", "正在上传",
             "请选择要发布的平台", "选择要发布的平台"
         ]
         if statusMarkers.contains(where: { text.contains($0) }) { return true }
-        if text.contains("回复「") { return true }
+        // 只有纯流程提示（没有正文/标题/发布标题等口播稿特征）才算状态消息；
+        // 正常口播稿末尾附带的“回复「直接进成片」”不能把整条文案误判成状态文本。
+        if text.contains("回复「")
+            && !text.contains("正文")
+            && !text.contains("口播标题")
+            && !text.contains("发布标题") {
+            return true
+        }
         return false
     }
 
@@ -2836,73 +2928,9 @@ final class AppState: ObservableObject {
             && !text.contains("逐字稿") {
             return ""
         }
-        var body = ContentText.sanitizeAssistantReply(text, lawyerName: settings.lawyerName)
-        for marker in ["发布标题", "角标字幕", "分镜脚本", "备选标题", "推荐标题"] {
-            if let range = body.range(of: marker) {
-                body = String(body[..<range.lowerBound])
-            }
-        }
-        let rawLines = body.components(separatedBy: .newlines)
-        var cleaned: [String] = []
-        for raw in rawLines {
-            if raw.contains("标题已锁定") || raw.contains("标题锁定")
-                || raw.contains("现在走「生成成片」") || raw.contains("规格如下") {
-                continue
-            }
-            var line = raw.trimmingCharacters(in: .whitespaces)
-            line = line.replacingOccurrences(of: "**", with: "")
-                .replacingOccurrences(of: "__", with: "")
-                .replacingOccurrences(of: "#", with: "")
-                .trimmingCharacters(in: .whitespaces)
-            guard !line.isEmpty else { continue }
-            for prefix in ["标题：", "标题:", "推荐：", "推荐标题：", "备选：", "备选标题：",
-                           "角标字幕：", "分镜脚本：", "口播稿：", "口播文案：", "文案：", "逐字稿："] {
-                if line.hasPrefix(prefix) {
-                    line = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
-                    if line.hasPrefix("《") || line.hasPrefix("“") || line.hasPrefix("\"") { break }
-                    if prefix.contains("标题") || prefix.contains("推荐") || prefix.contains("备选")
-                        || prefix.contains("字幕") || prefix.contains("分镜") {
-                        line = ""
-                    }
-                    break
-                }
-            }
-            guard !line.isEmpty else { continue }
-            // Meta lines such as “王律师，第 1 条口播稿：” or inline title.
-            if line.contains("口播稿") {
-                if let colon = line.firstIndex(where: { $0 == "：" || $0 == ":" }) {
-                    let tail = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
-                    line = tail
-                } else {
-                    line = ""
-                }
-            }
-            // A standalone title in book quotes is not narration.
-            if line.hasPrefix("《") && line.hasSuffix("》") { continue }
-            if line.hasPrefix("“") && line.hasSuffix("”") && line.count > 2 {
-                line = String(line.dropFirst().dropLast())
-            }
-            if line.hasPrefix("\"") && line.hasSuffix("\"") && line.count > 2 {
-                line = String(line.dropFirst().dropLast())
-            }
-            line = line.replacingOccurrences(of: "**", with: "")
-                .trimmingCharacters(in: .whitespaces)
-            guard line.count > 1 else { continue }
-            cleaned.append(line)
-        }
-        var merged = cleaned.joined(separator: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        // If the script body is wrapped in quotes by the model, unwrap it.
-        if let left = merged.range(of: "“"),
-           let right = merged.range(of: "”", range: left.upperBound..<merged.endIndex) {
-            let quoted = String(merged[left.upperBound..<right.lowerBound])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let prefix = String(merged[..<left.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if quoted.count >= 20 && (prefix.count <= 16 || prefix.hasSuffix("：") || prefix.hasSuffix(":")) {
-                merged = quoted
-            }
-        }
-        let flat = merged.replacingOccurrences(of: "\n", with: " ")
+        let cleaned = ContentText.cleanSpokenScript(text, lawyerName: settings.lawyerName)
+        let flat = cleaned
+            .replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return String(flat.prefix(1200))
@@ -3308,8 +3336,9 @@ final class AppState: ObservableObject {
         - 每个选题固定包含：标题（不超过20字，强钩子但不虚假标题党）、切入角度、核心事实、可引用法条、合规边界；
         - 只依据上面的热点标题与热度，不得编造事件细节、案件、数据或法条；不确定的地方标【待核实】；不承诺办案结果。
         """
+        let contentName = assistants.first { $0.roleKey == "content" }?.name ?? "内容助理"
         let system = """
-        你是小媒，中国执业律师的新媒体内容主编。你只输出可直接使用的短视频选题结果，不解释抓取、筛选或分析过程，不复述热点列表，不写开场白、过程判断或结尾追问。严格围绕律师指定的热点方向，从热点中挑选最适合律师结合专业做新闻的 3 个选题。只依据提供的热点标题，不得编造热点事件、案件细节、法条或数据；不确定的内容标注【待核实】。不要写“标题已锁定”等流程话术，不要以律师称呼开头。
+        你是\(contentName)，中国执业律师的新媒体内容主编。你只输出可直接使用的短视频选题结果，不解释抓取、筛选或分析过程，不复述热点列表，不写开场白、过程判断或结尾追问。严格围绕律师指定的热点方向，从热点中挑选最适合律师结合专业做新闻的 3 个选题。只依据提供的热点标题，不得编造热点事件、案件细节、法条或数据；不确定的内容标注【待核实】。不要写“标题已锁定”等流程话术，不要以律师称呼开头。
         """
         do {
             let reply = try await LLMClient().complete(

@@ -15,49 +15,71 @@ struct ClientsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                PageHeader(
-                    title: "客户",
-                    subtitle: "共享时间线 · 标签复用 · 扫码来源可追溯"
-                ) {
-                    Button {
-                        app.showAddContact = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .scaledFont(size: 12, weight: .semibold)
-                    }
-                    .buttonStyle(GhostButtonStyle())
-                    .help("新增客户")
-                }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    // 从工作台底部“全部客户”跳转时，显式把客户页滚回顶部，
+                    // 避免沿用工作台滚动位置导致标题和新增按钮被顶出视野。
+                    Color.clear
+                        .frame(height: 0)
+                        .id("clientsTop")
 
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .scaledFont(size: 11)
-                        .foregroundStyle(Theme.muted)
-                    TextField("搜索姓名、公司、标签", text: $query)
-                        .textFieldStyle(.plain)
-                        .scaledFont(size: 12)
-                        .foregroundStyle(Theme.text)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.panel))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
+                    VStack(alignment: .leading, spacing: 16) {
+                        PageHeader(
+                            title: "客户",
+                            subtitle: "共享时间线 · 标签复用 · 扫码来源可追溯"
+                        ) {
+                            Button {
+                                app.showAddContact = true
+                            } label: {
+                                Image(systemName: "plus")
+                                    .scaledFont(size: 12, weight: .semibold)
+                            }
+                            .buttonStyle(GhostButtonStyle())
+                            .help("新增客户")
+                        }
 
-                if filtered.isEmpty {
-                    EmptyHint(symbol: "person.crop.circle.badge.questionmark",
-                              title: "还没有客户",
-                              detail: "手动新增，或等客户扫码后自动进入")
-                } else {
-                    VStack(spacing: 8) {
-                        ForEach(filtered) { contact in
-                            contactRow(contact)
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .scaledFont(size: 11)
+                                .foregroundStyle(Theme.muted)
+                            TextField("搜索姓名、公司、标签", text: $query)
+                                .textFieldStyle(.plain)
+                                .scaledFont(size: 12)
+                                .foregroundStyle(Theme.text)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.panel))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
+
+                        if filtered.isEmpty {
+                            EmptyHint(symbol: "person.crop.circle.badge.questionmark",
+                                      title: "还没有客户",
+                                      detail: "手动新增，或等客户扫码后自动进入")
+                        } else {
+                            VStack(spacing: 8) {
+                                ForEach(filtered) { contact in
+                                    contactRow(contact)
+                                }
+                            }
                         }
                     }
+                    .padding(24)
                 }
             }
-            .padding(24)
+            .onAppear {
+                resetScrollToTop(proxy)
+            }
+        }
+    }
+
+    private func resetScrollToTop(_ proxy: ScrollViewProxy) {
+        DispatchQueue.main.async {
+            proxy.scrollTo("clientsTop", anchor: .top)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            proxy.scrollTo("clientsTop", anchor: .top)
         }
     }
 

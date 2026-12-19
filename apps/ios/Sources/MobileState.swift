@@ -74,9 +74,24 @@ final class MobileState: ObservableObject {
     struct ChatComposerSeed: Identifiable, Equatable {
         let id = UUID()
         let threadId: String
+        let text: String
         let skillKind: String
         let skillId: String
         let skillName: String
+
+        init(
+            threadId: String,
+            text: String = "",
+            skillKind: String = "",
+            skillId: String = "",
+            skillName: String = ""
+        ) {
+            self.threadId = threadId
+            self.text = text
+            self.skillKind = skillKind
+            self.skillId = skillId
+            self.skillName = skillName
+        }
     }
     private var knownMessageIDs: Set<String> = []
     private var didLoadMessages = false
@@ -216,6 +231,15 @@ final class MobileState: ObservableObject {
         tab = .chat
         unreadThreads.remove(threadId)
         openChatTarget = OpenChatTarget(threadId: threadId)
+    }
+
+    /// 带着工作台选题直接询问内容助理：作为当前任务消息发送，保证随后“二/第二个”等追问连续。
+    func openChatWithDraft(threadId: String, text: String) {
+        chatThread = threadId
+        tab = .chat
+        unreadThreads.remove(threadId)
+        openChatTarget = OpenChatTarget(threadId: threadId)
+        send(text)
     }
 
     /// 从知识库携带技能/专家进入小文对话；与 Mac 端一致，点击“在对话中使用”后直接聚焦输入。

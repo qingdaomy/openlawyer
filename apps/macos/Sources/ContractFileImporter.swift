@@ -31,8 +31,25 @@ enum ContractFileImporter {
         let text = (0..<document.pageCount)
             .compactMap { document.page(at: $0)?.string }
             .joined(separator: "\n")
-        guard let cleaned = cleanup(text) else { return .noText }
+        guard let cleaned = cleanup(text), isMeaningfulPDFText(cleaned) else { return .noText }
         return .success(cleaned)
+    }
+
+    /// 识别只有水印/页码文字层的扫描件 PDF：重复出现少量相同行时视为没有有效正文，改走 OCR。
+    private static func isMeaningfulPDFText(_ text: String) -> Bool {
+        let lines = text
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return false }
+        if lines.count < 12 { return text.count >= 10 }
+        let unique = Set(lines)
+        if unique.count <= 6 && unique.count * 5 < lines.count { return false }
+        let counts = Dictionary(grouping: lines, by: { $0 }).mapValues(\.count)
+        if let top = counts.values.max(), lines.count >= 20, Double(top) / Double(lines.count) >= 0.7 {
+            return false
+        }
+        return true
     }
 
     static func read(_ url: URL) -> String? {

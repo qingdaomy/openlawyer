@@ -55,6 +55,30 @@ final class ContentTextTests: XCTestCase {
         XCTAssertFalse(ContentText.looksLikeProductionMeta(script))
     }
 
+    func testCleanSpokenScriptDropsLabelsAndProcessMeta() {
+        let raw = """
+        AI 分析过程：先梳理事实再写文案。
+        口播标题：两万五千辆尊界被召回，车主先把这三样东西留好
+        正文：两万五千多辆尊界，被厂家召回。江淮发布召回部分尊界汽车，涉及25321辆。
+        （AI 生成）
+        发布标题：
+        1. 两万五千辆尊界召回，车主的三项权利
+        2. 召回进店别空手回，这三样凭证要留
+        """
+        let clean = ContentText.cleanSpokenScript(raw)
+        XCTAssertFalse(clean.contains("口播标题"))
+        XCTAssertFalse(clean.contains("正文："))
+        XCTAssertFalse(clean.contains("AI 分析过程"))
+        XCTAssertFalse(clean.contains("发布标题"))
+        XCTAssertFalse(clean.contains("两项权利"))
+        XCTAssertFalse(clean.contains("三项权利"))
+        XCTAssertTrue(clean.contains("两万五千多辆尊界，被厂家召回"))
+        XCTAssertEqual(
+            ContentText.extractTitle(from: raw),
+            "两万五千辆尊界被召回，车主先把这三样东西留好"
+        )
+    }
+
     func testTitleSelectionFollowUpStaysOnTask() {
         let assistant = ChatMessage(
             id: "a1",

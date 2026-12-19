@@ -64,8 +64,6 @@ struct DashboardView: View {
 
                 WorkbenchSmartSearchHero()
 
-                quickEntries
-
                 HStack(spacing: 14) {
                     Button { showCalendar = true } label: {
                         StatCard(value: "\(todayEvents.count)", label: "今日日程",
@@ -207,38 +205,6 @@ struct DashboardView: View {
             .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.top, 2)
-    }
-
-    private var quickEntries: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("快捷入口")
-                .scaledFont(size: 11.5, weight: .semibold)
-                .foregroundStyle(Theme.secondary)
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: max(124, 124 * fontScale * 0.95)), spacing: 12, alignment: .leading)],
-                alignment: .leading,
-                spacing: 12
-            ) {
-                WorkbenchQuickEntry(title: "问助理", symbol: "bubble.left.and.bubble.right.fill", tint: Theme.accent) {
-                    app.openChat(threadId: "group")
-                }
-                WorkbenchQuickEntry(title: "客户与事项", symbol: "person.crop.rectangle.stack.fill", tint: Theme.green) {
-                    app.section = .clients
-                }
-                WorkbenchQuickEntry(title: "日历", symbol: "calendar", tint: Theme.teal) {
-                    showCalendar = true
-                }
-                WorkbenchQuickEntry(title: "知识中心", symbol: "books.vertical.fill", tint: Theme.purple) {
-                    app.section = .knowledge
-                }
-                WorkbenchQuickEntry(title: "内容发布", symbol: "play.rectangle.fill", tint: Theme.amber) {
-                    app.section = .content
-                }
-                WorkbenchQuickEntry(title: "交付物", symbol: "square.stack.3d.up.fill", tint: Theme.red) {
-                    app.section = .deliverables
-                }
-            }
-        }
     }
 
     private var quickCapture: some View {
