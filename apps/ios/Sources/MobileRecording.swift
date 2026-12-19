@@ -276,15 +276,23 @@ final class MobileRecordingController: NSObject, ObservableObject {
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw NSError(domain: "OpenLawyerRecording", code: 2, userInfo: [NSLocalizedDescriptionKey: "未检测到可用的麦克风"])
         }
-        guard let targetFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true),
-              let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+        guard let fileFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true) else {
             throw NSError(domain: "OpenLawyerRecording", code: 3, userInfo: [NSLocalizedDescriptionKey: "音频格式初始化失败"])
         }
-        recordingFormat = targetFormat
-        audioConverter = converter
         let cafURL = FileManager.default.temporaryDirectory.appendingPathComponent("openlawyer-rec-\(UUID().uuidString).caf")
         recordingCAFURL = cafURL
-        audioFile = try AVAudioFile(forWriting: cafURL, settings: targetFormat.settings)
+        // 写入 CAF 的磁盘格式是 16kHz/单声道/Int16，但 AVAudioFile.processingFormat 是
+        // Float32 非交错格式。AVAudioFile.write(from:) 只接受 processingFormat，传入 Int16 缓冲会在
+        // ExtAudioFileWrite 内部触发 C++ 断言闪退。因此转换目标必须使用 audioFile.processingFormat。
+        let file = try AVAudioFile(forWriting: cafURL, settings: fileFormat.settings)
+        let processingFormat = file.processingFormat
+        guard processingFormat.sampleRate > 0, processingFormat.channelCount > 0,
+              let converter = AVAudioConverter(from: inputFormat, to: processingFormat) else {
+            throw NSError(domain: "OpenLawyerRecording", code: 3, userInfo: [NSLocalizedDescriptionKey: "音频格式初始化失败"])
+        }
+        audioFile = file
+        recordingFormat = processingFormat
+        audioConverter = converter
         startRecognitionRequest()
         tapInstalled = true
         inputNode.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] buffer, _ in
