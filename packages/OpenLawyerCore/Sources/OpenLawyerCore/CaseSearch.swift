@@ -276,8 +276,10 @@ public struct CaseSearchResponse: Codable, Sendable {
             return "在中国裁判文书网未检索到\(q.isEmpty ? "" : "「\(q)」相关")文书。可以换关键词、缩小或扩大案由后重试。"
         }
         let header = "已从中国裁判文书网检索到 \(count) 篇文书（展示前 \(items.count) 篇）。点击标题可在 OpenLawyer 中查看原文，勾选后可交给小文分析。"
-        guard includeItems else { return header }
+        let relaxNote = message.contains("自动放宽") ? "\n\(message)" : ""
+        guard includeItems else { return header + relaxNote }
         var lines: [String] = [header]
+        if !relaxNote.isEmpty { lines.append(message) }
         for (index, item) in items.enumerated() {
             var detail: [String] = []
             if !item.caseNo.isEmpty { detail.append(item.caseNo) }
@@ -315,44 +317,11 @@ public struct CaseSearchResponse: Codable, Sendable {
 }
 
 public enum CaseSearchIntent {
-    private static let intents = [
-        "案例检索", "类案检索", "裁判文书检索", "检索案例", "搜索案例",
-        "查案例", "找案例", "查判例", "找判例", "相关案例", "类似案例",
-        "相似案例", "类案", "裁判文书", "判例"
-    ]
-    private static let verbs = ["检索", "搜索", "查", "找", "看看"]
-
-    /// 识别“检索类案/查判例/找相关案例”等案例检索意图，返回去除指令词后的检索关键词。
+    /// 识别“检索类案/查判例/找相关案例”等案例检索意图，返回去除指令词与口语后的检索关键词。
     public static func extractQuery(from text: String) -> String? {
-        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty else { return nil }
-        let hasIntent = intents.contains { raw.contains($0) }
-        let hasVerb = verbs.contains { raw.contains($0) }
-        guard hasIntent, hasVerb || raw.contains("类案检索") || raw.contains("案例检索") || raw.contains("裁判文书检索") else {
-            return nil
-        }
-        var q = raw
-        let prefixes = [
-            "@小律", "@小文", "@小讯",
-            "帮我", "请", "麻烦", "给我",
-            "检索一下", "检索", "搜索一下", "搜索", "查一下", "查一查", "查",
-            "找一下", "找", "看看", "看一下", "看",
-            "一下", "关于", "有关", "相关的", "相关",
-            "类似的", "类似", "相似的", "相似",
-            "类案检索", "案例检索", "裁判文书检索",
-            "类案", "案例", "判例", "裁判文书", "的"
-        ]
-        var changed = true
-        while changed {
-            changed = false
-            q = q.trimmingCharacters(in: CharacterSet(charactersIn: " ：:，,。；;、\n\t"))
-            for word in prefixes where q.hasPrefix(word) {
-                q = String(q.dropFirst(word.count))
-                changed = true
-                break
-            }
-        }
-        return q.trimmingCharacters(in: CharacterSet(charactersIn: " ：:，,。；;、\n\t"))
+        let parsed = CaseSearchNaturalLanguage.parse(text, maxKeywords: 2)
+        guard parsed.isCaseSearchIntent, !parsed.query.isEmpty else { return nil }
+        return parsed.query
     }
 }
 
@@ -389,49 +358,9 @@ public enum CaseSearchPrompt {
 /// 模型或自然语言指令里常混入“帮我查一下/有没有类似案例/山东省近两年”等对话口语；
 /// 这些不是裁判文书网检索关键词，会导致全文检索失效，需要在执行前剥离。
 public enum CaseSearchQuerySanitizer {
-    private static let phrases: [String] = [
-        "帮我查一下", "帮我查询", "帮我检索", "帮我搜索", "帮我找一下", "帮我找",
-        "请你帮我", "请帮我", "帮我", "麻烦你", "麻烦", "请你", "请",
-        "我想知道", "我想查", "想查一下", "想了解", "告诉我", "请问", "问一下", "想问一下",
-        "查一下", "查一查", "查查", "找一下", "找一找", "找找", "搜一下", "搜一搜",
-        "检索一下", "检索", "搜索", "查找", "查询", "查", "找", "看看", "看一下",
-        "有没有类似", "有没有", "是否有", "是否为", "像这样的", "类似这种情况", "类似这种", "类似情况",
-        "类似于", "类似的", "类似", "这样的", "这种情况", "这种情形", "这种情况的", "这种",
-        "相关案例", "相关判决", "相关判例", "相关", "有关", "关于",
-        "判决案例", "裁判案例", "法院案例", "案例", "判例", "裁判文书网", "裁判文书", "法院判决", "判决书", "判决", "裁定书", "裁定",
-        "裁判口径", "口径", "怎么判", "如何判", "判几年", "量刑几年", "量刑", "可能构成", "构成什么罪", "是否构成", "构成",
-        "给我找", "找几篇", "找几个", "找一些", "几篇", "几个", "一些", "一下",
-        "请把", "请给出", "我想", "我要", "我想要", "可以吗", "行吗", "好吗"
-    ]
-    private static let stopTokens: Set<String> = [
-        "帮我", "请问", "一下", "有没有", "类似", "案例", "判例", "判决", "裁定", "情况", "这种", "相关", "有关",
-        "的", "了", "吗", "呢", "吧", "啊", "在", "里", "中", "里面", "和", "与", "及", "或", "或者",
-        "请", "找", "查", "看", "搜索", "检索", "查询", "告诉我"
-    ]
-
+    /// 清洗口语/对话指令，只保留适合裁判文书网全文检索的关键词。
     public static func sanitize(_ raw: String, cause: String? = nil) -> String {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return "" }
-        if let cause, !cause.isEmpty {
-            text = text.replacingOccurrences(of: cause, with: " ")
-        }
-        let punctuation = CharacterSet(charactersIn: "，,。；;、：:？?！!（）()【】[]{}<>《》\"'“”‘’\n\t")
-        text = text.components(separatedBy: punctuation).joined(separator: " ")
-        for phrase in phrases where text.contains(phrase) {
-            text = text.replacingOccurrences(of: phrase, with: " ")
-        }
-        var seen = Set<String>()
-        var tokens: [String] = []
-        for piece in text.split(whereSeparator: { $0.isWhitespace }) {
-            var token = String(piece).trimmingCharacters(in: .punctuationCharacters)
-            guard !token.isEmpty else { continue }
-            for tail in ["的", "了", "吗", "呢", "吧", "啊"] where token.count > tail.count && token.hasSuffix(tail) {
-                token.removeLast(tail.count)
-            }
-            guard !token.isEmpty, !stopTokens.contains(token) else { continue }
-            if seen.insert(token).inserted { tokens.append(token) }
-        }
-        return tokens.joined(separator: " ")
+        CaseSearchNaturalLanguage.sanitizeKeywordQuery(raw, cause: cause, maxKeywords: 4)
     }
 }
 
@@ -500,10 +429,8 @@ public enum CaseSearchTool {
 
     private static func request(from payload: Payload) -> CaseSearchRequest? {
         let limit = min(max(payload.limit ?? 10, 1), 30)
-        let rawCommand = (payload.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanCommand = CaseSearchQuerySanitizer.sanitize(rawCommand, cause: payload.cause)
-        let request = CaseSearchRequest(
-            query: cleanCommand,
+        let raw = CaseSearchRequest(
+            query: payload.query ?? "",
             limit: limit,
             keywordScope: payload.keywordScope,
             cause: payload.cause,
@@ -527,12 +454,8 @@ public enum CaseSearchTool {
             lawyer: payload.lawyer,
             legalBasis: payload.legalBasis
         )
-        let hasCondition = !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || [request.cause, request.caseName, request.caseNo, request.courtName,
-                request.province, request.city, request.region, request.party,
-                request.lawyer, request.lawFirm, request.legalBasis, request.judge]
-                .compactMap({ $0 }).contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
-        return hasCondition ? request : nil
+        // 模型补充的检索参数同样经过统一提炼：清理对话口语、规范案由/地区/日期，query 最多保留 2 个事实短词。
+        return CaseSearchNaturalLanguage.refine(raw, maxQueryKeywords: 2)
     }
 
     /// 解析模型输出中的一条或多条 CASE_SEARCH 指令；返回请求列表和去掉指令后的残文。
@@ -578,420 +501,54 @@ public enum CaseSearchTool {
 public extension CaseSearchIntent {
     /// 解析带地域/时间/案由的自然语言检索指令，返回结构化高级检索请求。
     static func extractRequest(from text: String, limit: Int = 50) -> CaseSearchRequest? {
-        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty else { return nil }
-        let intents = [
-            "案例检索", "类案检索", "裁判文书检索", "检索案例", "搜索案例",
-            "查案例", "找案例", "查判例", "找判例", "相关案例", "类似案例",
-            "相似案例", "案例", "类案", "裁判文书", "判例", "判决书"
-        ]
-        let verbs = ["检索", "搜索", "查", "找", "看看"]
-        let actions = ["整理", "列出", "列举", "分析", "总结", "提供", "给我", "发我", "找几篇"]
-        let hasIntent = intents.contains { raw.contains($0) }
-        let hasVerb = verbs.contains { raw.contains($0) } || actions.contains { raw.contains($0) }
-        let provinceNames = [
-            "北京市", "天津市", "上海市", "重庆市", "河北省", "山西省", "内蒙古自治区",
-            "辽宁省", "吉林省", "黑龙江省", "江苏省", "浙江省", "安徽省", "福建省",
-            "江西省", "山东省", "河南省", "湖北省", "湖南省", "广东省", "广西壮族自治区",
-            "海南省", "四川省", "贵州省", "云南省", "西藏自治区", "陕西省", "甘肃省",
-            "青海省", "宁夏回族自治区", "新疆维吾尔自治区", "香港特别行政区", "澳门特别行政区",
-            "台湾省"
-        ]
-        let hasStructuredHint = provinceNames.contains { raw.contains($0) }
-            || raw.range(of: "20[0-9]{2}\\s*年", options: .regularExpression) != nil
-            || raw.contains("近两年") || raw.contains("近三年")
-        guard hasIntent, hasVerb || raw.contains("类案检索") || raw.contains("案例检索") || raw.contains("裁判文书检索") || hasStructuredHint else {
-            return nil
-        }
-        var q = raw
-        let province = provinceNames.first { raw.contains($0) }
-        var city: String?
-        if let regex = try? NSRegularExpression(pattern: "([\\u4e00-\\u9fa5]{2,4}市)") {
-            let excluded = ["城市", "全市", "本市", "该市", "各市", "都市", "超市", "市场", "市区", "市人", "市中级", "市高级"]
-            let ns = raw as NSString
-            for m in regex.matches(in: raw, range: NSRange(location: 0, length: ns.length)) {
-                let value = ns.substring(with: m.range(at: 1))
-                if !excluded.contains(where: { value.contains($0) || $0.contains(value) }) {
-                    city = value
-                    break
-                }
-            }
-        }
-        let cause = extractCause(from: raw)
-        let exactDateRange = extractDateRangeWithMatch(from: raw)
-        let dateRange: (from: String, to: String)? = exactDateRange.map { ($0.from, $0.to) } ?? extractDateRange(from: raw)
-        if let exactDateRange {
-            q = q.replacingOccurrences(of: exactDateRange.matched, with: " ")
-        }
-        var removeTokens: [String] = [
-            "@小律", "@小文", "@小讯", "帮我", "请", "麻烦", "给我", "发我",
-            "检索一下", "检索", "搜索一下", "搜索", "查一下", "查一查", "查",
-            "找一下", "找", "看看", "看一下", "看", "一下", "关于", "有关",
-            "相关的", "相关", "类似的", "类似", "相似的", "相似",
-            "类案检索", "案例检索", "裁判文书检索", "裁判文书网", "裁判文书",
-            "类案", "案例", "司法判例", "司法案例", "判例", "判决书", "判决案例",
-            "的", "几篇", "几个", "一些", "有没有",
-            "判决", "裁判", "口径", "情况", "在", "里", "中", "里面",
-            "整理出", "整理", "列出", "列举", "提供", "分析总结", "分析", "总结", "要点",
-            "各地法院", "各地", "各法院", "法院", "都是", "怎么判的", "怎么判", "如何判",
-            "司法", "从", "至", "到", "内的的", "内的", "省内", "内",
-            "类犯罪", "类案件", "类案", "诈骗类", "诈骗犯罪",
-            "他们", "我们", "大家"
-        ]
-        if let province { removeTokens.append(province) }
-        if let city { removeTokens.append(city) }
-        if let cause { removeTokens.append(cause) }
-        for token in ["近两年", "近二年", "最近两年", "近2年", "近三年", "近3年", "近一年", "最近一年", "今年", "去年"] {
-            removeTokens.append(token)
-        }
-        q = q.replacingOccurrences(of: "？", with: " ")
-            .replacingOccurrences(of: "?", with: " ")
-            .replacingOccurrences(of: "，", with: " ")
-            .replacingOccurrences(of: "。", with: " ")
-            .replacingOccurrences(of: "、", with: " ")
-            .replacingOccurrences(of: "：", with: " ")
-            .replacingOccurrences(of: ":", with: " ")
-        q = q.replacingOccurrences(of: "\\d+\\s*篇", with: " ", options: .regularExpression)
-            .replacingOccurrences(of: "\\d+\\s*(?:个|件)", with: " ", options: .regularExpression)
-        for token in removeTokens.sorted(by: { $0.count > $1.count }) where !token.isEmpty {
-            q = q.replacingOccurrences(of: token, with: " ")
-        }
-        q = q.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        q = CaseSearchQuerySanitizer.sanitize(q, cause: cause)
-        if q.isEmpty && cause == nil && province == nil && city == nil {
-            return nil
-        }
-        var caseType: String?
-        if cause?.hasSuffix("罪") == true || raw.contains("刑事") || raw.contains("犯罪") || raw.contains("类案") { caseType = "02" }
-        var documentType: String?
-        if raw.contains("判决书") || raw.contains("判决") || raw.contains("判例") { documentType = "01" }
-        else if raw.contains("裁定书") || raw.contains("裁定") { documentType = "02" }
-        return CaseSearchRequest(
-            query: q,
+        let parsed = CaseSearchNaturalLanguage.parse(text, maxKeywords: 2)
+        guard parsed.isCaseSearchIntent, parsed.hasAnyCondition else { return nil }
+        let raw = CaseSearchRequest(
+            query: parsed.query,
             limit: limit,
-            cause: cause,
-            province: province,
-            city: city,
-            caseType: caseType,
-            documentType: documentType,
-            dateFrom: dateRange?.from,
-            dateTo: dateRange?.to
+            keywordScope: parsed.keywordScope,
+            cause: parsed.cause,
+            caseName: parsed.caseName,
+            caseNo: parsed.caseNo,
+            courtName: parsed.courtName,
+            province: parsed.province,
+            city: parsed.city,
+            region: parsed.region,
+            courtLevel: parsed.courtLevel,
+            caseType: parsed.caseType,
+            procedureType: parsed.procedureType,
+            documentType: parsed.documentType,
+            dateFrom: parsed.dateFrom,
+            dateTo: parsed.dateTo,
+            caseLevel: parsed.caseLevel,
+            publicType: parsed.publicType
         )
+        return CaseSearchNaturalLanguage.refine(raw, maxQueryKeywords: 2)
     }
 
     /// 解析检索框里直接输入的自然语言条件（日期范围、省份/城市、案由罪名、案号、法院、案件类型、文书类型等）。
-    public static func parseConditions(from raw: String, limit: Int = 50) -> CaseSearchRequest? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-        var remaining = text
-        var dateFrom: String?
-        var dateTo: String?
-
-        func makeDate(_ y: String, _ m: String, _ d: String) -> String? {
-            guard let year = Int(y), let month = Int(m), let day = Int(d),
-                  (1900...2200).contains(year), (1...12).contains(month), (1...31).contains(day) else { return nil }
-            return String(format: "%04d-%02d-%02d", year, month, day)
-        }
-
-        let datePatterns: [(pattern: String, range: Bool)] = [
-            ("([0-9]{4})\\s*年\\s*([0-9]{1,2})\\s*月\\s*([0-9]{1,2})\\s*日?\\s*(?:至|到|—|–|~|～|-)\\s*([0-9]{4})\\s*年\\s*([0-9]{1,2})\\s*月\\s*([0-9]{1,2})\\s*日?", true),
-            ("([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})\\s*(?:至|到|—|–|~|～|-)\\s*([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})", true),
-            ("([0-9]{4})\\s*年\\s*([0-9]{1,2})\\s*月\\s*([0-9]{1,2})\\s*日?", false),
-            ("([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})", false)
-        ]
-        for item in datePatterns {
-            guard dateFrom == nil, let regex = try? NSRegularExpression(pattern: item.pattern) else { continue }
-            let ns = text as NSString
-            guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { continue }
-            if item.range {
-                guard match.numberOfRanges >= 7 else { continue }
-                let from = makeDate(ns.substring(with: match.range(at: 1)),
-                                    ns.substring(with: match.range(at: 2)),
-                                    ns.substring(with: match.range(at: 3)))
-                let to = makeDate(ns.substring(with: match.range(at: 4)),
-                                  ns.substring(with: match.range(at: 5)),
-                                  ns.substring(with: match.range(at: 6)))
-                guard let from, let to else { continue }
-                dateFrom = from
-                dateTo = to
-            } else {
-                guard match.numberOfRanges >= 4 else { continue }
-                guard let date = makeDate(ns.substring(with: match.range(at: 1)),
-                                          ns.substring(with: match.range(at: 2)),
-                                          ns.substring(with: match.range(at: 3))) else { continue }
-                dateFrom = date
-                dateTo = date
-            }
-            let matched = ns.substring(with: match.range)
-            remaining = remaining.replacingOccurrences(of: matched, with: " ")
-            break
-        }
-        if dateFrom == nil, let range = extractDateRange(from: text) {
-            dateFrom = range.from
-            dateTo = range.to
-        }
-        let relativeTokens = ["近两年", "近二年", "最近两年", "近2年", "近三年", "近3年", "近一年", "最近一年", "近半年", "最近半年", "今年", "去年", "前年"]
-        for token in relativeTokens where remaining.contains(token) {
-            remaining = remaining.replacingOccurrences(of: token, with: " ")
-        }
-
-        let provinceNames = [
-            "北京市", "天津市", "上海市", "重庆市", "河北省", "山西省", "内蒙古自治区",
-            "辽宁省", "吉林省", "黑龙江省", "江苏省", "浙江省", "安徽省", "福建省",
-            "江西省", "山东省", "河南省", "湖北省", "湖南省", "广东省", "广西壮族自治区",
-            "海南省", "四川省", "贵州省", "云南省", "西藏自治区", "陕西省", "甘肃省",
-            "青海省", "宁夏回族自治区", "新疆维吾尔自治区", "香港特别行政区", "澳门特别行政区",
-            "台湾省"
-        ]
-        let province = provinceNames.first { text.contains($0) }
-        var city: String?
-        if let regex = try? NSRegularExpression(pattern: "([\\u4e00-\\u9fa5]{2,4}市)") {
-            let excluded = ["城市", "全市", "本市", "该市", "各市", "都市", "超市", "市场", "市区", "市人", "市中级", "市高级"]
-            let ns = text as NSString
-            for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-                let value = ns.substring(with: match.range(at: 1))
-                if !excluded.contains(where: { value.contains($0) || $0.contains(value) }) {
-                    city = value
-                    break
-                }
-            }
-        }
-        var courtName: String?
-        if let regex = try? NSRegularExpression(pattern: "([\\u4e00-\\u9fa5]{2,20}(?:人民法院|中级法院|高级法院|基层法院|海事法院|知识产权法院|金融法院|互联网法院))") {
-            let ns = text as NSString
-            if let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
-                courtName = ns.substring(with: match.range(at: 1))
-            }
-        }
-        var caseNo: String?
-        if let regex = try? NSRegularExpression(pattern: "[（(]\\s*[0-9]{4}\\s*[）)][^\\s，,。；;]{1,24}") {
-            let ns = text as NSString
-            if let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
-                caseNo = ns.substring(with: match.range).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-        }
-        let cause = extractCause(from: text)
-        var caseType: String?
-        if let cause, cause.hasSuffix("罪") {
-            caseType = "02"
-        } else if cause == nil, text.contains("犯罪") || text.contains("刑事") {
-            caseType = "02"
-        } else if let cause, cause.contains("纠纷") || cause == "劳动争议" || cause.contains("争议") {
-            caseType = "03"
-        }
-        if text.contains("刑事案件") || (text.contains("刑事") && cause?.hasSuffix("罪") == true) {
-            caseType = "02"
-        } else if text.contains("民事案件") || text.contains("民事") {
-            if caseType == nil { caseType = "03" }
-        } else if text.contains("行政案件") || text.contains("行政") {
-            caseType = "04"
-        }
-        var documentType: String?
-        if text.contains("判决书") || text.contains("判决") { documentType = "01" }
-        else if text.contains("裁定书") || text.contains("裁定") { documentType = "02" }
-        else if text.contains("调解书") || text.contains("调解") { documentType = "03" }
-        else if text.contains("决定书") || text.contains("决定") { documentType = "04" }
-        var courtLevel: String?
-        if courtName?.contains("最高人民法院") == true || text.contains("最高人民法院") {
-            courtLevel = "1"
-        } else if courtName?.contains("高级人民法院") == true || text.contains("高级法院") || text.contains("高院") {
-            courtLevel = "2"
-        } else if courtName?.contains("中级人民法院") == true || text.contains("中级法院") || text.contains("中院") {
-            courtLevel = "3"
-        } else if courtName?.contains("基层人民法院") == true || text.contains("基层法院") || text.contains("基层") {
-            courtLevel = "4"
-        }
-        var procedure: String?
-        let procedureMap: [(String, String)] = [
-            ("刑事一审", "0201"), ("刑事二审", "0202"), ("刑事审判监督", "0203"), ("刑事再审", "0207"),
-            ("民事一审", "0301"), ("民事二审", "0302"), ("民事审判监督", "0303"), ("民事再审", "0307"),
-            ("行政一审", "0401"), ("行政二审", "0402"), ("行政审判监督", "0403"), ("行政再审", "0407")
-        ]
-        for (name, code) in procedureMap where text.contains(name) {
-            procedure = code
-            break
-        }
-        if procedure == nil {
-            if text.contains("一审") {
-                procedure = caseType == "02" ? "0201" : (caseType == "04" ? "0401" : "0301")
-            } else if text.contains("二审") || text.contains("上诉") {
-                procedure = caseType == "02" ? "0202" : (caseType == "04" ? "0402" : "0302")
-            } else if text.contains("再审") {
-                procedure = caseType == "02" ? "0207" : (caseType == "04" ? "0407" : "0307")
-            }
-        }
-        var keywordScope: String?
-        if text.contains("裁判理由") || text.contains("理由部分") { keywordScope = "理由" }
-        else if text.contains("案件事实") || text.contains("事实部分") { keywordScope = "事实" }
-        else if text.contains("判决结果") { keywordScope = "判决结果" }
-
-        var removeTokens: [String] = [
-            "帮我查", "帮我", "请", "检索", "搜索", "查询", "查一下", "找一下", "查", "找",
-            "有没有", "类似", "相关", "关于", "有关", "案件", "案例", "判例", "判决书", "裁定书", "调解书",
-            "刑事", "民事", "行政", "一审", "二审", "再审", "上诉", "高级法院", "中级法院", "基层法院", "高院", "中院",
-            "裁判理由", "理由部分", "案件事实", "事实部分", "判决结果",
-            "类犯罪", "类案件", "类案", "诈骗类", "诈骗犯罪",
-            "法院", "各地", "整理出", "整理", "分析", "总结", "要点", "给我"
-        ]
-        if let province { removeTokens.append(province) }
-        if let city { removeTokens.append(city) }
-        if let courtName { removeTokens.append(courtName) }
-        if let caseNo { removeTokens.append(caseNo) }
-        if let cause { removeTokens.append(cause) }
-        for token in removeTokens.sorted(by: { $0.count > $1.count }) where !token.isEmpty {
-            remaining = remaining.replacingOccurrences(of: token, with: " ")
-        }
-        let cleanedQuery = CaseSearchQuerySanitizer.sanitize(remaining, cause: cause)
-
-        let hasStructured = cause != nil || province != nil || city != nil || courtName != nil
-            || dateFrom != nil || caseNo != nil || documentType != nil || courtLevel != nil
-            || procedure != nil || keywordScope != nil
-            || (caseType != nil && (text.contains("刑事") || text.contains("民事") || text.contains("行政")))
-        guard hasStructured || cleanedQuery != text else { return nil }
-        guard hasStructured || !cleanedQuery.isEmpty else { return nil }
-        return CaseSearchRequest(
-            query: cleanedQuery,
+    static func parseConditions(from raw: String, limit: Int = 50) -> CaseSearchRequest? {
+        guard let parsed = CaseSearchNaturalLanguage.parseForSearchBox(raw) else { return nil }
+        let request = CaseSearchRequest(
+            query: parsed.query,
             limit: limit,
-            keywordScope: keywordScope,
-            cause: cause,
-            caseNo: caseNo,
-            courtName: courtName,
-            province: province,
-            city: city,
-            courtLevel: courtLevel,
-            caseType: caseType,
-            procedureType: procedure,
-            documentType: documentType,
-            dateFrom: dateFrom,
-            dateTo: dateTo
+            keywordScope: parsed.keywordScope,
+            cause: parsed.cause,
+            caseName: parsed.caseName,
+            caseNo: parsed.caseNo,
+            courtName: parsed.courtName,
+            province: parsed.province,
+            city: parsed.city,
+            region: parsed.region,
+            courtLevel: parsed.courtLevel,
+            caseType: parsed.caseType,
+            procedureType: parsed.procedureType,
+            documentType: parsed.documentType,
+            dateFrom: parsed.dateFrom,
+            dateTo: parsed.dateTo,
+            caseLevel: parsed.caseLevel,
+            publicType: parsed.publicType
         )
-    }
-
-    private static func extractDateRangeWithMatch(from text: String) -> (from: String, to: String, matched: String)? {
-        func makeDate(_ y: String, _ m: String, _ d: String) -> String? {
-            guard let year = Int(y), let month = Int(m), let day = Int(d),
-                  (1900...2200).contains(year), (1...12).contains(month), (1...31).contains(day) else { return nil }
-            return String(format: "%04d-%02d-%02d", year, month, day)
-        }
-        let patterns: [String] = [
-            "([0-9]{4})\\s*年\\s*([0-9]{1,2})\\s*月\\s*([0-9]{1,2})\\s*日?\\s*(?:至|到|—|–|~|～|-)\\s*([0-9]{4})\\s*年\\s*([0-9]{1,2})\\s*月\\s*([0-9]{1,2})\\s*日?",
-            "([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})\\s*(?:至|到|—|–|~|～|-)\\s*([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})"
-        ]
-        let ns = text as NSString
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
-            guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
-                  match.numberOfRanges >= 7 else { continue }
-            guard let from = makeDate(ns.substring(with: match.range(at: 1)),
-                                      ns.substring(with: match.range(at: 2)),
-                                      ns.substring(with: match.range(at: 3))),
-                  let to = makeDate(ns.substring(with: match.range(at: 4)),
-                                    ns.substring(with: match.range(at: 5)),
-                                    ns.substring(with: match.range(at: 6))) else { continue }
-            return (from, to, ns.substring(with: match.range))
-        }
-        return nil
-    }
-
-    private static func extractCause(from text: String) -> String? {
-        let known = [
-            "招摇撞骗罪", "诈骗罪", "合同诈骗罪", "集资诈骗罪", "贷款诈骗罪", "票据诈骗罪",
-            "信用卡诈骗罪", "保险诈骗罪", "盗窃罪", "抢劫罪", "抢夺罪", "故意伤害罪",
-            "故意杀人罪", "过失致人死亡罪", "强奸罪", "强制猥亵罪", "猥亵儿童罪",
-            "非法拘禁罪", "绑架罪", "敲诈勒索罪", "寻衅滋事罪", "聚众斗殴罪",
-            "危险驾驶罪", "交通肇事罪", "帮助信息网络犯罪活动罪", "掩饰、隐瞒犯罪所得罪",
-            "非法吸收公众存款罪", "职务侵占罪", "挪用资金罪", "挪用公款罪", "受贿罪",
-            "行贿罪", "贪污罪", "滥用职权罪", "玩忽职守罪", "徇私枉法罪", "虚假诉讼罪",
-            "侵犯公民个人信息罪", "拒不执行判决、裁定罪", "重婚罪", "遗弃罪", "虐待罪",
-            "侮辱罪", "诽谤罪", "侵占罪", "假冒注册商标罪", "侵犯著作权罪",
-            "侵犯商业秘密罪", "组织卖淫罪", "引诱、容留、介绍卖淫罪", "开设赌场罪",
-            "赌博罪", "走私普通货物、物品罪", "洗钱罪", "非法经营罪", "强迫交易罪",
-            "破坏计算机信息系统罪", "非法获取计算机信息系统数据罪", "传播淫秽物品罪",
-            "拒不支付劳动报酬罪", "妨害公务罪", "袭警罪", "使用虚假身份证件、盗用身份证件罪",
-            "伪造、变造、买卖国家机关公文、证件、印章罪", "非法持有毒品罪", "贩卖毒品罪",
-            "容留他人吸毒罪", "非法种植毒品原植物罪", "生产、销售伪劣产品罪",
-            "生产、销售有毒、有害食品罪", "污染环境罪", "非法采矿罪", "破坏林地罪",
-            "民间借贷纠纷", "买卖合同纠纷", "房屋买卖合同纠纷", "建设工程施工合同纠纷",
-            "租赁合同纠纷", "融资租赁合同纠纷", "承揽合同纠纷", "保证合同纠纷",
-            "股权转让纠纷", "劳动争议", "劳动合同纠纷", "追索劳动报酬纠纷",
-            "机动车交通事故责任纠纷", "离婚纠纷", "继承纠纷", "不当得利纠纷",
-            "物业服务合同纠纷", "侵权责任纠纷", "名誉权纠纷", "著作权权属、侵权纠纷",
-            "专利权权属、侵权纠纷", "商标权权属、侵权纠纷", "与公司有关的纠纷",
-            "股东资格确认纠纷", "破产债权确认纠纷"
-        ]
-        for item in known where text.contains(item) { return item }
-        // “诈骗类犯罪 / 诈骗类案件”等概括说法不强行归为单一案由，交给关键词「诈骗」按实际文书匹配。
-        if text.contains("诈骗类") || text.contains("诈骗犯罪") || text.contains("诈骗类犯罪") || text.contains("诈骗类案件") {
-            return nil
-        }
-        if let regex = try? NSRegularExpression(pattern: "([\\u4e00-\\u9fa5]{2,10}罪)") {
-            let ns = text as NSString
-            for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
-                var value = ns.substring(with: match.range(at: 1))
-                let stops = ["现在要以", "现在以", "涉嫌", "构成", "犯了", "以", "按", "定性为", "认定为", "可能构成", "属于"]
-                for stop in stops {
-                    if let range = value.range(of: stop, options: .backwards) {
-                        value = String(value[range.upperBound...])
-                    }
-                }
-                for suffix in ["类犯罪", "类案件", "类案", "犯罪", "案件", "类"] where value.hasSuffix(suffix) {
-                    value = String(value.dropLast(suffix.count))
-                    break
-                }
-                if !value.hasSuffix("罪") {
-                    if value == "诈骗" || value.hasSuffix("诈骗") {
-                        return "诈骗罪"
-                    }
-                    if known.contains(value + "罪") { value += "罪" }
-                }
-                if value.count >= 3 && value.count <= 10 && value.hasSuffix("罪") {
-                    return value
-                }
-            }
-        }
-        return nil
-    }
-
-    private static func extractDateRange(from text: String) -> (from: String, to: String)? {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone.current
-        formatter.dateFormat = "yyyy-MM-dd"
-        let calendar = Calendar.current
-        let now = Date()
-        let today = formatter.string(from: now)
-        let numbers = ["一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5]
-        if let regex = try? NSRegularExpression(pattern: "近(?:最)?([一二两三四五1-5])\\s*年") {
-            let ns = text as NSString
-            if let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
-                let key = ns.substring(with: match.range(at: 1))
-                let years = numbers[key] ?? 2
-                if let fromDate = calendar.date(byAdding: .year, value: -years, to: now) {
-                    return (formatter.string(from: fromDate), today)
-                }
-            }
-        }
-        if text.contains("近半年") || text.contains("最近半年") {
-            if let fromDate = calendar.date(byAdding: .month, value: -6, to: now) {
-                return (formatter.string(from: fromDate), today)
-            }
-        }
-        if text.contains("今年") {
-            let year = calendar.component(.year, from: now)
-            return ("\(year)-01-01", today)
-        }
-        if text.contains("去年") {
-            let year = calendar.component(.year, from: now) - 1
-            return ("\(year)-01-01", "\(year)-12-31")
-        }
-        if let regex = try? NSRegularExpression(pattern: "(20\\d{2})\\s*年") {
-            let ns = text as NSString
-            let years = regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { Int(ns.substring(with: $0.range(at: 1))) }
-            if let minYear = years.min(), let maxYear = years.max() {
-                return ("\(minYear)-01-01", "\(maxYear)-12-31")
-            }
-        }
-        return nil
+        return CaseSearchNaturalLanguage.refine(request)
     }
 }

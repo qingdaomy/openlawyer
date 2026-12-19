@@ -70,6 +70,7 @@ final class MobileState: ObservableObject {
     @Published var caseSearchMessage = ""
     @Published var caseSearchNeedLogin = false
     @Published var caseSearchTotal = 0
+    @Published var caseSearchQuery: String = ""
 
     struct ChatComposerSeed: Identifiable, Equatable {
         let id = UUID()
@@ -410,6 +411,7 @@ final class MobileState: ObservableObject {
             caseSearchMessage = ""
             caseSearchResults = []
             caseSearchTotal = 0
+            caseSearchQuery = ""
         }
         guard let client = hubClient else {
             await MainActor.run {
@@ -424,6 +426,7 @@ final class MobileState: ObservableObject {
                 caseSearchLoading = false
                 caseSearchResults = response.items
                 caseSearchTotal = response.count
+                caseSearchQuery = response.query ?? ""
                 caseSearchNeedLogin = response.needLogin
                 if !response.ok || response.items.isEmpty {
                     caseSearchMessage = response.message.isEmpty ? (response.ok ? "未检索到相关文书" : "案例检索失败") : response.message

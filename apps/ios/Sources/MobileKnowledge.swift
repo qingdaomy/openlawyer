@@ -670,7 +670,8 @@ struct MobileKnowledge: View {
             let ok = await state.searchCases(request: request)
             await MainActor.run {
                 caseSearched = true
-                caseSearchedQuery = displayQuery
+                let responseQuery = state.caseSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                caseSearchedQuery = responseQuery.isEmpty ? displayQuery : responseQuery
                 if ok {
                     caseResults = state.caseSearchResults
                 }

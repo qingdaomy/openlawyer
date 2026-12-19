@@ -694,16 +694,18 @@ struct CaseSearchPanel: View {
             lawyer: lawyer.trimmingCharacters(in: .whitespacesAndNewlines),
             legalBasis: legalBasis.trimmingCharacters(in: .whitespacesAndNewlines)
         )
-        let displayQuery = describeSearch(request)
+        let effectiveRequest = CaseSearchNaturalLanguage.refine(request) ?? request
+        let displayQuery = describeSearch(effectiveRequest)
         activeSearchLabel = displayQuery
         searchStartedAt = Date()
         loading = true
         Task {
-            let response = await app.searchCasesOnline(request)
+            let response = await app.searchCasesOnline(effectiveRequest)
             await MainActor.run {
                 loading = false
                 searchStartedAt = nil
-                searchedQuery = displayQuery
+                let responseQuery = response.query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                searchedQuery = responseQuery.isEmpty ? displayQuery : responseQuery
                 results = response.items
                 totalCount = response.count
                 needLogin = response.needLogin

@@ -214,7 +214,7 @@ final class AppState: ObservableObject {
         store = loadedStore
         orchestrator = Orchestrator(store: loadedStore)
         orchestrator.caseSearchHandler = { request in
-            await Self.searchWenshu(request: request)
+            await Self.searchWenshu(request: request, allowBroadening: false)
         }
         dbPath = path
         contractTemplates = ContractTemplateLibrary.all()
@@ -1451,11 +1451,15 @@ final class AppState: ObservableObject {
         var parts: [String] = []
         if !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append(request.query) }
         if let cause = request.cause, !cause.isEmpty { parts.append("案由：\(cause)") }
+        if let no = request.caseNo, !no.isEmpty { parts.append("案号：\(no)") }
         if let province = request.province, !province.isEmpty { parts.append(province) }
         if let city = request.city, !city.isEmpty { parts.append(city) }
         if let court = request.courtName, !court.isEmpty { parts.append("法院：\(court)") }
-        if let from = request.dateFrom, !from.isEmpty { parts.append("\(from) 起") }
-        if let to = request.dateTo, !to.isEmpty { parts.append("至 \(to)") }
+        if let from = request.dateFrom, !from.isEmpty {
+            parts.append("\(from) 至 \(request.dateTo?.isEmpty == false ? request.dateTo! : "今")")
+        } else if let to = request.dateTo, !to.isEmpty {
+            parts.append("截至 \(to)")
+        }
         return parts.isEmpty ? "高级检索" : parts.joined(separator: " · ")
     }
 
@@ -1592,7 +1596,49 @@ final class AppState: ObservableObject {
         }
     }
 
-    nonisolated private static func searchWenshu(request: CaseSearchRequest) async -> CaseSearchResponse {
+    nonisolated private static func searchWenshu(
+        request: CaseSearchRequest,
+        allowBroadening: Bool = true
+    ) async -> CaseSearchResponse {
+        guard let normalized = CaseSearchNaturalLanguage.refine(request) else {
+            return CaseSearchResponse(ok: false, message: "请提供明确的案由、地区、时间、案号或关键词后再检索")
+        }
+        let direct = await runWenshuScript(normalized)
+        guard allowBroadening, direct.ok, !direct.needLogin, direct.items.isEmpty else {
+            return direct
+        }
+        var current = normalized
+        var attempts: [(reason: String, request: CaseSearchRequest)] = []
+        if let next = current.removingQuery() {
+            current = next
+            attempts.append(("去掉全文关键词", next))
+        }
+        if let next = current.removingDates() {
+            current = next
+            attempts.append(("放宽裁判日期", next))
+        }
+        if let next = current.removingRegion() {
+            current = next
+            attempts.append(("放宽地域至全国", next))
+        }
+        for attempt in attempts {
+            let fallback = await runWenshuScript(attempt.request)
+            if fallback.needLogin { return fallback }
+            if fallback.ok && !fallback.items.isEmpty {
+                return CaseSearchResponse(
+                    ok: true,
+                    count: fallback.count,
+                    items: fallback.items,
+                    needLogin: false,
+                    message: "原条件 0 条，已自动放宽（\(attempt.reason)）后检索到 \(fallback.count) 篇",
+                    query: fallback.query
+                )
+            }
+        }
+        return direct
+    }
+
+    nonisolated private static func runWenshuScript(_ request: CaseSearchRequest) async -> CaseSearchResponse {
         let script = Toolbox.path("publisher/wenshu-case.mjs")
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Desktop/OpenLawyer/tools/publisher/wenshu-case.mjs").path

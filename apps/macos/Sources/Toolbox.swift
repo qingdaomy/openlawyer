@@ -88,6 +88,7 @@ enum Toolbox {
         // 同步裁判文书网浏览器检索脚本与视频成片脚本（升级出片约束/去AI标签时也自动更新）。
         let syncFiles: [(folder: String, file: String)] = [
             ("publisher", "wenshu-case.mjs"),
+            ("publisher", "wenshu-query.mjs"),
             ("video", "make_video.py")
         ]
         for item in syncFiles {

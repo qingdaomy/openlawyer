@@ -6,6 +6,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { sanitizeQuery, normalizeParams } from './wenshu-query.mjs';
 
 const SEARCH_URL = 'https://wenshu.court.gov.cn/website/wenshu/181217BMTKHNT2W0/index.html';
 const SUPPORT_DIR = path.join(os.homedir(), 'Library/Application Support/OpenLawyer');
@@ -80,44 +81,6 @@ for (let i = 0; i < argv.length; i++) {
   }
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// 清洗模型/自然语言带入的口语指令，避免把整句对话当成全文关键词。
-const QUERY_STOP_PHRASES = [
-  '帮我查一下', '帮我查询', '帮我检索', '帮我搜索', '帮我找一下', '帮我找', '请你帮我', '请帮我', '帮我',
-  '我想知道', '我想查', '想查一下', '想了解', '告诉我', '请问', '问一下', '想问一下',
-  '查一下', '查一查', '查查', '找一下', '找一找', '找找', '搜一下', '搜一搜', '检索一下', '检索', '搜索', '查找', '查询',
-  '有没有类似', '有没有', '是否有', '是否为', '像这样的', '类似这种情况', '类似这种', '类似情况', '类似于', '类似的', '类似',
-  '这样的', '这种情况', '这种情形', '这种', '相关案例', '相关判决', '相关判例', '相关', '有关', '关于',
-  '判决案例', '裁判案例', '法院案例', '案例', '判例', '裁判文书网', '裁判文书', '法院判决', '判决书', '判决', '裁定书', '裁定',
-  '裁判口径', '口径', '怎么判', '如何判', '判几年', '量刑几年', '量刑', '可能构成', '构成什么罪', '是否构成', '构成',
-  '找几篇', '找几个', '找一些', '几篇', '几个', '一些', '一下', '请把', '请给出', '可以吗', '行吗', '好吗'
-];
-const QUERY_STOP_TOKENS = new Set([
-  '帮我', '请问', '一下', '有没有', '类似', '案例', '判例', '判决', '裁定', '情况', '这种', '相关', '有关',
-  '的', '了', '吗', '呢', '吧', '啊', '在', '里', '中', '里面', '和', '与', '及', '或', '或者',
-  '请', '找', '查', '看', '搜索', '检索', '查询', '告诉我'
-]);
-function sanitizeQuery(raw, cause) {
-  let text = String(raw || '').trim();
-  if (!text) return '';
-  if (cause) text = text.split(String(cause)).join(' ');
-  text = text.replace(/[，,。；;、：:？?！!（）()【】[\]{}<>《》"'“”‘’\n\t]/g, ' ');
-  for (const phrase of QUERY_STOP_PHRASES) {
-    if (text.includes(phrase)) text = text.split(phrase).join(' ');
-  }
-  const seen = new Set();
-  const tokens = [];
-  for (let piece of text.split(/\s+/)) {
-    piece = piece.replace(/^[\p{P}]+|[\p{P}]+$/gu, '').trim();
-    if (!piece) continue;
-    for (const tail of ['的', '了', '吗', '呢', '吧', '啊']) {
-      if (piece.length > tail.length && piece.endsWith(tail)) piece = piece.slice(0, -tail.length);
-    }
-    if (!piece || QUERY_STOP_TOKENS.has(piece)) continue;
-    if (!seen.has(piece)) { seen.add(piece); tokens.push(piece); }
-  }
-  return tokens.join(' ');
-}
 
 const PAGES_TO_CLOSE = [];
 function print(value) {
@@ -509,15 +472,19 @@ async function main() {
   }
 
   const rawParams = (() => {
+    let base = {};
     if (args.params) {
-      try { return JSON.parse(String(args.params)); } catch { return {}; }
+      try { base = JSON.parse(String(args.params)) || {}; } catch { base = {}; }
     }
-    return {};
+    if (args.query && !base.query) base.query = args.query;
+    return base;
   })();
-  const rawQuery = String(rawParams.query || args.query || '').trim();
-  const causeForSanitize = String(rawParams.cause || '').trim();
+  // 在填检索条件前统一清洗旧版移动端/模型/口语带来的脏参数
+  const params = normalizeParams(rawParams);
+  const rawQuery = String(params.query || '').trim();
+  const causeForSanitize = String(params.cause || '').trim();
   let query = sanitizeQuery(rawQuery, causeForSanitize);
-  const limit = Math.max(1, Math.min(Number(rawParams.limit || args.limit || 10), 100));
+  const limit = Math.max(1, Math.min(Number(params.limit || args.limit || 10), 100));
   const scopeMap = {
     '全文': 's21', 'full': 's21',
     '首部': 's22', 'head': 's22',
@@ -529,11 +496,11 @@ async function main() {
     '尾部': 's28', 'tail': 's28',
     '其他': 's54', 'other': 's54',
   };
-  const scopeKey = scopeMap[String(rawParams.keywordScope || '全文')] || 's21';
+  const scopeKey = scopeMap[String(params.keywordScope || '全文')] || 's21';
   const advancedFields = ['cause', 'caseName', 'caseNo', 'courtName', 'province', 'city', 'region',
     'courtLevel', 'caseType', 'procedureType', 'documentType', 'dateFrom', 'dateTo', 'caseLevel',
     'publicType', 'judge', 'party', 'lawFirm', 'lawyer', 'legalBasis'];
-  const hasAdvanced = advancedFields.some((key) => String(rawParams[key] || '').trim().length > 0);
+  const hasAdvanced = advancedFields.some((key) => String(params[key] || '').trim().length > 0);
   if (!query && !hasAdvanced) {
     print({ ok: false, count: 0, items: [], message: '请至少填写一个检索条件' });
     return;
@@ -549,36 +516,36 @@ async function main() {
       if (text) parts.push(encodeURIComponent(key) + '=' + encodeURIComponent(text));
     };
     if (query) add(scopeKey, query);
-    if (String(rawParams.cause || '').trim() && causeResolved) {
-      add('s16', rawParams.cause);
+    if (String(params.cause || '').trim() && causeResolved) {
+      add('s16', params.cause);
       add(causeResolved.key, causeResolved.id);
     }
-    add('s1', rawParams.caseName);
-    add('s7', rawParams.caseNo);
+    add('s1', params.caseName);
+    add('s7', params.caseNo);
     if (regionResolved?.s33) add('s33', regionResolved.s33);
     if (regionResolved?.s39) add('s39', regionResolved.s39);
     if (!regionResolved?.s39 && regionResolved?.s2) add('s2', regionResolved.s2);
-    add('s2', rawParams.courtName);
-    add('s4', rawParams.courtLevel);
-    add('s8', rawParams.caseType);
-    add('s9', rawParams.procedureType || rawParams.procedure);
-    add('s6', rawParams.documentType);
-    add('cprqStart', rawParams.dateFrom);
-    add('cprqEnd', rawParams.dateTo);
-    add('s44', rawParams.caseLevel);
-    add('s43', rawParams.publicType);
-    add('s18', rawParams.judge);
-    add('s17', rawParams.party);
-    add('s20', rawParams.lawFirm);
-    add('s19', rawParams.lawyer);
-    add('flyj', rawParams.legalBasis);
+    add('s2', params.courtName);
+    add('s4', params.courtLevel);
+    add('s8', params.caseType);
+    add('s9', params.procedureType || params.procedure);
+    add('s6', params.documentType);
+    add('cprqStart', params.dateFrom);
+    add('cprqEnd', params.dateTo);
+    add('s44', params.caseLevel);
+    add('s43', params.publicType);
+    add('s18', params.judge);
+    add('s17', params.party);
+    add('s20', params.lawFirm);
+    add('s19', params.lawyer);
+    add('flyj', params.legalBasis);
     return parts.join('&');
   };
 
-  const causeName = String(rawParams.cause || '').trim();
-  let regionName = String(rawParams.region || '').trim();
-  let provinceName = String(rawParams.province || '').trim();
-  let cityName = String(rawParams.city || '').trim();
+  const causeName = String(params.cause || '').trim();
+  let regionName = String(params.region || '').trim();
+  let provinceName = String(params.province || '').trim();
+  let cityName = String(params.city || '').trim();
   if (regionName) {
     if (!provinceName && !cityName) {
       if (/(省|自治区|特别行政区)$/.test(regionName) || ['北京市', '天津市', '上海市', '重庆市'].includes(regionName)) {
@@ -832,7 +799,7 @@ async function main() {
       if (causeName) bits.push(causeName);
       if (provinceName) bits.push(provinceName);
       if (cityName) bits.push(cityName);
-      if (rawParams.dateFrom || rawParams.dateTo) bits.push(`${rawParams.dateFrom || '不限'} 至 ${rawParams.dateTo || '不限'}`);
+      if (params.dateFrom || params.dateTo) bits.push(`${params.dateFrom || '不限'} 至 ${params.dateTo || '不限'}`);
       return bits.length ? bits.join(' · ') : (hasAdvanced ? '高级检索' : '');
     })(),
     url: page.url(),

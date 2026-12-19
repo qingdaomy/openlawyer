@@ -1040,8 +1040,13 @@ public final class HubServer {
                     : (body.assistantId ?? taskPreferred)
                 if skillUse == nil, let request = CaseSearchIntent.extractRequest(from: body.text, limit: 50) {
                     let result: CaseSearchResponse
-                    let label = [request.query, request.cause ?? "", request.province ?? "", request.city ?? ""]
-                        .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    let labelParts: [String?] = [
+                        request.query, request.cause, request.caseNo, request.courtName,
+                        request.province, request.city, request.dateFrom, request.dateTo
+                    ]
+                    let label = labelParts
+                        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
                         .joined(separator: " · ")
                     if label.isEmpty {
                         result = CaseSearchResponse(ok: false, message: "请告诉我要检索的关键词、案由或案号")

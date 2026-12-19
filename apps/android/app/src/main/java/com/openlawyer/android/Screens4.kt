@@ -607,6 +607,7 @@ fun KnowledgeScreen(state: AndroidState, initialMode: String? = null, initialQue
             result.onSuccess { response ->
                 caseResults.clear(); caseResults.addAll(response.items)
                 caseTotal = response.count; caseNeedLogin = response.needLogin
+                caseSearchedQuery = response.query?.takeIf { it.isNotBlank() } ?: q.ifEmpty { "高级检索" }
                 caseMessage = if (response.ok && response.items.isNotEmpty()) "" else response.message.ifEmpty { if (response.ok) "未检索到相关文书" else "案例检索失败" }
             }.onFailure { e ->
                 caseMessage = "案例检索失败：${e.message ?: "未知错误"}"
