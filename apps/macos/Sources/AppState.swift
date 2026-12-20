@@ -79,6 +79,7 @@ final class AppState: ObservableObject {
     @Published var chatTaskSelection: [String: String] = [:]
     @Published var archivedTaskKeys: Set<String> = []
     @Published var assistants: [Assistant] = []
+    @Published var customSkills: [CustomSkill] = []
     @Published var contacts: [Contact] = []
     @Published var documents: [KnowledgeDocument] = []
     @Published var contractTemplates: [ContractTemplate] = []
@@ -794,6 +795,7 @@ final class AppState: ObservableObject {
 
     func reload() {
         assistants = (try? store.assistants()) ?? []
+        customSkills = (try? store.customSkills()) ?? []
         contacts = (try? store.contacts()) ?? []
         documents = (try? store.documents()) ?? []
         recipes = (try? store.recipes()) ?? []
@@ -1632,7 +1634,7 @@ final class AppState: ObservableObject {
                 to: invocation.promptText,
                 history: history,
                 preferredAssistantId: preferred,
-                skillContext: LegalSkillLibrary.promptContext(kind: invocation.kind, id: invocation.id)
+                skillContext: self.skillPromptContext(kind: invocation.kind, id: invocation.id)
             )
             let quickReplies: [String]? = result.caseSearchUsed
                 ? (result.caseSearchItems.isEmpty ? ["再检索一次"] : ["分析这些案例", "提炼裁判规则", "排查不利判例", "再检索一次"])
@@ -1677,7 +1679,53 @@ final class AppState: ObservableObject {
         guard let binding = taskSkillBindings[taskId] else { return nil }
         let parts = binding.split(separator: ":", maxSplits: 2).map(String.init)
         guard parts.count == 3 else { return nil }
-        return LegalSkillLibrary.promptContext(kind: parts[0], id: parts[1])
+        return skillPromptContext(kind: parts[0], id: parts[1])
+    }
+
+    /// 统一获取技能/专家/律师自定义技能注入模型的规范。
+    func skillPromptContext(kind: String, id: String) -> String? {
+        if kind == "custom" {
+            if let skill = customSkills.first(where: { $0.id == id }) ?? (try? store.customSkill(id: id)) {
+                return LegalSkillLibrary.promptContext(customSkill: skill)
+            }
+            return nil
+        }
+        return LegalSkillLibrary.promptContext(kind: kind, id: id)
+    }
+
+    // MARK: - 律师自定义技能
+
+    @discardableResult
+    func saveCustomSkill(_ skill: CustomSkill) -> Bool {
+        let name = skill.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = skill.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !body.isEmpty else {
+            showToast("请填写技能名称和技能规范")
+            return false
+        }
+        var saved = skill
+        saved.name = name
+        saved.summary = skill.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        saved.body = body
+        saved.updatedAt = Date()
+        do {
+            try store.saveCustomSkill(saved)
+            customSkills = (try? store.customSkills()) ?? customSkills
+            showToast("自定义技能已保存")
+            return true
+        } catch {
+            showToast("保存自定义技能失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func deleteCustomSkill(_ id: String) {
+        try? store.deleteCustomSkill(id: id)
+        customSkills = (try? store.customSkills()) ?? customSkills.filter { $0.id != id }
+        // 清理历史任务中对该技能的绑定，避免下次追问引用已删除技能
+        taskSkillBindings = taskSkillBindings.filter { !$0.value.hasPrefix("custom:\(id):") }
+        persistTaskSkillBindings()
+        showToast("自定义技能已删除")
     }
 
     private func callMCPCover(prompt: String) async -> URL? {

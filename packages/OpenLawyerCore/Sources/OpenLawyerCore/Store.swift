@@ -211,6 +211,11 @@ public final class Store {
         );
         CREATE INDEX IF NOT EXISTS idx_thought_map_versions_message
             ON thought_map_versions(message_id, saved_at);
+        CREATE TABLE IF NOT EXISTS custom_skills (
+            id TEXT PRIMARY KEY,
+            payload TEXT NOT NULL,
+            updated_at REAL NOT NULL
+        );
         """)
 
         // 轻量迁移：为已有数据库补列，重复执行时忽略错误
@@ -967,6 +972,42 @@ public final class Store {
         for id in messageIDs {
             try db.run("DELETE FROM thought_map_versions WHERE message_id = ?", [id])
         }
+    }
+
+    // MARK: - 律师自定义技能
+
+    public func customSkills() throws -> [CustomSkill] {
+        let rows = try db.query("SELECT payload FROM custom_skills ORDER BY updated_at DESC, rowid DESC") { row in
+            row.string(0)
+        }
+        return rows.compactMap { raw in
+            guard let data = raw.data(using: .utf8) else { return nil }
+            return try? JSONDecoder().decode(CustomSkill.self, from: data)
+        }
+    }
+
+    public func customSkill(id: String) throws -> CustomSkill? {
+        let rows = try db.query("SELECT payload FROM custom_skills WHERE id = ?", [id]) { row in
+            row.string(0)
+        }
+        guard let raw = rows.first, let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(CustomSkill.self, from: data)
+    }
+
+    public func saveCustomSkill(_ skill: CustomSkill) throws {
+        let data = try JSONEncoder().encode(skill)
+        guard let raw = String(data: data, encoding: .utf8) else { return }
+        try db.run("""
+        INSERT INTO custom_skills (id, payload, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            payload = excluded.payload,
+            updated_at = excluded.updated_at
+        """, [skill.id, raw, skill.updatedAt.timeIntervalSince1970])
+    }
+
+    public func deleteCustomSkill(id: String) throws {
+        try db.run("DELETE FROM custom_skills WHERE id = ?", [id])
     }
 
     // MARK: - Archived chat tasks

@@ -110,12 +110,16 @@ struct LegalCatalogSection: View {
     @State private var query = ""
     @State private var category = ""
     @State private var detail: LegalDetailSelection?
+    @State private var showCustomEditor = false
+    @State private var editingCustomSkill: CustomSkill?
 
     private var categories: [(value: String, title: String, count: Int)] {
         switch kind {
         case .skill:
+            let customCount = app.customSkills.count
             return [
-                ("", "全部", LegalSkillLibrary.skills.count),
+                ("", "全部", LegalSkillLibrary.skills.count + customCount),
+                ("custom", "我的技能", customCount),
                 ("core", "底座技能", LegalSkillLibrary.skills(category: "core").count),
                 ("litigation", "诉讼技能", LegalSkillLibrary.skills(category: "litigation").count),
                 ("nonlitigation", "非诉技能", LegalSkillLibrary.skills(category: "nonlitigation").count),
@@ -130,7 +134,19 @@ struct LegalCatalogSection: View {
     }
 
     private var filteredSkills: [LegalSkill] {
-        LegalSkillLibrary.searchSkills(query, category: category.isEmpty ? nil : category)
+        let tokens = query.lowercased()
+            .split(whereSeparator: { $0.isWhitespace || $0 == "，" || $0 == "," || $0 == "、" })
+            .map(String.init)
+            .filter { !$0.isEmpty }
+        let customPool = app.customSkills.map(\.domain).filter { skill in
+            (category.isEmpty || category == "custom")
+        }
+        let customFiltered = customPool.filter { skill in
+            tokens.allSatisfy { skill.searchText.contains($0) }
+        }
+        if category == "custom" { return customFiltered }
+        let catalog = LegalSkillLibrary.searchSkills(query, category: category.isEmpty ? nil : category)
+        return category.isEmpty ? customFiltered + catalog : catalog
     }
 
     private var filteredExperts: [LegalExpert] {
@@ -181,7 +197,24 @@ struct LegalCatalogSection: View {
             }
         }
         .sheet(item: $detail) { selection in
-            LegalDetailSheet(initial: selection)
+            LegalDetailSheet(
+                initial: selection,
+                onEditCustom: { skill in
+                    detail = nil
+                    DispatchQueue.main.async {
+                        editingCustomSkill = skill
+                        showCustomEditor = true
+                    }
+                },
+                onDeleteCustom: { skill in
+                    app.deleteCustomSkill(skill.id)
+                    detail = nil
+                }
+            )
+            .environmentObject(app)
+        }
+        .sheet(isPresented: $showCustomEditor) {
+            CustomSkillEditor(existing: editingCustomSkill)
                 .environmentObject(app)
         }
     }
@@ -259,7 +292,9 @@ struct LegalCatalogSection: View {
 
     private var resultHeader: some View {
         let count = kind == .skill ? filteredSkills.count : filteredExperts.count
-        let total = kind == .skill ? LegalSkillLibrary.skills.count : LegalSkillLibrary.experts.count
+        let total = kind == .skill
+            ? LegalSkillLibrary.skills.count + app.customSkills.count
+            : LegalSkillLibrary.experts.count
         let queryText = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return HStack(spacing: 8) {
             Text(kind == .skill ? "技能规范" : "专家工作流")
@@ -275,6 +310,16 @@ struct LegalCatalogSection: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
+            if kind == .skill {
+                Button {
+                    editingCustomSkill = nil
+                    showCustomEditor = true
+                } label: {
+                    Label("新建技能", systemImage: "plus.circle.fill")
+                }
+                .buttonStyle(GhostButtonStyle())
+                .help("创建律师自己的私有技能：填写名称、摘要和工作规范，保存后即可在对话中调用")
+            }
         }
     }
 
@@ -316,7 +361,7 @@ private struct SkillLibraryCard: View {
                             .scaledFont(size: 14, weight: .semibold)
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
-                        Text(skill.id)
+                        Text(skill.category == "custom" ? "自定义 · 本地保存" : skill.id)
                             .scaledMono(8.5)
                             .foregroundStyle(Theme.muted)
                             .lineLimit(1)
@@ -484,9 +529,18 @@ struct LegalDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selection: LegalDetailSelection
     @State private var copied = false
+    @State private var confirmDeleteCustom = false
+    var onEditCustom: ((CustomSkill) -> Void)? = nil
+    var onDeleteCustom: ((CustomSkill) -> Void)? = nil
 
-    init(initial: LegalDetailSelection) {
+    init(
+        initial: LegalDetailSelection,
+        onEditCustom: ((CustomSkill) -> Void)? = nil,
+        onDeleteCustom: ((CustomSkill) -> Void)? = nil
+    ) {
         _selection = State(initialValue: initial)
+        self.onEditCustom = onEditCustom
+        self.onDeleteCustom = onDeleteCustom
     }
 
     var body: some View {
@@ -521,6 +575,17 @@ struct LegalDetailSheet: View {
         .padding(20)
         .frame(minWidth: 760, idealWidth: 820, minHeight: 620, idealHeight: 760)
         .background(Theme.bg)
+        .alert("删除自定义技能？", isPresented: $confirmDeleteCustom) {
+            Button("取消", role: .cancel) { }
+            Button("删除", role: .destructive) {
+                if case .skill(let skill) = selection,
+                   let custom = app.customSkills.first(where: { $0.id == skill.id }) {
+                    onDeleteCustom?(custom)
+                }
+            }
+        } message: {
+            Text("删除后无法恢复，已绑定该技能的历史任务也不会再注入该技能规范。")
+        }
     }
 
     private var header: some View {
@@ -556,6 +621,13 @@ struct LegalDetailSheet: View {
                 .keyboardShortcut(.cancelAction)
         }
     }
+
+    private static let localTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter
+    }()
 
     private var identifier: String {
         switch selection {
@@ -745,28 +817,61 @@ struct LegalDetailSheet: View {
     private var footer: some View {
         let source = selection.source
         return HStack(spacing: 8) {
-            Button {
-                if let url = URL(string: source.url) { NSWorkspace.shared.open(url) }
-            } label: {
+            if case .skill(let skill) = selection, skill.category == "custom",
+               let custom = app.customSkills.first(where: { $0.id == skill.id }) {
                 HStack(spacing: 7) {
-                    Image(systemName: "shippingbox.fill")
-                        .scaledFont(size: 10, weight: .semibold)
+                    Image(systemName: "person.crop.circle.badge.checkmark")
+                        .scaledFont(size: 11, weight: .semibold)
                         .foregroundStyle(selection.tint)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("来源：\(source.name)")
+                        Text("我的自定义技能")
                             .scaledFont(size: 10, weight: .medium)
                             .foregroundStyle(Theme.secondary)
-                        Text("\(source.license) · 上游 \(String(source.commit.prefix(7))) · 规范正文已内置")
+                        Text("本地保存 · 仅本机可见 · 更新于 \(Self.localTimeFormatter.string(from: custom.updatedAt))")
                             .scaledMono(8.5)
                             .foregroundStyle(Theme.muted)
                     }
-                    Image(systemName: "arrow.up.right")
-                        .scaledFont(size: 8.5, weight: .semibold)
-                        .foregroundStyle(Theme.muted)
                 }
+                if let onEditCustom {
+                    Button {
+                        onEditCustom(custom)
+                    } label: {
+                        Label("编辑", systemImage: "square.and.pencil")
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                }
+                if let onDeleteCustom {
+                    Button(role: .destructive) {
+                        confirmDeleteCustom = true
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                }
+            } else {
+                Button {
+                    if let url = URL(string: source.url) { NSWorkspace.shared.open(url) }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "shippingbox.fill")
+                            .scaledFont(size: 10, weight: .semibold)
+                            .foregroundStyle(selection.tint)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("来源：\(source.name)")
+                                .scaledFont(size: 10, weight: .medium)
+                                .foregroundStyle(Theme.secondary)
+                            Text("\(source.license) · 上游 \(String(source.commit.prefix(7))) · 规范正文已内置")
+                                .scaledMono(8.5)
+                                .foregroundStyle(Theme.muted)
+                        }
+                        Image(systemName: "arrow.up.right")
+                            .scaledFont(size: 8.5, weight: .semibold)
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("来源：github.com/\(source.name)（点击打开源仓库）")
             }
-            .buttonStyle(.plain)
-            .help("来源：github.com/\(source.name)（点击打开源仓库）")
             Spacer()
             Button {
                 NSPasteboard.general.clearContents()
@@ -784,7 +889,11 @@ struct LegalDetailSheet: View {
             Button {
                 switch selection {
                 case .skill(let skill):
-                    app.useLegalSkill(kind: "skill", id: skill.id, name: skill.name)
+                    app.useLegalSkill(
+                        kind: skill.category == "custom" ? "custom" : "skill",
+                        id: skill.id,
+                        name: skill.name
+                    )
                 case .expert(let expert):
                     app.useLegalSkill(kind: "expert", id: expert.id, name: expert.name)
                 }

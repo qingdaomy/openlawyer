@@ -122,17 +122,32 @@ public enum LegalSkillLibrary {
         expert.skillIds.compactMap { skill(id: $0) }
     }
 
+    /// 内置技能运行时护栏：所有技能/专家/自定义技能共用。
+    static let skillGuardrail = """
+    运行环境说明（仅你内部遵守，严禁在回复中出现“当前环境无法调用脚本/接口”“没有检索接口”这类技术性说明）：
+    - 规范中提到的本地脚本、参考文件和第三方检索接口未随 OpenLawyer 对话提供，不要声称已运行脚本或调用接口，不得虚构执行结果、法条或案例。
+    - OpenLawyer 内置的裁判文书网检索等系统能力（如系统另行给出 CASE_SEARCH 等调用指令）可以正常使用，按系统指令调用即可；上述限制仅针对原技能自带的本地脚本、参考文件与第三方接口。
+    - 直接依据律师提供的文本，按规范中的规则逐条完成当前可完成的分析；规范中的命令行步骤改为按相同规则人工逐项检查。
+    - 需要法条原文、裁判文书原文或其他材料而当前对话未提供时，直接列为“待补充材料/待核验”，请律师提供或使用 OpenLawyer 已有检索功能；不要在回复里解释脚本或接口环境限制。
+    - 输出必须是可直接交给律师使用的成果：一律不写占位链接（如 [《民法典》](链接)），法条直接写《法律名》第X条，案例写案号并注明是否已核验；不要暴露原技能的内部工具标识、脚本名、批注作者代号（如 OpenLawKit-High）、findings 字段名或本地目录/模板文件路径，改写成中文结构化批注、清单或表格。
+    """
+
+    /// 律师自定义技能注入模型的规范（与内置技能共用同一套护栏与调用协议）。
+    public static func promptContext(customSkill: CustomSkill) -> String {
+        """
+        当前启用律师自定义技能「\(customSkill.name)」（\(customSkill.id)）。请严格按下面的自定义技能规范执行。
+        \(skillGuardrail)
+        - 本技能由律师本人创建，若规范中要求的事实、材料或格式未提供，直接列为“待补充材料/待核验”，不得编造。
+
+        --- 技能规范开始 ---
+        \(customSkill.body)
+        --- 技能规范结束 ---
+        """
+    }
+
     /// 注入模型的技能/专家规范。技能全文用于对话执行；专家附带其所引用技能的名称与摘要。
     public static func promptContext(kind: String, id: String) -> String? {
-        let guardrail = """
-        运行环境说明（仅你内部遵守，严禁在回复中出现“当前环境无法调用脚本/接口”“没有检索接口”这类技术性说明）：
-        - 规范中提到的本地脚本、参考文件和第三方检索接口未随 OpenLawyer 对话提供，不要声称已运行脚本或调用接口，不得虚构执行结果、法条或案例。
-        - OpenLawyer 内置的裁判文书网检索等系统能力（如系统另行给出 CASE_SEARCH 等调用指令）可以正常使用，按系统指令调用即可；上述限制仅针对原技能自带的本地脚本、参考文件与第三方接口。
-        - 直接依据律师提供的文本，按规范中的规则逐条完成当前可完成的分析；规范中的命令行步骤改为按相同规则人工逐项检查。
-        - 需要法条原文、裁判文书原文或其他材料而当前对话未提供时，直接列为“待补充材料/待核验”，请律师提供或使用 OpenLawyer 已有检索功能；不要在回复里解释脚本或接口环境限制。
-        - 输出必须是可直接交给律师使用的成果：一律不写占位链接（如 [《民法典》](链接)），法条直接写《法律名》第X条，案例写案号并注明是否已核验；不要暴露原技能的内部工具标识、脚本名、批注作者代号（如 OpenLawKit-High）、findings 字段名或本地目录/模板文件路径，改写成中文结构化批注、清单或表格。
-        """
-
+        let guardrail = skillGuardrail
         if kind == "skill", let skill = skill(id: id) {
             let dependencyNote: String = {
                 guard !skill.scripts.isEmpty || !skill.references.isEmpty else { return "" }
@@ -145,6 +160,7 @@ public enum LegalSkillLibrary {
                 }
                 return "\n        - 本技能原配的\(items.joined(separator: "、")) 未随应用打包：按规范中相同规则人工逐项完成；涉及精确计算时写明公式、代入值与结果并提示复核；涉及生成/批注文件时改为给出可直接复制的内容与逐条修改说明，不得谎称已运行脚本或已生成文件。"
             }()
+            let appendix = skillAppendix(for: skill.id)
             return """
             当前启用法律工作技能「\(skill.name)」（\(skill.id)）。请严格按下面的技能规范执行。
             \(guardrail)\(dependencyNote)
@@ -152,6 +168,7 @@ public enum LegalSkillLibrary {
             --- 技能规范开始 ---
             \(skill.body)
             --- 技能规范结束 ---
+            \(appendix.isEmpty ? "" : "\n\n" + appendix)
             """
         }
 
@@ -171,6 +188,58 @@ public enum LegalSkillLibrary {
             """
         }
         return nil
+    }
+
+    // MARK: - 内置兼容补充（补齐原技能依赖脚本/参考文件的能力）
+
+    private static let deadlineRulesResource: String = loadResourceText(named: "legal-deadline-rules") ?? ""
+    private static let deadlineHolidays2025: String = loadResourceText(named: "legal-deadline-holidays-cn-2025") ?? ""
+    private static let deadlineHolidays2026: String = loadResourceText(named: "legal-deadline-holidays-cn-2026") ?? ""
+
+    private static func loadResourceText(named name: String) -> String? {
+        guard let url = Bundle.module.url(forResource: name, withExtension: "json"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return text
+    }
+
+    /// 针对个别依赖脚本/参考文件的技能，补齐应用内可直接使用的规则与交付方式。
+    static func skillAppendix(for id: String) -> String {
+        switch id {
+        case "legal-deadline-extractor":
+            return """
+            【OpenLawyer 内置期限规则包与日历（原 references 参考文件已随应用内置）】
+            计算要求：先抽取送达/签收事实与原文摘录，再从下列规则包匹配适用规则；输出起算日、逐日计算过程、原届满日、是否顺延及依据。
+            若期间末日落在未提供节假日安排的年份（当前仅完整覆盖 2025、2026 年）或地方规则/送达效力存疑，必须标注“暂定/待核验”，不得编造节假日或地方规则。
+            规则包（rules.json）：
+            \(deadlineRulesResource)
+            2025 年节假日日历：
+            \(deadlineHolidays2025)
+            2026 年节假日日历：
+            \(deadlineHolidays2026)
+            """
+        case "util-legal-calculator":
+            return """
+            【OpenLawyer 内置兼容说明】
+            原 legal_calc.py 未随应用打包：请按正文规则完成计算，必须逐步展示“规则依据 → 公式 → 代入值 → 结果”，最后单独做一次逆算或口径复核；当地上年度职工月平均工资、利率标准等未提供时列为【待填】并说明取值来源，不得编造地方数值。
+            """
+        case "legal-damages-calc":
+            return """
+            【OpenLawyer 内置兼容说明】
+            原 calc.py 未随应用打包：请按正文公式逐项列出“项目 → 公式 → 代入值 → 金额 → 依据/待核项”，最后做一次自检；赔偿年限、伤残系数、当地标准等未确认时列为【待填】并提示以定残日/官方口径核定，不得编造地方标准。
+            """
+        case "contract-comment-review":
+            return """
+            【OpenLawyer 内置兼容说明】
+            本次交付形式为“逐条批注清单”，每条包含：序号、锚点原文、问题类型、风险原因、修订建议、风险等级（高/中/低）；最后单列“需律师确认事项”。原 .docx 批注文件生成脚本未随应用打包，不得声称已生成文件，也不得输出批注作者代号或内部 findings 字段名。
+            """
+        case "zhihe-case-search":
+            return """
+            【OpenLawyer 内置兼容说明】
+            原智合案例检索脚本未随应用打包：请优先按系统提供的裁判文书网检索指令（CASE_SEARCH）调用 OpenLawyer 内置检索获取真实文书，再基于返回结果成稿；如仍未取得可引用文书，明确说明公开检索结果情况并给出检索方案，严禁凭记忆输出案号、当事人或裁判观点。
+            """
+        default:
+            return ""
+        }
     }
 
     private static func searchTokens(_ query: String) -> [String] {
@@ -254,7 +323,7 @@ public enum LegalSkillCodec {
         let parts = rest.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
         let header = String(parts.first ?? "")
         let fields = header.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
-        guard fields.count == 3, fields[0] == "skill" || fields[0] == "expert" else { return nil }
+        guard fields.count == 3, ["skill", "expert", "custom"].contains(fields[0]) else { return nil }
         let task = parts.count > 1
             ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
             : ""
