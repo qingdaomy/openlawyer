@@ -216,6 +216,10 @@ public final class Store {
             payload TEXT NOT NULL,
             updated_at REAL NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS favorite_skills (
+            skill_id TEXT PRIMARY KEY,
+            created_at REAL NOT NULL
+        );
         """)
 
         // 轻量迁移：为已有数据库补列，重复执行时忽略错误
@@ -1008,6 +1012,33 @@ public final class Store {
 
     public func deleteCustomSkill(id: String) throws {
         try db.run("DELETE FROM custom_skills WHERE id = ?", [id])
+        try db.run("DELETE FROM favorite_skills WHERE skill_id = ?", [id])
+    }
+
+    // MARK: - 常用技能收藏
+
+    public func favoriteSkillIDs() throws -> [String] {
+        try db.query("SELECT skill_id FROM favorite_skills ORDER BY created_at DESC") { row in
+            row.string(0)
+        }
+    }
+
+    public func setFavoriteSkill(id: String, favorite: Bool) throws {
+        if favorite {
+            try db.run("INSERT OR REPLACE INTO favorite_skills (skill_id, created_at) VALUES (?, ?)",
+                       [id, Date().timeIntervalSince1970])
+        } else {
+            try db.run("DELETE FROM favorite_skills WHERE skill_id = ?", [id])
+        }
+    }
+
+    /// 切换收藏状态，返回切换后是否为常用。
+    @discardableResult
+    public func toggleFavoriteSkill(id: String) throws -> Bool {
+        let existing = try db.query("SELECT 1 FROM favorite_skills WHERE skill_id = ?", [id]) { _ in true }
+        let nowFavorite = existing.isEmpty
+        try setFavoriteSkill(id: id, favorite: nowFavorite)
+        return nowFavorite
     }
 
     // MARK: - Archived chat tasks

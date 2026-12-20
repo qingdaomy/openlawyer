@@ -17,9 +17,11 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>0.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
@@ -27,10 +29,6 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>扫描纸质文档并拍照生成 PDF，以及扫描桌面端二维码连接 Mac。</string>
-	<key>UIFileSharingEnabled</key>
-	<true/>
-	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>连接你本机的 OpenLawyer Hub，数据不经过第三方服务器。</string>
 	<key>NSMicrophoneUsageDescription</key>
@@ -41,6 +39,8 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>UIFileSharingEnabled</key>
+	<true/>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

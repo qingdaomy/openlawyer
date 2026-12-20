@@ -3,7 +3,7 @@ import Foundation
 /// 软件「关于」信息集中配置，Mac / iOS 共用；后续补充介绍只需修改这里（Android 同步修改 AboutInfo.kt）。
 public enum OpenLawyerAbout {
     public static let appName = "OpenLawyer"
-    public static let version = "0.1.0"
+    public static let version = "0.2.0"
     public static let licenseName = "Apache License 2.0"
     public static let authors = "Ross.Wang & Orik.Wang"
     public static let location = "Tsingdao, China"

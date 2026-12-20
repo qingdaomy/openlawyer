@@ -207,8 +207,9 @@ public enum LegalSkillLibrary {
         switch id {
         case "legal-deadline-extractor":
             return """
+            \(NativeLegalTools.marker)
             【OpenLawyer 内置期限规则包与日历（原 references 参考文件已随应用内置）】
-            计算要求：先抽取送达/签收事实与原文摘录，再从下列规则包匹配适用规则；输出起算日、逐日计算过程、原届满日、是否顺延及依据。
+            计算要求：先抽取送达/签收事实与原文摘录，必须使用原生计算引擎（LEGAL_TOOL 指令，tool="deadline"）计算期间与顺延，再输出起算日、原届满日、是否顺延及依据。
             若期间末日落在未提供节假日安排的年份（当前仅完整覆盖 2025、2026 年）或地方规则/送达效力存疑，必须标注“暂定/待核验”，不得编造节假日或地方规则。
             规则包（rules.json）：
             \(deadlineRulesResource)
@@ -219,13 +220,15 @@ public enum LegalSkillLibrary {
             """
         case "util-legal-calculator":
             return """
+            \(NativeLegalTools.marker)
             【OpenLawyer 内置兼容说明】
-            原 legal_calc.py 未随应用打包：请按正文规则完成计算，必须逐步展示“规则依据 → 公式 → 代入值 → 结果”，最后单独做一次逆算或口径复核；当地上年度职工月平均工资、利率标准等未提供时列为【待填】并说明取值来源，不得编造地方数值。
+            原 legal_calc.py 已由 OpenLawyer 原生计算引擎替代：凡涉及经济补偿金/违法解除赔偿金（tool="severance"）、期限（tool="deadline"）、单利/逾期利息（tool="interest"）、人身损害试算（tool="injury_damages"）、财产案件受理费（tool="litigation_fee"），必须先输出 LEGAL_TOOL 指令调用引擎，再严格依据返回结果逐步展示“规则依据 → 公式 → 代入值 → 结果”；当地上年度职工月平均工资、利率标准等未提供时列为【待填】并说明取值来源，不得编造地方数值。
             """
         case "legal-damages-calc":
             return """
+            \(NativeLegalTools.marker)
             【OpenLawyer 内置兼容说明】
-            原 calc.py 未随应用打包：请按正文公式逐项列出“项目 → 公式 → 代入值 → 金额 → 依据/待核项”，最后做一次自检；赔偿年限、伤残系数、当地标准等未确认时列为【待填】并提示以定残日/官方口径核定，不得编造地方标准。
+            原 calc.py 已由 OpenLawyer 原生计算引擎替代：请优先输出 LEGAL_TOOL（tool="injury_damages"）获取确定性试算结果，再按“项目 → 公式 → 代入值 → 金额 → 依据/待核项”呈现；赔偿年限、伤残系数、当地标准等未确认时列为【待填】并提示以定残日/官方口径核定，不得编造地方标准。
             """
         case "contract-comment-review":
             return """

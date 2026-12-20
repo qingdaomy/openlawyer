@@ -12,6 +12,10 @@ struct CustomSkillEditor: View {
     @State private var summary: String = ""
     @State private var bodyText: String = ""
     @State private var loaded = false
+    @State private var aiIdea: String = ""
+    @State private var aiGenerating = false
+    @State private var aiError: String?
+    @State private var aiFilledHint: String?
 
     private var isEditing: Bool { existing != nil }
 
@@ -26,6 +30,7 @@ struct CustomSkillEditor: View {
             Divider().overlay(Theme.border)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    aiAssistCard
                     field(
                         title: "技能名称",
                         hint: "必填，例如：交通事故人伤索赔清单、民间借贷利息复核"
@@ -114,6 +119,140 @@ struct CustomSkillEditor: View {
                 name = existing.name
                 summary = existing.summary
                 bodyText = existing.body
+            }
+        }
+    }
+
+    // MARK: AI 协助生成
+
+    private var aiAssistCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                Image(systemName: "sparkles")
+                    .scaledFont(size: 12, weight: .semibold)
+                    .foregroundStyle(Theme.purple)
+                Text("AI 协助生成技能规范")
+                    .scaledFont(size: 12.5, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                Text("用大白话描述你的办案方法，AI 整理成可执行规范，再由你修改确认")
+                    .scaledFont(size: 10)
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                Spacer()
+            }
+
+            ZStack(alignment: .topLeading) {
+                if aiIdea.isEmpty {
+                    Text("例如：我常做民间借贷案件，想有一个技能帮我在接案前检查借条、利率是否超 LPR 四倍、有没有砍头息和复利，并输出一份风险清单…")
+                        .scaledFont(size: 11.5)
+                        .foregroundStyle(Theme.muted.opacity(0.7))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: $aiIdea)
+                    .scaledFont(size: 12)
+                    .foregroundStyle(Theme.text)
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .frame(minHeight: 66, maxHeight: 96)
+            }
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.panel))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.border, lineWidth: 1))
+
+            HStack(spacing: 9) {
+                Button {
+                    generateWithAI()
+                } label: {
+                    HStack(spacing: 6) {
+                        if aiGenerating {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "wand.and.stars")
+                        }
+                        Text(aiGenerating ? "AI 正在整理规范…" : (isEditing ? "AI 帮我完善当前技能" : "AI 帮我生成技能"))
+                    }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(aiGenerating || !canUseAIAssist)
+                .help("调用已配置的大模型，根据你的描述生成名称、摘要与完整技能规范；生成后仍可自行编辑")
+
+                if let aiError {
+                    Text(aiError)
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.red)
+                        .lineLimit(2)
+                } else if let aiFilledHint {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .scaledFont(size: 10)
+                            .foregroundStyle(Theme.green)
+                        Text(aiFilledHint)
+                            .scaledFont(size: 10)
+                            .foregroundStyle(Theme.secondary)
+                    }
+                } else {
+                    Text(aiIdea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                         ? "填写上面的想法后可让 AI 生成；也可以直接手动填写下方内容"
+                         : "AI 会结合已填写的内容生成，请生成后检查并修改")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer()
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Theme.purple.opacity(0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Theme.purple.opacity(0.22), lineWidth: 1)
+        )
+    }
+
+    private var canUseAIAssist: Bool {
+        let idea = aiIdea.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !idea.isEmpty { return true }
+        if let existing, !existing.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        if !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        return false
+    }
+
+    private func generateWithAI() {
+        guard !aiGenerating else { return }
+        aiError = nil
+        aiFilledHint = nil
+        aiGenerating = true
+        var draftContext: CustomSkill? = existing
+        let currentName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentBody = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !currentName.isEmpty || !currentBody.isEmpty {
+            draftContext = CustomSkill(
+                id: existing?.id ?? "custom-draft",
+                name: currentName,
+                summary: summary.trimmingCharacters(in: .whitespacesAndNewlines),
+                body: currentBody,
+                createdAt: existing?.createdAt ?? Date(),
+                updatedAt: Date()
+            )
+        }
+        let idea = aiIdea
+        Task { @MainActor in
+            let draft = await app.generateCustomSkillDraft(rough: idea, existing: draftContext)
+            aiGenerating = false
+            if let draft {
+                name = draft.name
+                summary = draft.summary
+                bodyText = draft.body
+                aiFilledHint = "已由 AI 生成名称、摘要与规范，请检查修改后保存"
+            } else {
+                let configured = ((try? app.store.loadSettings()) ?? app.settings).isModelConfigured
+                aiError = configured
+                    ? "AI 生成失败或返回格式异常，请重试，或直接手动填写下方内容"
+                    : "尚未配置模型 API Key，请先到 设置 → 模型 填写后再使用 AI 协助"
             }
         }
     }

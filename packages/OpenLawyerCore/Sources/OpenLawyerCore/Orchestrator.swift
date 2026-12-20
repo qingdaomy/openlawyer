@@ -210,20 +210,29 @@ public final class Orchestrator {
         temperature: Double
     ) async throws -> CaseSearchRun {
         let maxSearches = 3
+        let maxNativeToolRounds = 3
         var totalSearches = 0
+        var nativeToolRounds = 0
         var autoFallbackBudget = 4
         var used = false
         var items: [CaseSearchItem] = []
         var seen = Set<String>()
         var queries: [String] = []
         var contextNotes: [String] = []
+        let nativeToolsEnabled = system.contains(NativeLegalTools.marker)
         defer { caseSearchProgressHandler?(nil) }
 
         while true {
             let allowTool = totalSearches < maxSearches
-            let systemText = allowTool
+            let allowNative = nativeToolsEnabled && nativeToolRounds < maxNativeToolRounds
+            var systemText = allowTool
                 ? system + "\n\n" + CaseSearchTool.instruction
                 : system + "\n\n已获得本轮裁判文书网检索结果。请直接基于检索结果回答律师最初的问题，不要再输出 CASE_SEARCH。"
+            if allowNative {
+                systemText += "\n\n" + NativeLegalTools.instruction
+            } else if nativeToolsEnabled {
+                systemText += "\n\n已获得原生计算引擎结果，请直接基于计算结果回答，不要再输出 LEGAL_TOOL。"
+            }
             let userText = ([user] + contextNotes).joined(separator: "\n\n")
             let raw = try await llm.complete(
                 settings: settings,
@@ -233,6 +242,26 @@ public final class Orchestrator {
                 mimeType: mimeType,
                 temperature: temperature
             )
+            if allowNative {
+                let nativeParsed = NativeLegalTools.parseAll(from: raw)
+                if !nativeParsed.requests.isEmpty {
+                    nativeToolRounds += 1
+                    var blocks: [String] = []
+                    for request in nativeParsed.requests.prefix(3) {
+                        blocks.append(NativeLegalTools.run(request))
+                    }
+                    if !nativeParsed.remainder.isEmpty {
+                        blocks.insert("初步说明（仅供参考，需结合计算结果修正）：\n\(nativeParsed.remainder)", at: 0)
+                    }
+                    contextNotes.append("""
+                    【原生计算引擎已执行】
+                    \(blocks.joined(separator: "\n\n"))
+
+                    请严格依据上述计算结果向律师成稿，不得改动计算数值或编造未提供的标准；如需补充计算可继续输出 LEGAL_TOOL，否则直接回答。
+                    """)
+                    continue
+                }
+            }
             guard allowTool, let directives = CaseSearchTool.parseAll(from: raw), !directives.requests.isEmpty else {
                 if allowTool, raw.uppercased().contains("CASE_SEARCH") {
                     return CaseSearchRun(
@@ -242,7 +271,10 @@ public final class Orchestrator {
                         queries: queries
                     )
                 }
-                let finalText = allowTool ? raw : CaseSearchTool.stripDirectives(from: raw)
+                var finalText = allowTool ? raw : CaseSearchTool.stripDirectives(from: raw)
+                if finalText.contains(NativeLegalTools.directivePrefix) {
+                    finalText = NativeLegalTools.parseAll(from: finalText).remainder
+                }
                 return CaseSearchRun(
                     text: finalText.isEmpty ? raw : finalText,
                     used: used,

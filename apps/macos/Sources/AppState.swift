@@ -80,6 +80,7 @@ final class AppState: ObservableObject {
     @Published var archivedTaskKeys: Set<String> = []
     @Published var assistants: [Assistant] = []
     @Published var customSkills: [CustomSkill] = []
+    @Published var favoriteSkillIDs: Set<String> = []
     @Published var contacts: [Contact] = []
     @Published var documents: [KnowledgeDocument] = []
     @Published var contractTemplates: [ContractTemplate] = []
@@ -796,6 +797,7 @@ final class AppState: ObservableObject {
     func reload() {
         assistants = (try? store.assistants()) ?? []
         customSkills = (try? store.customSkills()) ?? []
+        favoriteSkillIDs = Set((try? store.favoriteSkillIDs()) ?? [])
         contacts = (try? store.contacts()) ?? []
         documents = (try? store.documents()) ?? []
         recipes = (try? store.recipes()) ?? []
@@ -1695,6 +1697,12 @@ final class AppState: ObservableObject {
 
     // MARK: - 律师自定义技能
 
+    /// 大模型协助生成/完善自定义技能规范。
+    func generateCustomSkillDraft(rough: String, existing: CustomSkill?) async -> CustomSkillDraft? {
+        let snapshot = (try? store.loadSettings()) ?? settings
+        return await CustomSkillDraftGenerator.generate(settings: snapshot, rough: rough, existing: existing)
+    }
+
     @discardableResult
     func saveCustomSkill(_ skill: CustomSkill) -> Bool {
         let name = skill.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1719,9 +1727,28 @@ final class AppState: ObservableObject {
         }
     }
 
+    func isFavoriteSkill(_ id: String) -> Bool {
+        favoriteSkillIDs.contains(id)
+    }
+
+    func toggleFavoriteSkill(_ id: String) {
+        do {
+            let nowFavorite = try store.toggleFavoriteSkill(id: id)
+            if nowFavorite {
+                favoriteSkillIDs.insert(id)
+            } else {
+                favoriteSkillIDs.remove(id)
+            }
+            showToast(nowFavorite ? "已收藏为常用技能" : "已取消常用")
+        } catch {
+            showToast("收藏操作失败：\(error.localizedDescription)")
+        }
+    }
+
     func deleteCustomSkill(_ id: String) {
         try? store.deleteCustomSkill(id: id)
         customSkills = (try? store.customSkills()) ?? customSkills.filter { $0.id != id }
+        favoriteSkillIDs.remove(id)
         // 清理历史任务中对该技能的绑定，避免下次追问引用已删除技能
         taskSkillBindings = taskSkillBindings.filter { !$0.value.hasPrefix("custom:\(id):") }
         persistTaskSkillBindings()

@@ -117,8 +117,10 @@ struct LegalCatalogSection: View {
         switch kind {
         case .skill:
             let customCount = app.customSkills.count
+            let favoriteCount = favoriteSkillCount
             return [
                 ("", "全部", LegalSkillLibrary.skills.count + customCount),
+                ("favorite", "常用", favoriteCount),
                 ("custom", "我的技能", customCount),
                 ("core", "底座技能", LegalSkillLibrary.skills(category: "core").count),
                 ("litigation", "诉讼技能", LegalSkillLibrary.skills(category: "litigation").count),
@@ -133,20 +135,32 @@ struct LegalCatalogSection: View {
         }
     }
 
+    private var favoriteSkillCount: Int {
+        let allIDs = Set(LegalSkillLibrary.skills.map(\.id) + app.customSkills.map(\.id))
+        return app.favoriteSkillIDs.intersection(allIDs).count
+    }
+
     private var filteredSkills: [LegalSkill] {
         let tokens = query.lowercased()
             .split(whereSeparator: { $0.isWhitespace || $0 == "，" || $0 == "," || $0 == "、" })
             .map(String.init)
             .filter { !$0.isEmpty }
-        let customPool = app.customSkills.map(\.domain).filter { skill in
-            (category.isEmpty || category == "custom")
-        }
-        let customFiltered = customPool.filter { skill in
+        func matchesQuery(_ skill: LegalSkill) -> Bool {
             tokens.allSatisfy { skill.searchText.contains($0) }
         }
-        if category == "custom" { return customFiltered }
+        let allSkills = app.customSkills.map(\.domain) + LegalSkillLibrary.skills
+        if category == "favorite" {
+            // 常用列表按收藏时间从新到旧展示
+            let orderedIDs = (try? app.store.favoriteSkillIDs()) ?? Array(app.favoriteSkillIDs)
+            let byID = Dictionary(uniqueKeysWithValues: allSkills.map { ($0.id, $0) })
+            return orderedIDs.compactMap { byID[$0] }.filter(matchesQuery)
+        }
+        if category == "custom" {
+            return app.customSkills.map(\.domain).filter(matchesQuery)
+        }
+        let customPool = category.isEmpty ? app.customSkills.map(\.domain).filter(matchesQuery) : []
         let catalog = LegalSkillLibrary.searchSkills(query, category: category.isEmpty ? nil : category)
-        return category.isEmpty ? customFiltered + catalog : catalog
+        return category.isEmpty ? customPool + catalog : catalog
     }
 
     private var filteredExperts: [LegalExpert] {
@@ -324,12 +338,25 @@ struct LegalCatalogSection: View {
     }
 
     private var emptyResult: some View {
-        EmptyHint(
-            symbol: "magnifyingglass",
-            title: "没有匹配的\(kind == .skill ? "技能" : "专家")",
-            detail: "换一个关键词，或切换到其他分类看看"
-        )
-        .panel(padding: 16)
+        Group {
+            if kind == .skill && category == "favorite" {
+                EmptyHint(
+                    symbol: "star",
+                    title: query.isEmpty ? "还没有常用技能" : "常用技能中没有匹配项",
+                    detail: query.isEmpty
+                        ? "打开任意技能详情，点击「收藏为常用」，即可在这里快速找到并使用"
+                        : "换一个关键词，或在「全部」里收藏更多常用技能"
+                )
+                .panel(padding: 16)
+            } else {
+                EmptyHint(
+                    symbol: "magnifyingglass",
+                    title: "没有匹配的\(kind == .skill ? "技能" : "专家")",
+                    detail: "换一个关键词，或切换到其他分类看看"
+                )
+                .panel(padding: 16)
+            }
+        }
     }
 
 }
@@ -616,6 +643,17 @@ struct LegalDetailSheet: View {
                     .foregroundStyle(Theme.muted)
             }
             Spacer()
+            if case .skill(let skill) = selection {
+                let favorite = app.isFavoriteSkill(skill.id)
+                Button {
+                    app.toggleFavoriteSkill(skill.id)
+                } label: {
+                    Label(favorite ? "已收藏常用" : "收藏为常用", systemImage: favorite ? "star.fill" : "star")
+                }
+                .buttonStyle(GhostButtonStyle())
+                .foregroundStyle(favorite ? Theme.amber : Theme.secondary)
+                .help(favorite ? "点击取消常用收藏" : "收藏后可在技能库「常用」列表中快速打开")
+            }
             Button("关闭") { dismiss() }
                 .buttonStyle(GhostButtonStyle())
                 .keyboardShortcut(.cancelAction)
