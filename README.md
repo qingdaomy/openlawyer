@@ -5,6 +5,7 @@
 > 当前版本：**v0.2.0**（macOS / iOS / Android 三端原生，Hub 同步）
 > 开源协议：Apache License 2.0 · 作者：Ross.Wang & Orik.Wang · Tsingdao, China
 > Git 仓库：https://github.com/qingdaomy/openlawyer
+> 开发说明：本项目由 **DeepSeek 大模型参与开发**（架构设计、核心代码编写、技能测试与文档整理均由律师与 DeepSeek 大模型协作完成）。
 
 ---
 
@@ -174,7 +175,12 @@ node --test tools/publisher/wenshu-query.test.mjs
 
 点击「测试连接」验证。三项配置未填写时不会发起模型请求，也不会编造法律内容。
 
-## 七、设计原则
+## 七、开发说明
+
+- 本项目由 **DeepSeek 大模型参与开发**：在律师的产品设计、业务规则与审核判断主导下，由 DeepSeek 大模型协助完成架构梳理、Swift/Kotlin/TypeScript 代码编写、技能规范整理与真实模型测试、测试用例补充及文档撰写。
+- 项目中的法律技能规范、计算规则与交付内容均强调「律师复核」与「不得编造」；AI 是开发与办案辅助工具，不替代律师的独立判断与执业责任。
+
+## 八、设计原则
 
 1. **本地优先**：客户、文书、任务、脑图与自定义技能默认不出本机。
 2. **先审批后执行**：发送、发布、交付、删除永远需要人工确认。
