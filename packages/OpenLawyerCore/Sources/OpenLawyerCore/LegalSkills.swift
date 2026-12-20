@@ -132,9 +132,20 @@ public enum LegalSkillLibrary {
         """
 
         if kind == "skill", let skill = skill(id: id) {
+            let dependencyNote: String = {
+                guard !skill.scripts.isEmpty || !skill.references.isEmpty else { return "" }
+                var items: [String] = []
+                if !skill.scripts.isEmpty {
+                    items.append("脚本 \(skill.scripts.joined(separator: "、"))")
+                }
+                if !skill.references.isEmpty {
+                    items.append("参考文件 \(skill.references.joined(separator: "、"))")
+                }
+                return "\n        - 本技能原配的\(items.joined(separator: "、")) 未随应用打包：按规范中相同规则人工逐项完成；涉及精确计算时写明公式、代入值与结果并提示复核；涉及生成/批注文件时改为给出可直接复制的内容与逐条修改说明，不得谎称已运行脚本或已生成文件。"
+            }()
             return """
             当前启用法律工作技能「\(skill.name)」（\(skill.id)）。请严格按下面的技能规范执行。
-            \(guardrail)
+            \(guardrail)\(dependencyNote)
 
             --- 技能规范开始 ---
             \(skill.body)
