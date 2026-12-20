@@ -11,5 +11,4 @@ public enum OpenLawyerAbout {
     public static let licenseURLString = "https://github.com/qingdaomy/openlawyer/blob/main/LICENSE"
     public static let introTitle = "本地优先的律师 AI 工作台"
     public static let intro = "以客户、事项、日历与交付物为主线，AI 助理作为统一执行层；模型配置、敏感数据与工作文件都留在律师自己掌控的本机。"
-    public static let footerNote = "更多介绍后续补充"
 }

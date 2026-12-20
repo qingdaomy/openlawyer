@@ -33,7 +33,6 @@ object AboutInfo {
     const val licenseURL = "https://github.com/qingdaomy/openlawyer/blob/main/LICENSE"
     const val introTitle = "本地优先的律师 AI 工作台"
     const val intro = "以客户、事项、日历与交付物为主线，AI 助理作为统一执行层；模型配置、敏感数据与工作文件都留在律师自己掌控的本机。"
-    const val footerNote = "更多介绍后续补充"
 }
 
 @Composable
@@ -126,11 +125,7 @@ fun AboutScreen(state: AndroidState) {
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             )
 
-            Text(
-                AboutInfo.footerNote,
-                color = MTheme.muted, fontSize = 10.sp,
-                modifier = Modifier.padding(top = 20.dp, bottom = 34.dp)
-            )
+            Spacer(Modifier.height(34.dp))
         }
     }
 }

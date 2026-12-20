@@ -100,11 +100,7 @@ struct AboutOpenLawyerSheet: View {
                     }
                     .padding(.top, 14)
 
-                    Text(OpenLawyerAbout.footerNote)
-                        .scaledFont(size: 10)
-                        .foregroundStyle(Theme.muted)
-                        .padding(.top, 20)
-                        .padding(.bottom, 22)
+                    Spacer(minLength: 22)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 44)

@@ -90,11 +90,7 @@ struct MobileAboutView: View {
                 .buttonStyle(.plain)
                 .padding(.top, 16)
 
-                Text(OpenLawyerAbout.footerNote)
-                    .scaledFont(size: 10)
-                    .foregroundStyle(MTheme.muted)
-                    .padding(.top, 20)
-                    .padding(.bottom, 34)
+                Spacer(minLength: 34)
             }
             .frame(maxWidth: .infinity)
         }
