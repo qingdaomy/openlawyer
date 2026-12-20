@@ -1316,8 +1316,97 @@ final class AppState: ObservableObject {
                 break
             }
         }
-        analyzeCasesWithDocument(query: query, items: items, focus: text)
+        let taskId = ChatTaskResolver.resolvedTaskId(for: target, in: list)
+        // 快捷追问留在当前线程和当前任务里，不再跳转到小文线程另开任务丢失前面上下文。
+        continueCaseAnalysis(
+            query: query,
+            items: items,
+            focus: text,
+            thread: thread,
+            taskId: taskId
+        )
         return true
+    }
+
+    /// 在当前对话/任务内继续分析案例（快捷回复“分析这些案例”等），保留前面消息与案例列表。
+    func continueCaseAnalysis(
+        query: String,
+        items: [CaseSearchItem],
+        focus: String? = nil,
+        thread: String,
+        taskId: String
+    ) {
+        guard !items.isEmpty else { return }
+        let document = assistants.first { $0.roleKey == "document" }
+        chatTaskSelection[thread] = taskId
+        selectedAssistantID = document?.id
+        unreadThreads.remove(thread)
+        let display = focus ?? (items.count == 1 ? "分析所选案例" : "分析所选案例（\(items.count) 篇）")
+        let userMessage = ChatMessage(
+            id: UUID().uuidString,
+            role: "user",
+            text: display,
+            threadId: thread,
+            taskId: taskId
+        )
+        messages.append(userMessage)
+        try? store.appendMessage(userMessage)
+        beginTask(taskId, thread: thread)
+
+        var prompt = CaseSearchPrompt.analysisPrompt(query: query, items: items)
+        if let focus, !focus.isEmpty {
+            prompt += "\n\n本次重点：请围绕「\(focus)」展开，但仍需遵守仅依据所给文书信息、不得编造的要求。"
+        }
+        let settingsSnapshot = (try? store.loadSettings()) ?? settings
+        Task { [weak self] in
+            guard let self else { return }
+            guard settingsSnapshot.isModelConfigured else {
+                await MainActor.run {
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "document",
+                        text: "模型未配置，请先在 设置 → 模型 填写接口地址、模型名称和 API Key。",
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: []
+                    ))
+                    self.endTask(taskId)
+                }
+                return
+            }
+            do {
+                let reply = try await LLMClient().complete(
+                    settings: settingsSnapshot,
+                    system: "你是小文，中国执业律师的文书与案例助理。你只能依据提供的裁判文书检索结果进行分析总结，标明案号、法院、裁判日期；摘要不足时明确标注需打开原文核对；不得编造未出现的案号、当事人、法条或裁判观点。请始终使用规范、美观的 Markdown 排版输出：使用 ## 一级标题、### 二级标题、表格（列：案号 | 法院 | 裁判日期 | 裁判观点/摘要 | 与检索目的的关联）、要点列表和 **加粗重点**；不要输出原文 URL 或长串链接；表格内容较长时保持单元格简洁。",
+                    user: prompt,
+                    temperature: 0.25
+                )
+                await MainActor.run {
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "document",
+                        text: reply,
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: ["提炼裁判规则", "排查不利判例", "再检索一次"]
+                    ))
+                    self.endTask(taskId)
+                    self.selectedAssistantID = document?.id
+                }
+            } catch {
+                await MainActor.run {
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "document",
+                        text: "案例二次分析失败：\(error.localizedDescription)",
+                        threadId: thread,
+                        taskId: taskId,
+                        quickReplies: ["重试一次", "先不用"]
+                    ))
+                    self.endTask(taskId)
+                }
+            }
+        }
     }
 
     func send(_ text: String, imageData: Data? = nil, taskId explicitTaskId: String? = nil) {
@@ -1373,7 +1462,13 @@ final class AppState: ObservableObject {
                 return explicit
             }
             if explicitNewTask { return nil }
-            return ChatTaskResolver.resolveTaskId(for: trimmed, in: activeMessages, assistants: assistants)
+            if let resolved = ChatTaskResolver.resolveTaskId(for: trimmed, in: activeMessages, assistants: assistants) {
+                return resolved
+            }
+            // 连续对话默认接着当前任务：只有点“新任务”（chatTaskSelection 置空）才开启新任务，
+            // 避免普通追问/新指令另起任务把上一轮回答和案例列表隐藏。
+            return ChatTaskResolver.activeTask(in: threadMessages)?.taskId
+                ?? chatTasks(for: thread, archived: false).first?.taskId
         }()
         let taskId = scopedTaskId ?? UUID().uuidString
         chatTaskSelection[thread] = taskId

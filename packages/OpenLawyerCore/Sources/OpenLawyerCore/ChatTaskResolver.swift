@@ -218,6 +218,19 @@ public enum ChatTaskResolver {
         return false
     }
 
+    /// 连续对话默认续接：优先识别快捷回复/确认/追问的既有任务，否则继续当前正在进行的任务。
+    /// 只有用户主动点“新任务”时上层才会强制开启新任务，避免普通追问把上一轮回答从界面隐藏。
+    public static func resolveOrContinueTaskId(
+        for input: String,
+        in threadMessages: [ChatMessage],
+        assistants: [Assistant] = []
+    ) -> String? {
+        if let explicit = resolveTaskId(for: input, in: threadMessages, assistants: assistants) {
+            return explicit
+        }
+        return activeTask(in: threadMessages)?.taskId
+    }
+
     /// 识别“一 / 二 / 2 / 第二个 / 选二 / 选题二 / 第二篇”等序号选择。
     private static func isOrdinalSelection(_ input: String) -> Bool {
         let compact = input

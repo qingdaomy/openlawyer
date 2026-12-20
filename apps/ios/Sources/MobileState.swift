@@ -506,7 +506,7 @@ final class MobileState: ObservableObject {
             if let explicit = explicitTaskId?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
                 return explicit
             }
-            return ChatTaskResolver.resolveTaskId(for: prompt, in: threadMessages, assistants: assistants)
+            return ChatTaskResolver.resolveOrContinueTaskId(for: prompt, in: threadMessages, assistants: assistants)
         }()
         let taskId = scopedTaskId ?? UUID().uuidString
         let messageId = scopedTaskId == nil ? taskId : UUID().uuidString

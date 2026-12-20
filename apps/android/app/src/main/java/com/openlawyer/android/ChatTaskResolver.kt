@@ -163,6 +163,11 @@ object ChatTaskResolver {
         return quick.any { it.contains("案例") || it.contains("判例") || it.contains("检索") }
     }
 
+    fun resolveOrContinueTaskId(input: String, threadMessages: List<ChatMessage>, assistants: List<Assistant>): String? {
+        resolveTaskId(input, threadMessages, assistants)?.let { return it }
+        return activeTask(threadMessages)?.taskId
+    }
+
     private fun isOrdinalSelection(input: String): Boolean {
         val compact = input.trim().replace(Regex("\\s+"), "")
         if (compact.isEmpty() || compact.length > 12) return false

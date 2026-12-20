@@ -1,12 +1,63 @@
 import SwiftUI
 import OpenLawyerCore
 
+// MARK: - 思路脑图独立窗口（可全屏投屏共享讨论）
+
+@MainActor
+final class ThoughtMapWindowPresenter: NSObject, NSWindowDelegate {
+    static let shared = ThoughtMapWindowPresenter()
+    private var windows: [String: NSWindow] = [:]
+
+    func open(message: ChatMessage, app: AppState) {
+        if let existing = windows[message.id] {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let root = ThoughtMapSheet(message: message) { [weak self] in
+            self?.close(messageId: message.id)
+        }
+        .environmentObject(app)
+        let hosting = NSHostingView(rootView: root)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1220, height: 800),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "思路脑图"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 960, height: 620)
+        window.contentView = hosting
+        window.delegate = self
+        window.collectionBehavior = [.fullScreenPrimary]
+        window.center()
+        windows[message.id] = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func close(messageId: String) {
+        guard let window = windows.removeValue(forKey: messageId) else { return }
+        window.delegate = nil
+        window.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let window = notification.object as? NSWindow {
+            windows = windows.filter { $0.value !== window }
+        }
+    }
+}
+
 // MARK: - 思路脑图弹窗
 
 struct ThoughtMapSheet: View {
     let message: ChatMessage
+    let onClose: () -> Void
     @EnvironmentObject var app: AppState
-    @Environment(\.dismiss) private var dismiss
 
     @State private var document: ThoughtMapDocument?
     @State private var root = ThoughtMapNode(title: "工作思路")
@@ -16,6 +67,8 @@ struct ThoughtMapSheet: View {
     @State private var errorText: String?
     @State private var dirty = false
     @State private var regenerating = false
+    @State private var isFullScreen = false
+    @State private var editRequestID: String?
 
     private var assistantName: String {
         document?.assistantName ?? app.assistants.first { $0.id == message.assistantId }?.name ?? "助理"
@@ -28,7 +81,9 @@ struct ThoughtMapSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            topBar
+            Divider().overlay(Theme.border)
+            toolBar
             Divider().overlay(Theme.border)
             if loading {
                 loadingView
@@ -36,19 +91,25 @@ struct ThoughtMapSheet: View {
                 errorView(errorText)
             } else {
                 mapArea
-                Divider().overlay(Theme.border)
-                inspector
             }
         }
-        .frame(minWidth: 1020, idealWidth: 1140, maxWidth: .infinity, minHeight: 700, idealHeight: 780, maxHeight: .infinity)
+        .frame(minWidth: 960, maxWidth: .infinity, minHeight: 620, maxHeight: .infinity)
         .background(Theme.bg)
         .task { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
+            guard (note.object as? NSWindow)?.title == "思路脑图" else { return }
+            isFullScreen = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
+            guard (note.object as? NSWindow)?.title == "思路脑图" else { return }
+            isFullScreen = false
+        }
     }
 
-    // MARK: 顶部
+    // MARK: 顶部第一行：标题 / 全屏 / 还原 / 关闭 / 保存并重新调整
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
+    private var topBar: some View {
+        HStack(alignment: .center, spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(Theme.accent.opacity(0.14))
@@ -56,41 +117,50 @@ struct ThoughtMapSheet: View {
                     .scaledFont(size: 16, weight: .medium)
                     .foregroundStyle(Theme.accent)
             }
-            .frame(width: 38, height: 38)
+            .frame(width: 36, height: 36)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 7) {
                     Text("思路脑图")
-                        .scaledFont(size: 16, weight: .semibold)
+                        .scaledFont(size: 15.5, weight: .semibold)
                         .foregroundStyle(Theme.text)
-                    Text("展示\(assistantName)的思考与交付逻辑，不是技能")
+                    Text("展示\(assistantName)的思考与交付逻辑 · 不是技能")
                         .scaledFont(size: 9.5, weight: .medium)
                         .foregroundStyle(Theme.purple)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(Theme.purple.opacity(0.13)))
                 }
-                Text(requestSummary.isEmpty ? "查看工作思路；拖动节点调整从属关系，保存后按新思路重新整理交付内容" : "任务：\(String(requestSummary.prefix(92)))")
-                    .scaledFont(size: 10.5)
+                Text(requestSummary.isEmpty ? "拖动节点调整思路从属关系，保存后按新思路重新整理交付内容" : "任务：\(String(requestSummary.prefix(100)))")
+                    .scaledFont(size: 10)
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(1)
             }
 
-            Spacer(minLength: 12)
+            Spacer(minLength: 8)
+
+            topIconButton(
+                title: isFullScreen ? "退出全屏" : "全屏",
+                symbol: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                help: isFullScreen ? "退出全屏，回到窗口" : "全屏展示脑图，方便投屏共享、一起讨论修改"
+            ) {
+                toggleFullScreen()
+            }
 
             if dirty {
-                Button("还原") {
+                topIconButton(title: "还原", symbol: "arrow.counterclockwise", help: "还原为本次打开时的脑图") {
                     if let originalRoot {
                         root = originalRoot
                         selectedID = originalRoot.id
                         dirty = false
                     }
                 }
-                .buttonStyle(GhostButtonStyle())
-                .help("还原为本次打开时的脑图")
             }
-            Button("关闭") { dismiss() }
-                .buttonStyle(GhostButtonStyle())
+
+            topIconButton(title: "关闭", symbol: "xmark", help: "关闭思路脑图（不保存本次修改）") {
+                onClose()
+            }
+
             Button {
                 saveAndRegenerate()
             } label: {
@@ -100,16 +170,157 @@ struct ThoughtMapSheet: View {
                     } else {
                         Image(systemName: "checkmark.circle.fill")
                     }
-                    Text(regenerating ? "正在保存…" : (dirty ? "保存并重新调整" : "按此思路重新调整"))
+                    Text(regenerating ? "正在保存…" : "保存并重新调整")
                 }
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(loading || regenerating || document == nil)
-            .help("保存修改后的思路脑图，并让\(assistantName)严格按新思路重新整理交付内容")
+            .help("保存修改后的思路脑图，并按新思路重新调整输出内容")
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
+
+    private func topIconButton(title: String, symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .scaledFont(size: 11.5, weight: .semibold)
+                Text(title)
+                    .scaledFont(size: 11.5, weight: .medium)
+            }
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panel))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    // MARK: 顶部第二行：选中节点编辑 + 全部节点操作工具（带图标）
+
+    @ViewBuilder
+    private var toolBar: some View {
+        if !loading && errorText == nil, let document {
+            let selected = root.findNode(id: selectedID ?? root.id) ?? root
+            let isRoot = selected.id == root.id
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "cursorarrow.rays")
+                            .scaledFont(size: 11, weight: .semibold)
+                            .foregroundStyle(Theme.accent)
+                        Text(isRoot ? "根节点" : "选中")
+                            .scaledFont(size: 10.5, weight: .semibold)
+                            .foregroundStyle(Theme.secondary)
+                    }
+                    .padding(.trailing, 2)
+
+                    HStack(spacing: 5) {
+                        Image(systemName: "pencil")
+                            .scaledFont(size: 10, weight: .medium)
+                            .foregroundStyle(Theme.muted)
+                        TextField("节点标题", text: titleBinding(for: selected.id))
+                            .textFieldStyle(.plain)
+                            .scaledFont(size: 11.5, weight: .medium)
+                            .foregroundStyle(Theme.text)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(width: 220)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.panelAlt))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.border, lineWidth: 1))
+
+                    HStack(spacing: 5) {
+                        Image(systemName: "text.alignleft")
+                            .scaledFont(size: 10, weight: .medium)
+                            .foregroundStyle(Theme.muted)
+                        TextField("节点说明（可选）", text: detailBinding(for: selected.id))
+                            .textFieldStyle(.plain)
+                            .scaledFont(size: 11.5)
+                            .foregroundStyle(Theme.text)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(width: 260)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.panelAlt))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.border, lineWidth: 1))
+
+                    toolDivider
+
+                    nodeToolButton(title: "子节点", symbol: "plus.circle.fill", tint: Theme.accent, help: "在选中节点下添加一个子节点") {
+                        addChild(to: selected.id)
+                    }
+                    nodeToolButton(title: "上移", symbol: "arrow.up.circle.fill", tint: Theme.secondary, help: "同一层级中上移", disabled: isRoot) {
+                        moveSibling(selected.id, by: -1)
+                    }
+                    nodeToolButton(title: "下移", symbol: "arrow.down.circle.fill", tint: Theme.secondary, help: "同一层级中下移", disabled: isRoot) {
+                        moveSibling(selected.id, by: 1)
+                    }
+                    nodeToolButton(title: "提升一级", symbol: "arrow.up.left.circle.fill", tint: Theme.teal, help: "提升一级：移到父节点的同级", disabled: isRoot) {
+                        outdent(selected.id)
+                    }
+                    nodeToolButton(title: "删除", symbol: "trash.circle.fill", tint: Theme.red, help: "删除选中节点及其子节点", disabled: isRoot) {
+                        deleteNode(selected.id)
+                    }
+
+                    toolDivider
+
+                    HStack(spacing: 5) {
+                        Image(systemName: "hand.draw.fill")
+                            .scaledFont(size: 10, weight: .medium)
+                            .foregroundStyle(Theme.muted)
+                        Text("拖动节点调整从属关系 · 双击节点原地编辑")
+                            .scaledFont(size: 10)
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                    }
+                    .padding(.leading, 2)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            }
+            .background(Theme.panel)
+        }
+    }
+
+    private var toolDivider: some View {
+        Rectangle()
+            .fill(Theme.border)
+            .frame(width: 1, height: 22)
+            .padding(.horizontal, 2)
+    }
+
+    private func nodeToolButton(
+        title: String,
+        symbol: String,
+        tint: Color,
+        help: String,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .scaledFont(size: 11.5, weight: .semibold)
+                    .foregroundStyle(disabled ? Theme.muted.opacity(0.5) : tint)
+                Text(title)
+                    .scaledFont(size: 11, weight: .medium)
+                    .foregroundStyle(disabled ? Theme.muted.opacity(0.6) : Theme.text)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.panelAlt))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(help)
+    }
+
+    // MARK: 画布
 
     private var loadingView: some View {
         VStack(spacing: 12) {
@@ -143,98 +354,25 @@ struct ThoughtMapSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: 画布 + 节点编辑栏
-
     private var mapArea: some View {
-        ThoughtMapCanvas(root: $root, selectedID: $selectedID) {
+        ThoughtMapCanvas(root: $root, selectedID: $selectedID, editRequestID: $editRequestID) {
             dirty = true
         }
     }
 
-    private var inspector: some View {
-        let selected = root.findNode(id: selectedID ?? root.id) ?? root
-        let isRoot = selected.id == root.id
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: isRoot ? "target" : "square.text.square")
-                        .scaledFont(size: 11, weight: .medium)
-                        .foregroundStyle(isRoot ? Theme.accent : Theme.secondary)
-                    Text(isRoot ? "选中：根节点" : "选中节点")
-                        .scaledFont(size: 10.5, weight: .semibold)
-                        .foregroundStyle(Theme.secondary)
-                }
-                TextField("节点标题", text: titleBinding(for: selected.id))
-                    .textFieldStyle(.plain)
-                    .scaledFont(size: 11.5, weight: .medium)
-                    .foregroundStyle(Theme.text)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.panelAlt))
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.border, lineWidth: 1))
-                    .frame(width: 240)
-                TextField("节点说明（可选）", text: detailBinding(for: selected.id))
-                    .textFieldStyle(.plain)
-                    .scaledFont(size: 11.5)
-                    .foregroundStyle(Theme.text)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.panelAlt))
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.border, lineWidth: 1))
-                    .frame(maxWidth: .infinity)
-            }
+    // MARK: 全屏
 
-            HStack(spacing: 8) {
-                Button {
-                    addChild(to: selected.id)
-                } label: {
-                    Label("添加子节点", systemImage: "plus.circle")
-                }
-                .buttonStyle(GhostButtonStyle())
+    private func fullScreenWindow() -> NSWindow? {
+        if let key = NSApp.keyWindow, !key.isSheet, key.title == "思路脑图" { return key }
+        return NSApp.windows.first { $0.isVisible && !$0.isSheet && $0.title == "思路脑图" }
+    }
 
-                Button {
-                    moveSibling(selected.id, by: -1)
-                } label: {
-                    Label("上移", systemImage: "arrow.up")
-                }
-                .buttonStyle(GhostButtonStyle())
-                .disabled(isRoot)
-
-                Button {
-                    moveSibling(selected.id, by: 1)
-                } label: {
-                    Label("下移", systemImage: "arrow.down")
-                }
-                .buttonStyle(GhostButtonStyle())
-                .disabled(isRoot)
-
-                Button {
-                    outdent(selected.id)
-                } label: {
-                    Label("提升一级", systemImage: "arrow.up.left")
-                }
-                .buttonStyle(GhostButtonStyle())
-                .disabled(isRoot)
-
-                Button {
-                    deleteNode(selected.id)
-                } label: {
-                    Label("删除节点", systemImage: "trash")
-                }
-                .buttonStyle(DangerButtonStyle())
-                .disabled(isRoot)
-
-                Spacer()
-
-                Text("拖动节点到另一个节点上可改变思路从属关系 · 修改后点“保存并重新调整”")
-                    .scaledFont(size: 10)
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(1)
-            }
+    private func toggleFullScreen() {
+        if let window = fullScreenWindow() {
+            window.toggleFullScreen(nil)
+        } else {
+            isFullScreen.toggle()
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 11)
-        .background(Theme.panel)
     }
 
     // MARK: 数据绑定与操作
@@ -291,10 +429,12 @@ struct ThoughtMapSheet: View {
 
     private func addChild(to id: String) {
         var updated = root
-        if let newID = updated.addChild(parentId: id, title: "新思路", detail: "点击下方输入框补充说明") {
+        if let newID = updated.addChild(parentId: id, title: "", detail: "") {
             root = updated
             selectedID = newID
             dirty = true
+            // 新子节点直接进入原地编辑，键盘输入即可命名。
+            editRequestID = newID
         }
     }
 
@@ -332,9 +472,8 @@ struct ThoughtMapSheet: View {
         dirty = false
         regenerating = true
         app.regenerateWithThoughtMap(saved, for: message)
-        // 让对话页看到“正在按新思路重新整理”的进度；关闭脑图弹窗即可。
-        DispatchQueue.main.async {
-            dismiss()
+        DispatchQueue.main.async { [onClose] in
+            onClose()
         }
     }
 }
@@ -400,12 +539,16 @@ private struct MindMapLayout {
 private struct ThoughtMapCanvas: View {
     @Binding var root: ThoughtMapNode
     @Binding var selectedID: String?
+    @Binding var editRequestID: String?
     let onChanged: () -> Void
 
     @State private var dragNodeID: String?
     @State private var dragPoint: CGPoint = .zero
     @State private var dragGrabOffset: CGSize = .zero
     @State private var dropTargetID: String?
+    @State private var editingNodeID: String?
+    @FocusState private var inlineTitleFocused: Bool
+    @FocusState private var inlineDetailFocused: Bool
 
     var body: some View {
         let layout = MindMapLayout.compute(root: root)
@@ -467,6 +610,59 @@ private struct ThoughtMapCanvas: View {
             }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            if let request = editRequestID {
+                beginEditing(request)
+                editRequestID = nil
+            }
+        }
+        .onChange(of: editRequestID) { _, newValue in
+            guard let request = newValue else { return }
+            beginEditing(request)
+            editRequestID = nil
+        }
+    }
+
+    private func beginEditing(_ id: String) {
+        selectedID = id
+        editingNodeID = id
+        DispatchQueue.main.async {
+            inlineTitleFocused = true
+        }
+    }
+
+    private func endEditing() {
+        editingNodeID = nil
+        inlineTitleFocused = false
+        inlineDetailFocused = false
+    }
+
+    private func titleBinding(for id: String) -> Binding<String> {
+        Binding(
+            get: { root.findNode(id: id)?.title ?? "" },
+            set: { newValue in
+                guard let node = root.findNode(id: id) else { return }
+                var updated = root
+                if updated.updateNode(id: id, title: newValue, detail: node.detail) {
+                    root = updated
+                    onChanged()
+                }
+            }
+        )
+    }
+
+    private func detailBinding(for id: String) -> Binding<String> {
+        Binding(
+            get: { root.findNode(id: id)?.detail ?? "" },
+            set: { newValue in
+                guard let node = root.findNode(id: id) else { return }
+                var updated = root
+                if updated.updateNode(id: id, title: node.title, detail: newValue) {
+                    root = updated
+                    onChanged()
+                }
+            }
+        )
     }
 
     private func displayedFrame(_ id: String, in layout: MindMapLayout) -> CGRect? {
@@ -505,20 +701,46 @@ private struct ThoughtMapCanvas: View {
         }()
         let lineWidth: CGFloat = isDropTarget ? 2.5 : (isSelected ? 2 : 1)
 
+        let isEditing = editingNodeID == node.id
         return VStack(alignment: .leading, spacing: 3) {
-            Text(node.title.isEmpty ? "未命名思路" : node.title)
-                .scaledFont(size: item.depth == 0 ? 13 : 12, weight: .semibold)
-                .foregroundStyle(Theme.text)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if !node.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(node.detail)
+            if isEditing {
+                TextField("输入思路标题…", text: titleBinding(for: node.id))
+                    .textFieldStyle(.plain)
+                    .scaledFont(size: item.depth == 0 ? 13 : 12, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                    .focused($inlineTitleFocused)
+                    .onSubmit { inlineDetailFocused = true }
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.accent.opacity(0.10)))
+                TextField("输入说明（可选），回车完成", text: detailBinding(for: node.id))
+                    .textFieldStyle(.plain)
                     .scaledFont(size: 10)
                     .foregroundStyle(Theme.secondary)
+                    .focused($inlineDetailFocused)
+                    .onSubmit { endEditing() }
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.accent.opacity(0.06)))
+                Text("双击节点即可原地修改 · 回车完成")
+                    .scaledFont(size: 8.5)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.leading, 2)
+            } else {
+                Text(node.title.isEmpty ? "双击输入思路…" : node.title)
+                    .scaledFont(size: item.depth == 0 ? 13 : 12, weight: .semibold)
+                    .foregroundStyle(node.title.isEmpty ? Theme.muted : Theme.text)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if !node.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(node.detail)
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             if isDropTarget {
                 HStack(spacing: 4) {
@@ -539,17 +761,24 @@ private struct ThoughtMapCanvas: View {
         .scaleEffect(isDragging ? 1.03 : 1)
         .opacity(isDragging ? 0.97 : 1)
         .position(x: frame.midX, y: frame.midY)
-        .zIndex(isDragging ? 20 : (isSelected ? 5 : 0))
+        .zIndex(isEditing ? 30 : (isDragging ? 20 : (isSelected ? 5 : 0)))
+        .onTapGesture(count: 2) {
+            beginEditing(node.id)
+        }
         .onTapGesture {
             selectedID = node.id
         }
-        .gesture(dragGesture(for: node, baseFrame: layout.frames[node.id] ?? frame, layout: layout))
-        .help("拖动到另一个节点上可改变从属关系；点击选中后可编辑文字或调整顺序")
+        .gesture(dragGesture(for: node, baseFrame: layout.frames[node.id] ?? frame, layout: layout), including: isEditing ? .none : .all)
+        .onExitCommand {
+            if isEditing { endEditing() }
+        }
+        .help("拖动到另一个节点上可改变从属关系；双击节点原地编辑文字")
     }
 
     private func dragGesture(for node: ThoughtMapNode, baseFrame: CGRect, layout: MindMapLayout) -> some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .named("mindmap"))
             .onChanged { value in
+                if editingNodeID == node.id { return }
                 if dragNodeID != node.id {
                     dragNodeID = node.id
                     selectedID = node.id

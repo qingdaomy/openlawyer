@@ -17,7 +17,6 @@ struct ChatView: View {
     @State private var taskDeleteTarget: ChatTaskSummary?
     @State private var articleSheet: CaseArticleSheetData?
     @State private var articleLoadingID: String?
-    @State private var thoughtMapMessage: ChatMessage?
     @State private var selectedCaseIDsByMessage: [String: Set<String>] = [:]
     @FocusState private var inputFocused: Bool
 
@@ -71,10 +70,6 @@ struct ChatView: View {
         }
         .sheet(item: $articleSheet) { data in
             CaseArticleSheet(title: data.title, text: data.text)
-        }
-        .sheet(item: $thoughtMapMessage) { message in
-            ThoughtMapSheet(message: message)
-                .environmentObject(app)
         }
         .alert("删除任务", isPresented: Binding(
             get: { taskDeleteTarget != nil },
@@ -373,7 +368,7 @@ struct ChatView: View {
                                 Label("导出 Word", systemImage: "doc.text")
                             }
                             Button {
-                                thoughtMapMessage = message
+                                ThoughtMapWindowPresenter.shared.open(message: message, app: app)
                             } label: {
                                 Label("思路脑图", systemImage: "map")
                             }
@@ -492,7 +487,7 @@ struct ChatView: View {
                     )
                 }
                 exportActionButton("思路脑图", symbol: "map.fill", tint: Theme.purple) {
-                    thoughtMapMessage = message
+                    ThoughtMapWindowPresenter.shared.open(message: message, app: app)
                 }
                 .help("查看本次交付的工作思路脑图；可拖拽调整节点后重新整理")
                 Spacer()
@@ -687,7 +682,15 @@ struct ChatView: View {
 
     private func analyzeSelectedCases(for message: ChatMessage, items: [CaseSearchItem]) {
         guard !items.isEmpty else { return }
-        app.analyzeCasesWithDocument(query: requestQuery(for: message), items: items)
+        let list = app.messages.filter { $0.threadId == message.threadId }
+        let taskId = ChatTaskResolver.resolvedTaskId(for: message, in: list)
+        app.continueCaseAnalysis(
+            query: requestQuery(for: message),
+            items: items,
+            focus: items.count == 1 ? "分析所选案例" : "分析所选案例（\(items.count) 篇）",
+            thread: message.threadId,
+            taskId: taskId
+        )
     }
 
     private func requestQuery(for message: ChatMessage) -> String {

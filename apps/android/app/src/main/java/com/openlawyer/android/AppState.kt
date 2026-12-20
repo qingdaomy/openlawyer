@@ -512,7 +512,7 @@ class AndroidState(context: Context) {
         val thread = chatThread
         val threadMessages = messages.filter { it.threadId == thread }
         val scopedTaskId = if (!explicitTaskId.isNullOrBlank()) explicitTaskId.trim() else
-            ChatTaskResolver.resolveTaskId(prompt, threadMessages, assistants)
+            ChatTaskResolver.resolveOrContinueTaskId(prompt, threadMessages, assistants)
         val taskId = scopedTaskId ?: newId()
         val messageId = if (scopedTaskId == null) taskId else newId()
         val userMessage = ChatMessage(
