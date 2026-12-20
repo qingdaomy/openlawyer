@@ -147,17 +147,9 @@ struct ThoughtMapSheet: View {
             .frame(width: 36, height: 36)
 
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 7) {
-                    Text("思路脑图")
-                        .scaledFont(size: 15.5, weight: .semibold)
-                        .foregroundStyle(Theme.text)
-                    Text("展示\(assistantName)的思考与交付逻辑 · 不是技能")
-                        .scaledFont(size: 9.5, weight: .medium)
-                        .foregroundStyle(Theme.purple)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Theme.purple.opacity(0.13)))
-                }
+                Text("思路脑图")
+                    .scaledFont(size: 15.5, weight: .semibold)
+                    .foregroundStyle(Theme.text)
                 Text(requestSummary.isEmpty ? "拖动节点调整思路从属关系，保存后按新思路重新整理交付内容" : "任务：\(String(requestSummary.prefix(100)))")
                     .scaledFont(size: 10)
                     .foregroundStyle(Theme.secondary)
