@@ -1153,8 +1153,39 @@ final class AppState: ObservableObject {
         updated.updatedAt = Date()
         updated.revisedByLawyer = true
         updated.revisionCount += 1
-        try? store.saveThoughtMap(updated)
+        try? store.saveThoughtMap(updated, source: .edited)
         return updated
+    }
+
+    /// 某条思路脑图的全部时间版本（从新到旧）；旧数据没有版本记录时，以当前脑图补一条初始版本。
+    func thoughtMapVersions(for messageId: String) -> [ThoughtMapVersion] {
+        var list = (try? store.thoughtMapVersions(messageId: messageId)) ?? []
+        if list.isEmpty, let doc = try? store.thoughtMap(messageId: messageId) {
+            let changes = ThoughtMapDiff.describeChanges(from: nil, to: doc.root)
+            let seed = ThoughtMapVersion(
+                messageId: messageId,
+                savedAt: doc.updatedAt,
+                root: doc.root,
+                source: doc.revisedByLawyer ? .edited : .generated,
+                changeSummary: changes.joined(separator: "；"),
+                changes: changes,
+                revisionCount: doc.revisionCount
+            )
+            try? store.saveThoughtMapVersion(seed)
+            list = [seed]
+        }
+        return list
+    }
+
+    /// 恢复到指定时间的历史版本；会写回当前脑图并追加一条“恢复历史版本”记录。
+    @discardableResult
+    func restoreThoughtMapVersion(_ version: ThoughtMapVersion, for message: ChatMessage) -> ThoughtMapDocument? {
+        guard let restored = try? store.restoreThoughtMap(messageId: message.id, versionId: version.id) else {
+            showToast("恢复历史版本失败")
+            return nil
+        }
+        showToast("已恢复到该时间点的思路版本")
+        return restored
     }
 
     /// 律师保存修改后的思路脑图后，按新脑图重新整理交付内容并追加到同一对话任务。
@@ -1200,7 +1231,8 @@ final class AppState: ObservableObject {
                 revisedMap.assistantId = reply.assistant.id
                 revisedMap.assistantName = reply.assistant.name
                 revisedMap.updatedAt = Date()
-                try? self.store.saveThoughtMap(revisedMap)
+                revisedMap.revisedByLawyer = true
+                try? self.store.saveThoughtMap(revisedMap, source: .regenerated)
                 self.endTask(taskId)
                 self.thoughtMapStatus = nil
                 self.selectedAssistantID = reply.assistant.id

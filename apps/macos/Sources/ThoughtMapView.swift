@@ -69,6 +69,16 @@ struct ThoughtMapSheet: View {
     @State private var regenerating = false
     @State private var isFullScreen = false
     @State private var editRequestID: String?
+    @State private var showVersions = false
+    @State private var versions: [ThoughtMapVersion] = []
+    @State private var previewVersion: ThoughtMapVersion?
+
+    private static let versionTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter
+    }()
 
     private var assistantName: String {
         document?.assistantName ?? app.assistants.first { $0.id == message.assistantId }?.name ?? "助理"
@@ -83,14 +93,31 @@ struct ThoughtMapSheet: View {
         VStack(spacing: 0) {
             topBar
             Divider().overlay(Theme.border)
-            toolBar
-            Divider().overlay(Theme.border)
-            if loading {
-                loadingView
-            } else if let errorText {
-                errorView(errorText)
-            } else {
-                mapArea
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    if let previewVersion {
+                        previewBanner(previewVersion)
+                        Divider().overlay(Theme.border)
+                        previewCanvas(previewVersion)
+                    } else {
+                        toolBar
+                        Divider().overlay(Theme.border)
+                        if loading {
+                            loadingView
+                        } else if let errorText {
+                            errorView(errorText)
+                        } else {
+                            mapArea
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if showVersions {
+                    Divider().overlay(Theme.border)
+                    versionPanel
+                        .frame(width: 330)
+                        .transition(.move(edge: .trailing))
+                }
             }
         }
         .frame(minWidth: 960, maxWidth: .infinity, minHeight: 620, maxHeight: .infinity)
@@ -147,6 +174,16 @@ struct ThoughtMapSheet: View {
                 toggleFullScreen()
             }
 
+            topIconButton(
+                title: "版本\(versions.isEmpty ? "" : " \(versions.count)")",
+                symbol: "clock.arrow.circlepath",
+                help: "查看每个时间点的历史版本与变更细节，可随时恢复到指定时间版本",
+                active: showVersions
+            ) {
+                showVersions.toggle()
+                if showVersions { reloadVersions() }
+            }
+
             if dirty {
                 topIconButton(title: "还原", symbol: "arrow.counterclockwise", help: "还原为本次打开时的脑图") {
                     if let originalRoot {
@@ -181,7 +218,13 @@ struct ThoughtMapSheet: View {
         .padding(.vertical, 10)
     }
 
-    private func topIconButton(title: String, symbol: String, help: String, action: @escaping () -> Void) -> some View {
+    private func topIconButton(
+        title: String,
+        symbol: String,
+        help: String,
+        active: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
@@ -189,11 +232,17 @@ struct ThoughtMapSheet: View {
                 Text(title)
                     .scaledFont(size: 11.5, weight: .medium)
             }
-            .foregroundStyle(Theme.text)
+            .foregroundStyle(active ? Theme.accent : Theme.text)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panel))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border, lineWidth: 1))
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(active ? Theme.accent.opacity(0.13) : Theme.panel)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(active ? Theme.accent.opacity(0.6) : Theme.border, lineWidth: 1)
+            )
         }
         .buttonStyle(.plain)
         .help(help)
@@ -320,6 +369,234 @@ struct ThoughtMapSheet: View {
         .help(help)
     }
 
+    // MARK: 历史版本面板与预览
+
+    private func versionTime(_ date: Date) -> String {
+        Self.versionTimeFormatter.string(from: date)
+    }
+
+    private var versionPanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .scaledFont(size: 12, weight: .semibold)
+                    .foregroundStyle(Theme.accent)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("版本记录")
+                        .scaledFont(size: 13, weight: .semibold)
+                        .foregroundStyle(Theme.text)
+                    Text("每次保存都会记录时间与变更细节")
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.secondary)
+                }
+                Spacer()
+                Button {
+                    previewVersion = nil
+                    showVersions = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .scaledFont(size: 10.5, weight: .semibold)
+                        .foregroundStyle(Theme.secondary)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Theme.panelAlt))
+                }
+                .buttonStyle(.plain)
+                .help("收起版本记录")
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            Divider().overlay(Theme.border)
+
+            if versions.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "clock")
+                        .scaledFont(size: 22)
+                        .foregroundStyle(Theme.muted)
+                    Text("暂无历史版本")
+                        .scaledFont(size: 11.5, weight: .medium)
+                        .foregroundStyle(Theme.secondary)
+                    Text("保存后会自动生成带时间与变更细节的版本。")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.muted)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(20)
+            } else {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(Array(versions.enumerated()), id: \.element.id) { index, version in
+                            versionCard(version, number: versions.count - index, isCurrent: index == 0)
+                        }
+                    }
+                    .padding(12)
+                }
+            }
+        }
+        .background(Theme.panel)
+    }
+
+    private func versionCard(_ version: ThoughtMapVersion, number: Int, isCurrent: Bool) -> some View {
+        let isPreviewing = previewVersion?.id == version.id
+        return Button {
+            previewVersion = version
+            editRequestID = nil
+        } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    Text("v\(number)")
+                        .scaledFont(size: 11.5, weight: .bold)
+                        .foregroundStyle(isPreviewing ? Theme.accent : Theme.text)
+                    Text(version.source.label)
+                        .scaledFont(size: 9, weight: .medium)
+                        .foregroundStyle(version.source == .restored ? Theme.amber : Theme.purple)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill((version.source == .restored ? Theme.amber : Theme.purple).opacity(0.12)))
+                    if isCurrent {
+                        Text("最新")
+                            .scaledFont(size: 9, weight: .medium)
+                            .foregroundStyle(Theme.green)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Theme.green.opacity(0.12)))
+                    }
+                    Spacer(minLength: 2)
+                    if isPreviewing {
+                        Image(systemName: "eye.fill")
+                            .scaledFont(size: 10)
+                            .foregroundStyle(Theme.accent)
+                    }
+                }
+                HStack(spacing: 5) {
+                    Image(systemName: "clock")
+                        .scaledFont(size: 9)
+                        .foregroundStyle(Theme.secondary)
+                    Text(versionTime(version.savedAt))
+                        .scaledFont(size: 10.5, weight: .medium)
+                        .foregroundStyle(Theme.text)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(version.changes.enumerated()), id: \.offset) { _, change in
+                        HStack(alignment: .top, spacing: 4) {
+                            Text("•")
+                                .scaledFont(size: 9)
+                                .foregroundStyle(Theme.muted)
+                            Text(change)
+                                .scaledFont(size: 9.5)
+                                .foregroundStyle(Theme.secondary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                if isPreviewing && !isCurrent {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.utcforward.circle.fill")
+                            .scaledFont(size: 10)
+                        Text("点击顶部「恢复到此版本」回到该时间点")
+                            .scaledFont(size: 9)
+                    }
+                    .foregroundStyle(Theme.accent)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isPreviewing ? Theme.accent.opacity(0.10) : Theme.panelAlt)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(isPreviewing ? Theme.accent : Theme.border, lineWidth: isPreviewing ? 1.6 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .help("查看 \(versionTime(version.savedAt)) 的版本")
+    }
+
+    private func previewBanner(_ version: ThoughtMapVersion) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "eye.fill")
+                .scaledFont(size: 10.5)
+                .foregroundStyle(Theme.amber)
+            Text("正在查看 \(versionTime(version.savedAt)) 的历史版本（只读）")
+                .scaledFont(size: 11, weight: .medium)
+                .foregroundStyle(Theme.text)
+            Text(version.source.label)
+                .scaledFont(size: 9, weight: .medium)
+                .foregroundStyle(Theme.purple)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Theme.purple.opacity(0.12)))
+            Spacer(minLength: 8)
+            Button {
+                previewVersion = nil
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.uturn.backward")
+                        .scaledFont(size: 10, weight: .semibold)
+                    Text("返回当前编辑")
+                        .scaledFont(size: 10.5, weight: .medium)
+                }
+                .foregroundStyle(Theme.text)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.panel))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                restorePreview(version)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.utcforward.circle.fill")
+                        .scaledFont(size: 10.5, weight: .semibold)
+                    Text("恢复到此版本")
+                        .scaledFont(size: 10.5, weight: .semibold)
+                }
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.accent))
+            }
+            .buttonStyle(.plain)
+            .help("恢复到 \(versionTime(version.savedAt)) 的脑图版本；恢复动作本身也会记录为一个新版本")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Theme.amber.opacity(0.07))
+    }
+
+    private func previewCanvas(_ version: ThoughtMapVersion) -> some View {
+        ThoughtMapCanvas(
+            root: .constant(version.root),
+            selectedID: .constant(nil),
+            editRequestID: .constant(nil),
+            readOnly: true,
+            onChanged: {}
+        )
+    }
+
+    private func reloadVersions() {
+        versions = app.thoughtMapVersions(for: message.id)
+        if let previewVersion, !versions.contains(where: { $0.id == previewVersion.id }) {
+            self.previewVersion = nil
+        }
+    }
+
+    private func restorePreview(_ version: ThoughtMapVersion) {
+        guard let restored = app.restoreThoughtMapVersion(version, for: message) else { return }
+        document = restored
+        root = restored.root
+        originalRoot = restored.root
+        selectedID = restored.root.id
+        dirty = false
+        previewVersion = nil
+        reloadVersions()
+    }
+
     // MARK: 画布
 
     private var loadingView: some View {
@@ -388,6 +665,7 @@ struct ThoughtMapSheet: View {
             selectedID = existing.root.id
             dirty = false
             loading = false
+            reloadVersions()
             return
         }
         let generated = await app.loadOrGenerateThoughtMap(for: message)
@@ -397,6 +675,7 @@ struct ThoughtMapSheet: View {
         selectedID = generated.root.id
         dirty = false
         loading = false
+        reloadVersions()
     }
 
     private func titleBinding(for id: String) -> Binding<String> {
@@ -540,6 +819,7 @@ private struct ThoughtMapCanvas: View {
     @Binding var root: ThoughtMapNode
     @Binding var selectedID: String?
     @Binding var editRequestID: String?
+    var readOnly: Bool = false
     let onChanged: () -> Void
 
     @State private var dragNodeID: String?
@@ -624,6 +904,7 @@ private struct ThoughtMapCanvas: View {
     }
 
     private func beginEditing(_ id: String) {
+        guard !readOnly else { return }
         selectedID = id
         editingNodeID = id
         DispatchQueue.main.async {
@@ -763,16 +1044,21 @@ private struct ThoughtMapCanvas: View {
         .position(x: frame.midX, y: frame.midY)
         .zIndex(isEditing ? 30 : (isDragging ? 20 : (isSelected ? 5 : 0)))
         .onTapGesture(count: 2) {
+            guard !readOnly else { return }
             beginEditing(node.id)
         }
         .onTapGesture {
+            guard !readOnly else { return }
             selectedID = node.id
         }
-        .gesture(dragGesture(for: node, baseFrame: layout.frames[node.id] ?? frame, layout: layout), including: isEditing ? .none : .all)
+        .gesture(
+            dragGesture(for: node, baseFrame: layout.frames[node.id] ?? frame, layout: layout),
+            including: (isEditing || readOnly) ? .none : .all
+        )
         .onExitCommand {
             if isEditing { endEditing() }
         }
-        .help("拖动到另一个节点上可改变从属关系；双击节点原地编辑文字")
+        .help(readOnly ? "历史版本只读预览；点击上方「恢复到此版本」回到该时间点" : "拖动到另一个节点上可改变从属关系；双击节点原地编辑文字")
     }
 
     private func dragGesture(for node: ThoughtMapNode, baseFrame: CGRect, layout: MindMapLayout) -> some Gesture {

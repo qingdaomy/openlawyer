@@ -203,6 +203,14 @@ public final class Store {
             payload TEXT NOT NULL,
             updated_at REAL NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS thought_map_versions (
+            version_id TEXT PRIMARY KEY,
+            message_id TEXT NOT NULL,
+            saved_at REAL NOT NULL,
+            payload TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_thought_map_versions_message
+            ON thought_map_versions(message_id, saved_at);
         """)
 
         // 轻量迁移：为已有数据库补列，重复执行时忽略错误
@@ -844,7 +852,16 @@ public final class Store {
         return try? JSONDecoder().decode(ThoughtMapDocument.self, from: data)
     }
 
-    public func saveThoughtMap(_ map: ThoughtMapDocument) throws {
+    /// 保存思路脑图，并自动追加一条带时间与变更细节的版本记录。
+    /// - Parameters:
+    ///   - source: 版本来源；留空时首次生成记为 AI 生成，其余记为律师保存。
+    ///   - changeNote: 额外说明（例如“恢复到某时间版本”），会显示在变更细节最前面。
+    public func saveThoughtMap(
+        _ map: ThoughtMapDocument,
+        source: ThoughtMapVersionSource? = nil,
+        changeNote: String? = nil
+    ) throws {
+        let previous = try? thoughtMap(messageId: map.messageId)
         let data = try JSONEncoder().encode(map)
         guard let raw = String(data: data, encoding: .utf8) else { return }
         try db.run("""
@@ -856,14 +873,100 @@ public final class Store {
             payload = excluded.payload,
             updated_at = excluded.updated_at
         """, [map.messageId, map.threadId, map.taskId, raw, map.updatedAt.timeIntervalSince1970])
+
+        let resolvedSource: ThoughtMapVersionSource
+        if let source {
+            resolvedSource = source
+        } else if previous == nil {
+            resolvedSource = map.revisedByLawyer ? .edited : .generated
+        } else {
+            resolvedSource = .edited
+        }
+        var changes = ThoughtMapDiff.describeChanges(from: previous?.root, to: map.root)
+        if let changeNote, !changeNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            changes.insert(changeNote, at: 0)
+        }
+        let version = ThoughtMapVersion(
+            messageId: map.messageId,
+            savedAt: Date(),
+            root: map.root,
+            source: resolvedSource,
+            changeSummary: changes.joined(separator: "；"),
+            changes: changes,
+            revisionCount: map.revisionCount
+        )
+        try saveThoughtMapVersion(version)
+    }
+
+    public func saveThoughtMapVersion(_ version: ThoughtMapVersion) throws {
+        let data = try JSONEncoder().encode(version)
+        guard let raw = String(data: data, encoding: .utf8) else { return }
+        try db.run("""
+        INSERT OR REPLACE INTO thought_map_versions (version_id, message_id, saved_at, payload)
+        VALUES (?, ?, ?, ?)
+        """, [version.id, version.messageId, version.savedAt.timeIntervalSince1970, raw])
+    }
+
+    /// 某条思路脑图的所有时间版本，按保存时间从新到旧。
+    public func thoughtMapVersions(messageId: String) throws -> [ThoughtMapVersion] {
+        let rows = try db.query(
+            "SELECT payload FROM thought_map_versions WHERE message_id = ? ORDER BY saved_at DESC, rowid DESC",
+            [messageId]
+        ) { row in row.string(0) }
+        return rows.compactMap { raw in
+            guard let data = raw.data(using: .utf8) else { return nil }
+            return try? JSONDecoder().decode(ThoughtMapVersion.self, from: data)
+        }
+    }
+
+    public func thoughtMapVersion(id: String) throws -> ThoughtMapVersion? {
+        let rows = try db.query(
+            "SELECT payload FROM thought_map_versions WHERE version_id = ?",
+            [id]
+        ) { row in row.string(0) }
+        guard let raw = rows.first, let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(ThoughtMapVersion.self, from: data)
+    }
+
+    /// 恢复到指定历史版本：把该版本脑图写回当前脑图，并追加一条“恢复历史版本”的新版本记录。
+    @discardableResult
+    public func restoreThoughtMap(messageId: String, versionId: String) throws -> ThoughtMapDocument? {
+        guard let current = try thoughtMap(messageId: messageId),
+              let target = try thoughtMapVersion(id: versionId),
+              target.messageId == messageId else {
+            return nil
+        }
+        var restored = current
+        restored.root = target.root
+        restored.updatedAt = Date()
+        restored.revisedByLawyer = true
+        restored.revisionCount = current.revisionCount + 1
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let note = "恢复到 \(formatter.string(from: target.savedAt)) 的版本"
+        try saveThoughtMap(restored, source: .restored, changeNote: note)
+        return restored
+    }
+
+    public func deleteThoughtMapVersions(messageId: String) throws {
+        try db.run("DELETE FROM thought_map_versions WHERE message_id = ?", [messageId])
     }
 
     public func deleteThoughtMap(messageId: String) throws {
         try db.run("DELETE FROM thought_maps WHERE message_id = ?", [messageId])
+        try db.run("DELETE FROM thought_map_versions WHERE message_id = ?", [messageId])
     }
 
     public func deleteThoughtMaps(threadId: String, taskId: String) throws {
+        let messageIDs = try db.query(
+            "SELECT message_id FROM thought_maps WHERE thread_id = ? AND task_id = ?",
+            [threadId, taskId]
+        ) { row in row.string(0) }
         try db.run("DELETE FROM thought_maps WHERE thread_id = ? AND task_id = ?", [threadId, taskId])
+        for id in messageIDs {
+            try db.run("DELETE FROM thought_map_versions WHERE message_id = ?", [id])
+        }
     }
 
     // MARK: - Archived chat tasks

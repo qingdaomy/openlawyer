@@ -123,6 +123,84 @@ final class ThoughtMapTests: XCTestCase {
         XCTAssertTrue(outline.contains("新增思路：补充说明"))
     }
 
+    func testDiffDescribesAddRenameMoveRemoveAndOrder() {
+        var old = sampleRoot()
+        // 旧树：root -> a(a1,a2), b, c
+        var new = old
+        XCTAssertTrue(new.updateNode(id: "a", title: "任务理解与目标", detail: "明确律师、律所与公司"))
+        let addedID = new.addChild(parentId: "a", title: "争议焦点", detail: "代理关系核验")
+        XCTAssertNotNil(addedID)
+        XCTAssertTrue(new.moveNode(id: "a1", toParent: "b"))
+        XCTAssertTrue(new.removeNode(id: "c"))
+        XCTAssertTrue(new.moveSibling(id: "b", by: -1))
+
+        let changes = ThoughtMapDiff.describeChanges(from: old, to: new)
+        XCTAssertTrue(changes.contains { $0.contains("重命名「任务理解」→「任务理解与目标」") })
+        XCTAssertTrue(changes.contains { $0.contains("修改「任务理解与目标」的说明") })
+        XCTAssertTrue(changes.contains { $0.contains("新增「争议焦点」") && $0.contains("挂在「任务理解与目标」下") })
+        XCTAssertTrue(changes.contains { $0.contains("删除「结论与交付」") })
+        XCTAssertTrue(changes.contains { $0.contains("调整从属：「主体识别」从「任务理解」移到「类案检索」下") })
+        XCTAssertTrue(changes.contains { $0.contains("调整「郑振律师代理案件检索」下子节点顺序") })
+
+        // 相同脑图
+        let same = ThoughtMapDiff.describeChanges(from: new, to: new)
+        XCTAssertEqual(same, ["内容无变化（共 \(new.nodeCount) 个节点）"])
+        // 初始生成（旧为 nil）
+        let initial = ThoughtMapDiff.describeChanges(from: nil, to: old)
+        XCTAssertTrue(initial.first?.contains("生成初始思路脑图") == true)
+        _ = old.updateNode(id: "a", title: "任务理解与目标", detail: "明确律师、律所与公司")
+        old = new // silence unused warning
+    }
+
+    func testVersionHistoryRecordsEverySaveAndRestore() throws {
+        let store = try Store.inMemory()
+        var doc = ThoughtMapDocument(
+            messageId: "msg-v", threadId: "group", taskId: "t-v",
+            request: "查一下郑振律师代理案件", root: sampleRoot()
+        )
+        // 初始生成
+        try store.saveThoughtMap(doc)
+        var versions = try store.thoughtMapVersions(messageId: "msg-v")
+        XCTAssertEqual(versions.count, 1)
+        XCTAssertEqual(versions.first?.source, .generated)
+        XCTAssertFalse(versions.first?.changes.isEmpty ?? true)
+        XCTAssertTrue(versions.first?.changeSummary.contains("生成初始思路脑图") == true)
+
+        // 律师编辑保存
+        XCTAssertTrue(doc.root.updateNode(id: "b", title: "类案检索策略", detail: "按机构字号全文检索"))
+        doc.revisedByLawyer = true
+        doc.revisionCount = 1
+        doc.updatedAt = Date()
+        try store.saveThoughtMap(doc, source: .edited)
+        versions = try store.thoughtMapVersions(messageId: "msg-v")
+        XCTAssertEqual(versions.count, 2)
+        let edited = try XCTUnwrap(versions.first)
+        XCTAssertEqual(edited.source, .edited)
+        XCTAssertTrue(edited.changes.contains { $0.contains("重命名「类案检索」→「类案检索策略」") })
+        XCTAssertGreaterThanOrEqual(edited.savedAt, versions[1].savedAt)
+        XCTAssertNotEqual(versions[0].id, versions[1].id)
+        let originalVersion = versions[1]
+
+        // 恢复到初始版本，会生成第三条“恢复历史版本”记录并还原脑图
+        let restored = try XCTUnwrap(try store.restoreThoughtMap(messageId: "msg-v", versionId: originalVersion.id))
+        XCTAssertEqual(restored.root, originalVersion.root)
+        XCTAssertEqual(restored.revisionCount, 2)
+        XCTAssertTrue(restored.revisedByLawyer)
+        versions = try store.thoughtMapVersions(messageId: "msg-v")
+        XCTAssertEqual(versions.count, 3)
+        XCTAssertEqual(versions.first?.source, .restored)
+        XCTAssertTrue(versions.first?.changes.first?.contains("恢复到") == true)
+        XCTAssertTrue(versions.first?.changeSummary.contains("类案检索策略") == true)
+        XCTAssertEqual(try store.thoughtMap(messageId: "msg-v")?.root, originalVersion.root)
+
+        // 恢复到不存在的版本返回 nil
+        XCTAssertNil(try store.restoreThoughtMap(messageId: "msg-v", versionId: "missing"))
+
+        // 删除任务会同时清理版本
+        try store.deleteThoughtMaps(threadId: "group", taskId: "t-v")
+        XCTAssertTrue(try store.thoughtMapVersions(messageId: "msg-v").isEmpty)
+    }
+
     func testStorePersistsThoughtMapAndDeletesByTask() throws {
         let store = try Store.inMemory()
         let document = ThoughtMapDocument(
