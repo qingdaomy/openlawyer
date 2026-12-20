@@ -51,6 +51,7 @@ sealed class Route {
     data object ProfileEdit : Route()
     data object WorkTimeline : Route()
     data object WorkDirectory : Route()
+    data object About : Route()
 }
 
 data class ChatComposerSeed(

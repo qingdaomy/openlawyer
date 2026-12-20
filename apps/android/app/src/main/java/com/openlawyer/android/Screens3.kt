@@ -135,7 +135,7 @@ fun MeScreen(state: AndroidState) {
                     Text(if (state.hubConnected) "已连接" else "未连接", color = if (state.hubConnected) MTheme.green else MTheme.amber, fontSize = 12.sp)
                 }
                 FormDivider()
-                Text("OpenLawyer v0.1.0 · Apache-2.0", color = MTheme.muted, fontSize = 10.sp, modifier = Modifier.padding(14.dp))
+                FormActionRow("关于 OpenLawyer", "info.circle", MTheme.text) { state.push(Route.About) }
             }
             Spacer(Modifier.height(20.dp))
         }
@@ -280,9 +280,11 @@ fun SettingsScreen(state: AndroidState) {
                 Text("本地优先 · 数据保存在本机", color = MTheme.secondary, fontSize = 11.sp, modifier = Modifier.padding(14.dp))
             }
             FormSection("关于") {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("OpenLawyer v0.1.0 · Apache-2.0", color = MTheme.text, fontSize = 11.sp)
-                    Text("总控、内容、客户、文书、日程、资讯六位助理。", color = MTheme.muted, fontSize = 10.sp)
+                FormActionRow("关于 OpenLawyer", "info.circle", MTheme.text) { state.push(Route.About) }
+                FormDivider()
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("OpenLawyer v${AboutInfo.version} · ${AboutInfo.licenseName}", color = MTheme.text, fontSize = 11.sp)
+                    Text("作者 ${AboutInfo.authors} · ${AboutInfo.location}", color = MTheme.muted, fontSize = 10.sp)
                 }
             }
             Spacer(Modifier.height(20.dp))

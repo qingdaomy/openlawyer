@@ -195,6 +195,14 @@ public final class Store {
             archived_at REAL NOT NULL,
             PRIMARY KEY (thread_id, task_id)
         );
+
+        CREATE TABLE IF NOT EXISTS thought_maps (
+            message_id TEXT PRIMARY KEY,
+            thread_id TEXT NOT NULL DEFAULT 'group',
+            task_id TEXT,
+            payload TEXT NOT NULL,
+            updated_at REAL NOT NULL
+        );
         """)
 
         // 轻量迁移：为已有数据库补列，重复执行时忽略错误
@@ -824,6 +832,38 @@ public final class Store {
             message.createdAt, message.mediaPath, message.mediaKind, message.threadId,
             message.taskId, quickJSON, caseJSON
         ])
+    }
+
+    // MARK: - 思路脑图
+
+    public func thoughtMap(messageId: String) throws -> ThoughtMapDocument? {
+        let rows = try db.query("SELECT payload FROM thought_maps WHERE message_id = ?", [messageId]) { row in
+            row.string(0)
+        }
+        guard let raw = rows.first, let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(ThoughtMapDocument.self, from: data)
+    }
+
+    public func saveThoughtMap(_ map: ThoughtMapDocument) throws {
+        let data = try JSONEncoder().encode(map)
+        guard let raw = String(data: data, encoding: .utf8) else { return }
+        try db.run("""
+        INSERT INTO thought_maps (message_id, thread_id, task_id, payload, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(message_id) DO UPDATE SET
+            thread_id = excluded.thread_id,
+            task_id = excluded.task_id,
+            payload = excluded.payload,
+            updated_at = excluded.updated_at
+        """, [map.messageId, map.threadId, map.taskId, raw, map.updatedAt.timeIntervalSince1970])
+    }
+
+    public func deleteThoughtMap(messageId: String) throws {
+        try db.run("DELETE FROM thought_maps WHERE message_id = ?", [messageId])
+    }
+
+    public func deleteThoughtMaps(threadId: String, taskId: String) throws {
+        try db.run("DELETE FROM thought_maps WHERE thread_id = ? AND task_id = ?", [threadId, taskId])
     }
 
     // MARK: - Archived chat tasks

@@ -153,9 +153,23 @@ struct MobileMe: View {
                         Text(state.hubConnected ? "已连接" : "未连接")
                             .foregroundStyle(state.hubConnected ? MTheme.green : MTheme.amber)
                     }
-                    Text("OpenLawyer v0.1.0 · Apache-2.0")
-                        .scaledFont(size: 10)
-                        .foregroundStyle(MTheme.muted)
+                    NavigationLink {
+                        MobileAboutView()
+                            .environmentObject(state)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "info.circle")
+                                .scaledFont(size: 13)
+                                .foregroundStyle(MTheme.accent)
+                            Text("关于 OpenLawyer")
+                                .scaledFont(size: 12.5)
+                                .foregroundStyle(MTheme.text)
+                            Spacer()
+                            Text("v\(OpenLawyerAbout.version)")
+                                .scaledFont(size: 10)
+                                .foregroundStyle(MTheme.muted)
+                        }
+                    }
                 }
                 .listRowBackground(MTheme.panel)
             }

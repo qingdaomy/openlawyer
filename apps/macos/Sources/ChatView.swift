@@ -17,6 +17,7 @@ struct ChatView: View {
     @State private var taskDeleteTarget: ChatTaskSummary?
     @State private var articleSheet: CaseArticleSheetData?
     @State private var articleLoadingID: String?
+    @State private var thoughtMapMessage: ChatMessage?
     @State private var selectedCaseIDsByMessage: [String: Set<String>] = [:]
     @FocusState private var inputFocused: Bool
 
@@ -70,6 +71,10 @@ struct ChatView: View {
         }
         .sheet(item: $articleSheet) { data in
             CaseArticleSheet(title: data.title, text: data.text)
+        }
+        .sheet(item: $thoughtMapMessage) { message in
+            ThoughtMapSheet(message: message)
+                .environmentObject(app)
         }
         .alert("删除任务", isPresented: Binding(
             get: { taskDeleteTarget != nil },
@@ -219,7 +224,7 @@ struct ChatView: View {
                         HStack(alignment: .top, spacing: 8) {
                             ProgressView().controlSize(.small)
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(app.caseSearchStatus ?? "助理正在处理当前任务…")
+                                Text(app.caseSearchStatus ?? app.thoughtMapStatus ?? "助理正在处理当前任务…")
                                     .scaledFont(size: 11.5)
                                     .foregroundStyle(Theme.secondary)
                                     .lineSpacing(3)
@@ -367,6 +372,11 @@ struct ChatView: View {
                             } label: {
                                 Label("导出 Word", systemImage: "doc.text")
                             }
+                            Button {
+                                thoughtMapMessage = message
+                            } label: {
+                                Label("思路脑图", systemImage: "map")
+                            }
                             Divider()
                             Button {
                                 archiveTask(containing: message)
@@ -481,6 +491,10 @@ struct ChatView: View {
                         body: message.text
                     )
                 }
+                exportActionButton("思路脑图", symbol: "map.fill", tint: Theme.purple) {
+                    thoughtMapMessage = message
+                }
+                .help("查看本次交付的工作思路脑图；可拖拽调整节点后重新整理")
                 Spacer()
             }
             .padding(.top, 2)

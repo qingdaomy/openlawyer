@@ -122,6 +122,7 @@ private fun OpenLawyerRoot(state: AndroidState) {
                     Route.ProfileEdit -> ProfileEditScreen(state)
                     Route.WorkTimeline -> WorkTimelineScreen(state)
                     Route.WorkDirectory -> WorkDirectoryScreen(state)
+                    Route.About -> AboutScreen(state)
                 }
             }
             if (route == null) {

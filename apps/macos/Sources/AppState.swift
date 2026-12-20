@@ -121,6 +121,7 @@ final class AppState: ObservableObject {
     @Published var modelTestResult = ""
     @Published var caseSearchStatus: String?
     @Published var caseSearchProgressStartedAt: Date?
+    @Published var thoughtMapStatus: String?
     @Published var articleNotice: String?
 
     struct ChatComposerSeed: Identifiable, Equatable {
@@ -1073,6 +1074,7 @@ final class AppState: ObservableObject {
         do {
             try store.deleteMessages(ids: ids)
             try? store.deleteArchivedTask(threadId: threadId, taskId: taskId)
+            try? store.deleteThoughtMaps(threadId: threadId, taskId: taskId)
         } catch {
             showToast("删除失败：\(error.localizedDescription)")
             return
@@ -1091,6 +1093,119 @@ final class AppState: ObservableObject {
         archivedTaskKeys.remove(archiveKey(threadId: threadId, taskId: taskId))
         openChatTask(threadId: threadId, taskId: taskId)
         showToast("已恢复到对话")
+    }
+
+    // MARK: - 思路脑图
+
+    func thoughtMap(for messageId: String) -> ThoughtMapDocument? {
+        try? store.thoughtMap(messageId: messageId)
+    }
+
+    func thoughtMapRequest(for message: ChatMessage) -> String {
+        let list = allThreadMessages(message.threadId)
+        if let index = list.firstIndex(where: { $0.id == message.id }) {
+            for i in stride(from: index - 1, through: 0, by: -1) where list[i].role == "user" {
+                return list[i].text
+            }
+        }
+        if let taskId = message.taskId, let snapshot = ChatTaskResolver.task(taskId: taskId, in: list) {
+            return snapshot.request.text
+        }
+        return ""
+    }
+
+    /// 打开思路脑图时按需生成（同一回复只生成一次并缓存到本地数据库）；模型不可用时自动使用本地兜底结构。
+    func loadOrGenerateThoughtMap(for message: ChatMessage) async -> ThoughtMapDocument {
+        if let saved = try? store.thoughtMap(messageId: message.id) {
+            return saved
+        }
+        let request = thoughtMapRequest(for: message)
+        let assistant = assistants.first { $0.id == message.assistantId }
+        let settings = (try? store.loadSettings()) ?? .default
+        let list = allThreadMessages(message.threadId)
+        let taskId = message.taskId ?? message.id
+        let history = ChatTaskResolver.history(for: taskId, in: list, excludingMessageId: message.id, limit: 10)
+        let root = await ThoughtMapGenerator.generate(
+            settings: settings,
+            request: request,
+            reply: message.text,
+            caseItems: message.caseItems ?? [],
+            assistantName: assistant?.name ?? "助理",
+            assistantRoleKey: assistant?.roleKey ?? "",
+            history: history
+        )
+        let doc = ThoughtMapDocument(
+            messageId: message.id,
+            threadId: message.threadId,
+            taskId: message.taskId,
+            request: request,
+            assistantId: message.assistantId,
+            assistantName: assistant?.name ?? "助理",
+            root: root
+        )
+        try? store.saveThoughtMap(doc)
+        return doc
+    }
+
+    @discardableResult
+    func saveThoughtMap(_ document: ThoughtMapDocument) -> ThoughtMapDocument {
+        var updated = document
+        updated.updatedAt = Date()
+        updated.revisedByLawyer = true
+        updated.revisionCount += 1
+        try? store.saveThoughtMap(updated)
+        return updated
+    }
+
+    /// 律师保存修改后的思路脑图后，按新脑图重新整理交付内容并追加到同一对话任务。
+    func regenerateWithThoughtMap(_ document: ThoughtMapDocument, for message: ChatMessage) {
+        let thread = message.threadId
+        let taskId = message.taskId ?? message.id
+        guard pendingTasks[taskId] == nil else {
+            showToast("当前任务正在处理中，请稍候")
+            return
+        }
+        let all = allThreadMessages(thread)
+        let history = ChatTaskResolver.history(for: taskId, in: all, excludingMessageId: message.id, limit: 10)
+        let request = document.request.isEmpty ? thoughtMapRequest(for: message) : document.request
+        let skillContext = skillDirective(for: taskId)
+        beginTask(taskId, thread: thread)
+        thoughtMapStatus = "正在按修改后的思路重新整理…"
+        selectedAssistantID = message.assistantId ?? selectedAssistantID
+        Task { [weak self] in
+            guard let self else { return }
+            let reply = await self.orchestrator.reviseWithThoughtMap(
+                request: request,
+                previousReply: message.text,
+                caseItems: message.caseItems ?? [],
+                map: document,
+                history: history,
+                preferredAssistantId: message.assistantId,
+                skillContext: skillContext
+            )
+            await MainActor.run {
+                let replyMessage = ChatMessage(
+                    role: "assistant",
+                    assistantId: reply.assistant.id,
+                    text: reply.text,
+                    threadId: thread,
+                    taskId: taskId
+                )
+                self.appendAssistantMessage(replyMessage)
+                var revisedMap = document
+                revisedMap.messageId = replyMessage.id
+                revisedMap.threadId = thread
+                revisedMap.taskId = taskId
+                revisedMap.request = request
+                revisedMap.assistantId = reply.assistant.id
+                revisedMap.assistantName = reply.assistant.name
+                revisedMap.updatedAt = Date()
+                try? self.store.saveThoughtMap(revisedMap)
+                self.endTask(taskId)
+                self.thoughtMapStatus = nil
+                self.selectedAssistantID = reply.assistant.id
+            }
+        }
     }
 
     // MARK: - Right sidebar quick actions

@@ -4,6 +4,7 @@ import SwiftUI
 struct OpenLawyerApp: App {
     @StateObject private var app = AppState()
     @StateObject private var lock = AppLockController()
+    @State private var showAbout = false
 
     var body: some Scene {
         WindowGroup {
@@ -14,10 +15,18 @@ struct OpenLawyerApp: App {
                 .preferredColorScheme(app.appearance.colorScheme)
                 .onAppear { app.applyAppearance() }
                 .onChange(of: app.appearance) { _, _ in app.applyAppearance() }
+                .sheet(isPresented: $showAbout) {
+                    AboutOpenLawyerSheet()
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1360, height: 880)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("关于 OpenLawyer") {
+                    showAbout = true
+                }
+            }
             CommandGroup(after: .newItem) {
                 Button("打开对话") { app.section = .chat }
                     .keyboardShortcut("k", modifiers: .command)

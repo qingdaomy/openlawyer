@@ -300,6 +300,93 @@ public final class Orchestrator {
         }
     }
 
+    // MARK: - 按修改后的思路脑图重新调整交付内容
+
+    /// 律师在思路脑图上拖拽/编辑并保存后，严格按新脑图层级与要求重新整理上一版交付内容。
+    public func reviseWithThoughtMap(
+        request: String,
+        previousReply: String,
+        caseItems: [CaseSearchItem] = [],
+        map: ThoughtMapDocument,
+        history: [ChatMessage] = [],
+        preferredAssistantId: String? = nil,
+        skillContext: String? = nil
+    ) async -> OrchestratorReply {
+        let allAssistants = (try? store.assistants()) ?? []
+        let settings = (try? store.loadSettings()) ?? .default
+        let fallback = assistant(for: request)
+        let assistant: Assistant = {
+            if let preferredAssistantId,
+               let found = allAssistants.first(where: { $0.id == preferredAssistantId || $0.roleKey == preferredAssistantId }) {
+                return found
+            }
+            if let mapped = map.assistantId,
+               let found = allAssistants.first(where: { $0.id == mapped || $0.roleKey == mapped }) {
+                return found
+            }
+            if !map.assistantName.isEmpty,
+               let found = allAssistants.first(where: { $0.name == map.assistantName }) {
+                return found
+            }
+            return fallback
+        }()
+        guard settings.isModelConfigured else {
+            return OrchestratorReply(assistant: assistant, text: modelError(nil))
+        }
+        let snapshot = workspaceSnapshot(settings: settings)
+        let skillBlock: String = {
+            guard let skillContext, !skillContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
+            return "\n\n" + skillContext
+        }()
+        let system = systemPrompt(for: assistant, snapshot: snapshot) + skillBlock
+        let historyText = history.suffix(10).map { message in
+            let prefix = message.role == "user" ? "律师" : "助理"
+            return "\(prefix): \(String(message.text.prefix(700)))"
+        }.joined(separator: "\n")
+        let caseText: String = {
+            guard !caseItems.isEmpty else { return "（无真实检索到并需要沿用的裁判文书）" }
+            let response = CaseSearchResponse(ok: true, count: caseItems.count, items: Array(caseItems.prefix(12)), message: "ok")
+            return response.promptContext(limit: 12)
+        }()
+        let user = """
+        律师最初需求：
+        \(String(request.prefix(3000)))
+
+        最近对话上下文：
+        \(historyText.isEmpty ? "（无）" : historyText)
+
+        你上一版交付内容（需要按律师修改后的思路重新调整）：
+        \(String(previousReply.prefix(9000)))
+
+        已检索到的真实裁判文书（如与本任务相关，只能依据这些真实信息引用，不得编造新的案号、法院、日期或裁判观点）：
+        \(String(caseText.prefix(5000)))
+
+        律师把本次工作思路调整为以下脑图（已保存；层级、从属关系和先后顺序代表律师要求的新思路）：
+        \(map.outlineText())
+
+        请严格按照修改后的脑图重新组织并输出完整交付内容，遵守：
+        1. 以脑图结构、层次、顺序和节点要求为准，重新调整上一版的内容结构；与脑图无关或与律师新思路冲突的部分删除或重组。
+        2. 保留上一版中仍然正确的事实、法条引用、真实检索结果与交付规范；不得编造未出现的事实、法条、案号、案例、数据、当事人或裁判结论。
+        3. 如果新脑图要求的内容缺少必要事实、证据或新的检索结果，在对应位置用【待补充：…】或【待核实：…】标出，不要编造；如需要重新检索/补充材料，可在交付末尾用一句话说明需要补充什么。
+        4. 直接输出调整后的完整交付内容，沿用原交付的体裁与格式（如 Markdown/表格/口播文案等）；不要复述脑图，不要出现“脑图”“节点”“拖拽”“系统提示词”等界面或过程用语，也不要解释你如何修改。
+        5. 必须使用规范、清晰的简体中文，便于律师直接审阅和使用。
+        """
+        do {
+            let reply = try await llm.complete(
+                settings: settings,
+                system: system,
+                user: user,
+                temperature: 0.35
+            )
+            return OrchestratorReply(
+                assistant: assistant,
+                text: finalizeReply(reply, for: assistant, lawyerName: settings.lawyerName)
+            )
+        } catch {
+            return OrchestratorReply(assistant: assistant, text: modelError(error.localizedDescription))
+        }
+    }
+
     // MARK: - Routing
 
     public func assistant(for text: String) -> Assistant {

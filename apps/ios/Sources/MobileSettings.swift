@@ -206,11 +206,25 @@ struct MobileSettings: View {
                 .listRowBackground(MTheme.panel)
 
                 Section("关于") {
-                    Text("OpenLawyer v0.1.0 · Apache-2.0")
-                        .scaledFont(size: 11)
-                    Text("总控、内容、客户、文书、日程、资讯六位助理。")
-                        .scaledFont(size: 10)
-                        .foregroundStyle(MTheme.muted)
+                    NavigationLink {
+                        MobileAboutView()
+                            .environmentObject(state)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "info.circle.fill")
+                                .scaledFont(size: 15)
+                                .foregroundStyle(MTheme.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("关于 OpenLawyer")
+                                    .scaledFont(size: 12.5, weight: .medium)
+                                    .foregroundStyle(MTheme.text)
+                                Text("v\(OpenLawyerAbout.version) · \(OpenLawyerAbout.licenseName) · \(OpenLawyerAbout.authors)")
+                                    .scaledFont(size: 9.5)
+                                    .foregroundStyle(MTheme.muted)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
                 }
                 .listRowBackground(MTheme.panel)
             }

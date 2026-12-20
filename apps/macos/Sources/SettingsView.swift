@@ -6,6 +6,7 @@ struct SettingsView: View {
     @EnvironmentObject var app: AppState
     @Environment(\.fontScale) private var fontScale
     @State private var showPairing = false
+    @State private var showAbout = false
     @State private var practiceAreas = PracticeAreaStore.load()
     @State private var avatar = ProfileStore.loadAvatar()
     @State private var showDouyin = false
@@ -78,6 +79,12 @@ struct SettingsView: View {
             PlatformBindSheet(target: platform)
                 .environmentObject(app)
                 .onDisappear { bindings = SocialBindingStore.all() }
+        }
+        .sheet(isPresented: $showAbout) {
+            AboutOpenLawyerSheet()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openLawyerShowAbout)) { _ in
+            showAbout = true
         }
     }
 
@@ -1187,15 +1194,37 @@ struct SettingsView: View {
 
     private var aboutCard: some View {
         settingsCard(title: "关于", symbol: "info.circle") {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("OpenLawyer v0.1.0 · Apache-2.0")
-                    .scaledFont(size: 11)
-                    .foregroundStyle(Theme.text)
-                Text("六位助理协同处理日常事务。")
-                    .scaledFont(size: 10)
-                    .foregroundStyle(Theme.muted)
-                    .lineSpacing(3)
+            Button {
+                showAbout = true
+            } label: {
+                HStack(spacing: 11) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: 34, height: 34)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("OpenLawyer v\(OpenLawyerAbout.version)")
+                            .scaledFont(size: 12, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                        Text("\(OpenLawyerAbout.licenseName) · 作者 \(OpenLawyerAbout.authors) · \(OpenLawyerAbout.location)")
+                            .scaledFont(size: 10)
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Text("查看介绍")
+                        .scaledFont(size: 10.5, weight: .medium)
+                        .foregroundStyle(Theme.accent)
+                    Image(systemName: "chevron.right")
+                        .scaledFont(size: 10, weight: .semibold)
+                        .foregroundStyle(Theme.muted)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help("查看版本、作者、Git 地址与开源协议")
         }
     }
 
