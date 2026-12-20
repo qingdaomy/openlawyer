@@ -51,6 +51,8 @@ final class LegalSkillSampleTests: XCTestCase {
             XCTAssertTrue(context.contains(skill.body), "\(id) 技能正文未完整注入")
             XCTAssertTrue(context.contains("不得虚构执行结果"), "\(id) 缺少防幻觉护栏")
             XCTAssertTrue(context.contains("待补充材料/待核验"), "\(id) 缺少材料缺失处理")
+            XCTAssertTrue(context.contains("一律不写占位链接"), "\(id) 缺少占位链接/内部标识清理要求")
+            XCTAssertTrue(context.contains("CASE_SEARCH"), "\(id) 未说明内置检索能力可用")
             if !skill.scripts.isEmpty || !skill.references.isEmpty {
                 XCTAssertTrue(context.contains("未随应用打包"), "\(id) 缺少脚本/参考文件降级说明")
             }
