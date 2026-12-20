@@ -19,6 +19,9 @@ public struct CaseSearchParsedConditions: Sendable {
     public let province: String?
     public let city: String?
     public let region: String?
+    public let party: String?
+    public let lawFirm: String?
+    public let lawyer: String?
     public let courtLevel: String?
     public let caseType: String?
     public let procedureType: String?
@@ -32,6 +35,7 @@ public struct CaseSearchParsedConditions: Sendable {
 
     public var hasStructuredCondition: Bool {
         [cause, caseName, caseNo, courtName, province, city, region, courtLevel,
+         party, lawFirm, lawyer,
          caseType, procedureType, documentType, dateFrom, dateTo, caseLevel,
          publicType, keywordScope]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -681,17 +685,23 @@ public enum CaseSearchNaturalLanguage {
         // 3. 法院（高院/中院缩写或完整法院名称）
         let court = extractCourt(from: &text)
 
-        // 4. 省 / 市
+        // 4. 主体实体：律所 / 律师 / 当事人公司
+        //    先移除机构与姓名，避免“青岛泰基置业有限公司”“山东某某律师事务所”里的地名被误当成
+        //    检索地域限制（跨区/省高院案件会被漏掉）。
+        let entities = extractEntities(from: &text)
+
+        // 5. 省 / 市
         let region = extractRegion(from: &text)
 
-        // 5. 案由 / 罪名（需要在识别到检索意图时允许民事口语简称映射）
+        // 6. 案由 / 罪名（需要在识别到检索意图时允许民事口语简称映射）
         let hasRegion = region.province != nil || region.city != nil || court.province != nil || court.city != nil
         let hasDate = dates.from != nil || dates.to != nil
-        let preliminaryAllowBare = detectCaseSearchIntent(original, hasRegion: hasRegion, cause: nil, hasDate: hasDate)
+        let hasEntity = entities.lawFirm != nil || entities.lawyer != nil || entities.party != nil
+        let preliminaryAllowBare = detectCaseSearchIntent(original, hasRegion: hasRegion, cause: nil, hasDate: hasDate, hasEntity: hasEntity)
             || caseNouns.contains { original.contains($0) }
             || searchCues.contains { original.contains($0) }
         let cause = extractCause(from: &text, allowBareCivil: preliminaryAllowBare)
-        let intent = detectCaseSearchIntent(original, hasRegion: hasRegion, cause: cause?.canonical, hasDate: hasDate)
+        let intent = detectCaseSearchIntent(original, hasRegion: hasRegion, cause: cause?.canonical, hasDate: hasDate, hasEntity: hasEntity)
 
         // 6. 诉讼/文书等结构化条件
         let attributes = extractAttributes(from: &text, cause: cause?.canonical, allowBareCivil: preliminaryAllowBare)
@@ -721,12 +731,17 @@ public enum CaseSearchNaturalLanguage {
 
         // 8. 抽取真正适合全文检索的关键词（剔除所有条件词和口头沟通语）
         let searchableText = text
-        let keywords = extractKeywords(
+        let rawKeywords = extractKeywords(
             from: searchableText,
             cause: cause?.canonical,
             maxKeywords: max(0, maxKeywords),
             relationPhrases: attributes.removablePhrases,
             originalText: original
+        )
+        let keywords = mergedKeywords(
+            primary: companyCoreKeyword(from: entities.party),
+            secondary: rawKeywords,
+            maxCount: max(0, maxKeywords)
         )
 
         return CaseSearchParsedConditions(
@@ -738,6 +753,9 @@ public enum CaseSearchNaturalLanguage {
             province: province,
             city: city,
             region: nil,
+            party: entities.party,
+            lawFirm: entities.lawFirm,
+            lawyer: entities.lawyer,
             courtLevel: court.level ?? inferCourtLevel(from: court.name),
             caseType: caseType,
             procedureType: procedure,
@@ -824,6 +842,15 @@ public enum CaseSearchNaturalLanguage {
             if let p = province, municipalityFullNames.contains(p) { city = nil }
         }
 
+        let resolvedParty = canonicalPlainField(request.party) ?? parsedQuery.party
+        let resolvedLawFirm = canonicalPlainField(request.lawFirm) ?? parsedQuery.lawFirm
+        let resolvedLawyer = canonicalPlainField(request.lawyer) ?? parsedQuery.lawyer
+        let companyCore = companyCoreKeyword(from: resolvedParty)
+
+        func mergeCompany(_ base: String, budget: Int) -> String {
+            mergedKeywords(primary: companyCore, secondary: base, maxCount: max(1, min(2, budget)))
+        }
+
         var cause = canonicalCauseField(request.cause)
         if cause == nil { cause = parsedQuery.cause }
         if let rawCause = request.cause?.trimmingCharacters(in: .whitespacesAndNewlines), !rawCause.isEmpty, cause == nil {
@@ -832,7 +859,7 @@ public enum CaseSearchNaturalLanguage {
             if !extra.isEmpty, parsedQuery.query.isEmpty {
                 return finalize(
                     request: request,
-                    query: extra,
+                    query: mergeCompany(extra, budget: queryKeywordBudget),
                     cause: nil,
                     province: province,
                     city: city,
@@ -846,7 +873,10 @@ public enum CaseSearchNaturalLanguage {
                     dateTo: normalizeDate(request.dateTo, isEnd: true) ?? parsedQuery.dateTo,
                     caseLevel: normalizeCaseLevel(request.caseLevel) ?? parsedQuery.caseLevel,
                     publicType: normalizePublicType(request.publicType),
-                    caseName: canonicalPlainField(request.caseName) ?? parsedQuery.caseName
+                    caseName: canonicalPlainField(request.caseName) ?? parsedQuery.caseName,
+                    party: resolvedParty,
+                    lawFirm: resolvedLawFirm,
+                    lawyer: resolvedLawyer
                 )
             }
         }
@@ -859,13 +889,15 @@ public enum CaseSearchNaturalLanguage {
         }()
         let query: String
         if rawQuery.isEmpty {
-            query = causeFieldKeywords
+            query = mergeCompany(causeFieldKeywords, budget: queryKeywordBudget)
         } else if parsedQuery.hasStructuredCondition || conversationalQuery {
             let merged = [causeFieldKeywords, parsedQuery.query].filter { !$0.isEmpty }.joined(separator: " ")
-            query = sanitizeKeywordQuery(merged, cause: cause, maxKeywords: min(2, max(1, queryKeywordBudget)))
+            let sanitized = sanitizeKeywordQuery(merged, cause: cause, maxKeywords: min(2, max(1, queryKeywordBudget)))
+            query = mergeCompany(sanitized, budget: queryKeywordBudget)
         } else {
             // 用户手动输入的关键词列表：原样保留有效短词，只去掉偶发口语。
-            query = sanitizeKeywordQuery(rawQuery, cause: cause, maxKeywords: max(1, queryKeywordBudget))
+            let sanitized = sanitizeKeywordQuery(rawQuery, cause: cause, maxKeywords: max(1, queryKeywordBudget))
+            query = mergeCompany(sanitized, budget: queryKeywordBudget)
         }
 
         let resolvedCaseNo = normalizeCaseNo(request.caseNo) ?? parsedQuery.caseNo
@@ -895,7 +927,10 @@ public enum CaseSearchNaturalLanguage {
             dateTo: resolvedDateTo,
             caseLevel: resolvedCaseLevel,
             publicType: resolvedPublicType,
-            caseName: resolvedCaseName
+            caseName: resolvedCaseName,
+            party: resolvedParty,
+            lawFirm: resolvedLawFirm,
+            lawyer: resolvedLawyer
         )
     }
 
@@ -915,7 +950,10 @@ public enum CaseSearchNaturalLanguage {
         dateTo: String?,
         caseLevel: String?,
         publicType: String?,
-        caseName: String?
+        caseName: String?,
+        party: String? = nil,
+        lawFirm: String? = nil,
+        lawyer: String? = nil
     ) -> CaseSearchRequest? {
         let inferredCaseType = caseType ?? inferCaseType(cause: cause, explicit: nil)
         let inferredProcedure = procedureType ?? normalizeProcedure(nil, caseType: inferredCaseType)
@@ -935,7 +973,10 @@ public enum CaseSearchNaturalLanguage {
             dateTo: dateTo,
             caseLevel: caseLevel,
             publicType: publicType,
-            caseName: caseName
+            caseName: caseName,
+            party: party,
+            lawFirm: lawFirm,
+            lawyer: lawyer
         )
     }
 
@@ -955,7 +996,10 @@ public enum CaseSearchNaturalLanguage {
         dateTo: String?,
         caseLevel: String?,
         publicType: String?,
-        caseName: String? = nil
+        caseName: String? = nil,
+        party: String? = nil,
+        lawFirm: String? = nil,
+        lawyer: String? = nil
     ) -> CaseSearchRequest? {
         let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanCause = cause?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -963,9 +1007,9 @@ public enum CaseSearchNaturalLanguage {
         let cleanCaseNo = caseNo?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanCaseName = caseName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanJudge = canonicalPlainField(request.judge)
-        let cleanParty = canonicalPlainField(request.party)
-        let cleanLawFirm = canonicalPlainField(request.lawFirm)
-        let cleanLawyer = canonicalPlainField(request.lawyer)
+        let cleanParty = canonicalPlainField(party ?? request.party)
+        let cleanLawFirm = canonicalPlainField(lawFirm ?? request.lawFirm)
+        let cleanLawyer = canonicalPlainField(lawyer ?? request.lawyer)
         let cleanLegalBasis = canonicalPlainField(request.legalBasis)
 
         var resolvedCause = cleanCause?.isEmpty == true ? nil : cleanCause
@@ -1024,7 +1068,7 @@ public enum CaseSearchNaturalLanguage {
 
     // MARK: 意图判断
 
-    private static func detectCaseSearchIntent(_ text: String, hasRegion: Bool, cause: String?, hasDate: Bool) -> Bool {
+    private static func detectCaseSearchIntent(_ text: String, hasRegion: Bool, cause: String?, hasDate: Bool, hasEntity: Bool = false) -> Bool {
         let hasCaseNoun = caseNouns.contains { text.contains($0) }
         let hasLawOnly = lawOnlyTokens.contains { text.contains($0) }
         if hasLawOnly && !hasCaseNoun && !text.contains("案例") && !text.contains("判例") {
@@ -1042,7 +1086,11 @@ public enum CaseSearchNaturalLanguage {
         // 没有“案例/判例”字样时，只有明确的法律检索条件（案由+地区/时间，或明确检索动词）才进入案例检索，
         // 避免把普通法律咨询或法条查询误判成裁判文书检索。
         if hasLawOnly { return false }
-        if hasSearchCue && (hasOutcomeCue || hasRegion || hasDate || cause != nil) { return true }
+        if hasSearchCue && (hasOutcomeCue || hasRegion || hasDate || cause != nil || hasEntity) { return true }
+        if hasEntity && (text.contains("代理") || text.contains("委托") || text.contains("涉及"))
+            && (text.contains("案件") || text.contains("案子") || text.contains("诉讼") || text.contains("情况")) {
+            return true
+        }
         if outcomeCues.contains(where: { text.contains($0) }) && hasRegion && hasDate { return true }
         if cause != nil && (hasOutcomeCue || (hasRegion && hasDate)) { return true }
         if cause != nil && !hasRegion && !hasDate {
@@ -1483,6 +1531,196 @@ public enum CaseSearchNaturalLanguage {
         return nil
     }
 
+    // MARK: 提取：当事人 / 律所 / 律师
+
+    private struct ExtractedEntities {
+        let lawFirm: String?
+        let lawyer: String?
+        let party: String?
+    }
+
+    private static let lawFirmSuffixes = ["律师事务所分所", "律师事务所", "法律服务所", "律师所"]
+    private static let partyOrganizationSuffixes = [
+        "有限责任公司", "股份有限公司", "集团有限公司", "有限公司", "集团公司", "合伙企业", "个体工商户",
+        "银行", "医院", "学校", "大学", "学院", "研究院", "研究所", "协会", "学会", "合作社", "工作室",
+        "经营部", "商行", "公司"
+    ]
+    private static let organizationPrefixMarkers = [
+        "帮我查一下", "帮我查询", "帮我查", "帮我找", "查一下", "找一下", "查询", "检索", "了解一下", "了解",
+        "请问", "麻烦", "帮忙", "我想", "我要", "再查", "再让你", "让你", "给我", "帮我", "关于", "有关",
+        "涉及", "针对", "以及", "还有", "另外", "同时", "或者", "这家", "那家", "这个", "那个", "一家", "一个",
+        "当事人", "原告", "被告", "第三人", "申请人", "被执行人", "客户", "对方", "律师", "这里", "那边", "这边",
+        "他代理", "她代理", "其代理", "他委托", "她委托", "其委托", "他起诉", "她起诉", "其起诉", "他名下", "她名下", "其名下",
+        "代理", "委托", "起诉", "辩护", "查询", "查找", "搜索", "知道", "情况", "案件", "案子", "官司", "诉讼"
+    ]
+    private static let organizationCutSingleChars: [String] = ["的", "是", "在", "为", "把", "被", "由", "给", "让", "他", "她", "其", "该", "这", "那", "我", "你", "和", "与", "及", "或"]
+
+    private static func bestOrganizationMatch(in text: String, suffixes: [String], bareCompanyMinPrefix: Int = 4) -> (name: String, range: NSRange)? {
+        let ns = text as NSString
+        struct Match {
+            let name: String
+            let range: NSRange
+        }
+        var matches: [Match] = []
+        for suffix in suffixes {
+            var search = NSRange(location: 0, length: ns.length)
+            while true {
+                let found = ns.range(of: suffix, options: [], range: search)
+                if found.location == NSNotFound { break }
+                let suffixEnd = found.location + found.length
+                var start = found.location
+                let minStart = max(0, found.location - 38)
+                while start > minStart {
+                    let prev = ns.substring(with: NSRange(location: start - 1, length: 1))
+                    if prev.rangeOfCharacter(from: punctuation) != nil || prev == " " || prev == "\n" || prev == "\t" { break }
+                    start -= 1
+                }
+                var prefix = ns.substring(with: NSRange(location: start, length: found.location - start))
+                // 从后往前剥离叙述词（代理/查询/当事人等），只留下机构名称主体；截断到结尾为空说明这里不是具体机构名。
+                var cutEnd = 0
+                for marker in organizationPrefixMarkers {
+                    if let r = prefix.range(of: marker, options: .backwards) {
+                        let endOffset = prefix.distance(from: prefix.startIndex, to: r.upperBound)
+                        if endOffset > cutEnd { cutEnd = endOffset }
+                    }
+                }
+                if cutEnd > 0 {
+                    if cutEnd >= prefix.utf16.count {
+                        prefix = ""
+                    } else {
+                        let idx = prefix.utf16.index(prefix.utf16.startIndex, offsetBy: cutEnd)
+                        prefix = String(prefix[idx...])
+                    }
+                }
+                prefix = prefix.trimmingCharacters(in: CharacterSet(charactersIn: " ，,。；;：:、"))
+                // 单字口语/的残余（姓名或公司字号里不会以这些开头时）
+                while let first = prefix.first, organizationCutSingleChars.contains(String(first)), prefix.count >= 2 {
+                    prefix.removeFirst()
+                }
+                let name = prefix + suffix
+                let minPrefix = (suffix == "公司" || suffix == "商行" || suffix == "经营部" || suffix == "工作室") ? bareCompanyMinPrefix : 2
+                let genericEndings = ["一家", "一个", "这家", "那家", "某家", "几家", "多家", "两家", "三家", "这家公司", "那家公司", "某公司", "该公司", "某", "该", "本", "贵", "我", "你", "他", "她", "其", "上述", "前述", "关联", "涉案", "相关"]
+                let genericCompany = genericEndings.contains { prefix == $0 || prefix.hasSuffix($0) }
+                let narrativeContains = ["有没有", "没有", "起诉", "查询", "检索", "查一下", "找一下", "帮我", "请问", "麻烦", "了解", "知道", "情况", "案件", "案子", "官司", "律师", "客户", "当事人", "他们", "我们", "你们", "跳槽", "货款", "欠款", "转账", "微信", "聊天记录", "合同", "纠纷", "违约金", "判决", "裁定", "法院", "代理", "委托"].contains { prefix.contains($0) }
+                if prefix.count >= minPrefix, !genericCompany, !narrativeContains, name.count >= 4, name.count <= 40 {
+                    let startLoc = found.location - prefix.utf16.count
+                    if startLoc >= 0 {
+                        matches.append(Match(name: name, range: NSRange(location: startLoc, length: prefix.utf16.count + found.length)))
+                    }
+                }
+                search = NSRange(location: suffixEnd, length: ns.length - suffixEnd)
+            }
+        }
+        guard let best = matches.sorted(by: { a, b in
+            if a.range.location != b.range.location { return a.range.location < b.range.location }
+            return a.range.length > b.range.length
+        }).first else { return nil }
+        return (best.name, best.range)
+    }
+
+    private static func extractLawyerName(from text: inout String) -> String? {
+        let ns = text as NSString
+        let generic = ["这位", "那位", "一位", "代理", "委托", "辩护", "执业", "专业", "法律", "本所", "该所", "我们", "你们", "他们", "本人", "原告", "被告", "当事", "对方", "律师", "主任", "合伙", "实习", "知名", "资深", "大律", "小律", "老律", "女律", "男律", "上述", "前述", "相关", "涉案"]
+        let boundaryMarkers = ["的", "请", "找", "问", "让", "叫", "是", "他", "她", "其", "该", "这", "那", "我", "你", "您", "们", "位", "名", "把", "被", "给", "、", "，", ",", "。", " ", "：", ":", "；", ";", "（", "(", "）", ")", "代理", "委托", "联系", "咨询", "辩护", "执业", "主任", "合伙人", "本所", "该所", "律所", "所里", "我们", "你们", "他们", "帮我", "查一下", "找一下", "请问", "麻烦", "查询", "检索", "律师"]
+        var search = NSRange(location: 0, length: ns.length)
+        while true {
+            let found = ns.range(of: "律师", options: [], range: search)
+            if found.location == NSNotFound { break }
+            let afterEnd = found.location + found.length
+            let afterLen = min(4, ns.length - afterEnd)
+            let after = afterLen > 0 ? ns.substring(with: NSRange(location: afterEnd, length: afterLen)) : ""
+            if after.hasPrefix("事务所") || after.hasPrefix("所") {
+                search = NSRange(location: afterEnd, length: ns.length - afterEnd)
+                continue
+            }
+            let prefixStart = max(0, found.location - 16)
+            var prefix = ns.substring(with: NSRange(location: prefixStart, length: found.location - prefixStart))
+            // 截到最后一个边界/叙述词
+            var cutOffset = 0
+            for marker in boundaryMarkers {
+                if let r = prefix.range(of: marker, options: .backwards) {
+                    let off = prefix.distance(from: prefix.startIndex, to: r.upperBound)
+                    if off > cutOffset { cutOffset = off }
+                }
+            }
+            if cutOffset > 0 {
+                if cutOffset >= prefix.utf16.count {
+                    prefix = ""
+                } else {
+                    let idx = prefix.utf16.index(prefix.utf16.startIndex, offsetBy: cutOffset)
+                    prefix = String(prefix[idx...])
+                }
+            }
+            // 姓名 2-4 个汉字（可含 ·）
+            if let regex = try? NSRegularExpression(pattern: "([\\u4e00-\\u9fa5·]{2,4})$"),
+               let match = regex.firstMatch(in: prefix, range: NSRange(location: 0, length: (prefix as NSString).length)) {
+                let candidate = (prefix as NSString).substring(with: match.range(at: 1))
+                if !generic.contains(candidate), !generic.contains(where: { candidate.hasPrefix($0) || candidate.hasSuffix($0) }) {
+                    let removeLoc = found.location - candidate.utf16.count
+                    if removeLoc >= 0 {
+                        let removeRange = NSRange(location: removeLoc, length: candidate.utf16.count)
+                        text = (text as NSString).replacingCharacters(in: removeRange, with: " ")
+                        return candidate
+                    }
+                }
+            }
+            search = NSRange(location: afterEnd, length: ns.length - afterEnd)
+        }
+        return nil
+    }
+
+    private static func extractEntities(from text: inout String) -> ExtractedEntities {
+        var working = text
+        var lawFirm: String?
+        var lawyer: String?
+        var party: String?
+        if let firm = bestOrganizationMatch(in: working, suffixes: lawFirmSuffixes, bareCompanyMinPrefix: 2) {
+            lawFirm = firm.name
+            working = (working as NSString).replacingCharacters(in: firm.range, with: " ")
+        }
+        lawyer = extractLawyerName(from: &working)
+        if let company = bestOrganizationMatch(in: working, suffixes: partyOrganizationSuffixes, bareCompanyMinPrefix: 4) {
+            // 排除律师事务所等法律服务机构被当成当事人公司
+            let excluded: [String] = ["律师事务所", "法律服务所", "律师所", "事务所"]
+            let bad = excluded.contains { company.name.contains($0) } || company.name == lawFirm
+            if !bad {
+                party = company.name
+                working = (working as NSString).replacingCharacters(in: company.range, with: " ")
+            }
+        }
+        text = working
+        return ExtractedEntities(lawFirm: lawFirm, lawyer: lawyer, party: party)
+    }
+
+    private static let orgContextCutMarkers = ["法院", "审理", "判决", "裁定", "案件", "案例", "判例", "起诉", "代理", "委托", "纠纷", "仲裁", "检察", "公安", "执行", "诉讼", "律师"]
+
+    private static func isInsideOrganizationName(_ text: String, matchRange: NSRange) -> Bool {
+        let ns = text as NSString
+        let start = matchRange.location + matchRange.length
+        let maxLen = min(32, ns.length - start)
+        guard maxLen > 0 else { return false }
+        var segment = ns.substring(with: NSRange(location: start, length: maxLen))
+        let separators = ["，", ",", "。", "；", ";", "：", ":", "？", "?", "！", "!", "（", "(", "）", ")", "\n", "\t", " "]
+        for sep in separators {
+            if let r = segment.range(of: sep) {
+                segment = String(segment[..<r.lowerBound])
+            }
+        }
+        var cutoff = segment.endIndex
+        for marker in orgContextCutMarkers {
+            if let r = segment.range(of: marker), r.lowerBound < cutoff { cutoff = r.lowerBound }
+        }
+        let tail = String(segment[..<cutoff])
+        // “被告是山东一家公司”“在山东的企业”等是地域限定，不是具体机构名称中的地名，应保留地域条件。
+        let core = tail.trimmingCharacters(in: CharacterSet(charactersIn: "的 "))
+        if let regex = try? NSRegularExpression(pattern: "^(?:一家|一个|这家|那家|几家|多家|两家|三家|某|该|本)?(?:公司|企业|单位)$"),
+           regex.firstMatch(in: core, range: NSRange(location: 0, length: (core as NSString).length)) != nil {
+            return false
+        }
+        let suffixes = lawFirmSuffixes + partyOrganizationSuffixes + ["律师事务所", "事务所"]
+        return suffixes.contains { tail.contains($0) }
+    }
+
     // MARK: 提取：地域
 
     private static func extractRegion(from text: inout String) -> (province: String?, city: String?) {
@@ -1490,22 +1728,27 @@ public enum CaseSearchNaturalLanguage {
         var city: String?
         let ns = text as NSString
 
-        // 省份（全称优先于简称）
+        // 省份（全称优先于简称）。忽略公司/律所名称中的地名，例如“青岛泰基置业有限公司”“山东天颐临律师事务所”。
         let provinceAliases = provinces.sorted { $0.alias.count > $1.alias.count }
-        var bestProvinceRange: NSRange?
+        var bestProvince: (range: NSRange, full: String)?
         for item in provinceAliases {
-            let range = ns.range(of: item.alias)
-            if range.location != NSNotFound {
-                if bestProvinceRange == nil || range.location < bestProvinceRange!.location
-                    || (range.location == bestProvinceRange!.location && range.length > bestProvinceRange!.length) {
-                    bestProvinceRange = range
-                    province = item.full
+            var search = NSRange(location: 0, length: ns.length)
+            while true {
+                let r = ns.range(of: item.alias, options: [], range: search)
+                if r.location == NSNotFound { break }
+                if !isInsideOrganizationName(text, matchRange: r) {
+                    if bestProvince == nil || r.location < bestProvince!.range.location
+                        || (r.location == bestProvince!.range.location && r.length > bestProvince!.range.length) {
+                        bestProvince = (r, item.full)
+                    }
                 }
+                search = NSRange(location: r.location + r.length, length: ns.length - (r.location + r.length))
             }
         }
-        if let range = bestProvinceRange {
-            let matched = ns.substring(with: range)
+        if let best = bestProvince {
+            let matched = ns.substring(with: best.range)
             text = text.replacingOccurrences(of: matched, with: " ")
+            province = best.full
         }
 
         // 城市
@@ -1513,30 +1756,35 @@ public enum CaseSearchNaturalLanguage {
         var bestCity: (range: NSRange, full: String, province: String)?
         for item in cities {
             let full = item.name + "市"
-            let fullRange = ns2.range(of: full)
-            if fullRange.location != NSNotFound {
-                if bestCity == nil || fullRange.location < bestCity!.range.location
-                    || (fullRange.location == bestCity!.range.location && fullRange.length > bestCity!.range.length) {
-                    bestCity = (fullRange, full, item.province)
+            var search = NSRange(location: 0, length: ns2.length)
+            while true {
+                let fullRange = ns2.range(of: full, options: [], range: search)
+                if fullRange.location == NSNotFound { break }
+                if !isInsideOrganizationName(text, matchRange: fullRange) {
+                    if bestCity == nil || fullRange.location < bestCity!.range.location
+                        || (fullRange.location == bestCity!.range.location && fullRange.length > bestCity!.range.length) {
+                        bestCity = (fullRange, full, item.province)
+                    }
                 }
+                search = NSRange(location: fullRange.location + fullRange.length, length: ns2.length - (fullRange.location + fullRange.length))
             }
             if !ambiguousCityNames.contains(item.name) {
-                var searchRange = NSRange(location: 0, length: ns2.length)
+                var searchBare = NSRange(location: 0, length: ns2.length)
                 while true {
-                    let r = ns2.range(of: item.name, options: [], range: searchRange)
+                    let r = ns2.range(of: item.name, options: [], range: searchBare)
                     if r.location == NSNotFound { break }
                     let end = r.location + r.length
                     let afterRange = NSRange(location: end, length: min(6, ns2.length - end))
                     let after = afterRange.length > 0 ? ns2.substring(with: afterRange) : ""
                     let skip = bareCityFollowingSkips.contains { after.hasPrefix($0) }
                     let isPartOfFull = after.hasPrefix("市")
-                    if !skip && !isPartOfFull {
+                    if !skip && !isPartOfFull && !isInsideOrganizationName(text, matchRange: r) {
                         if bestCity == nil || r.location < bestCity!.range.location
                             || (r.location == bestCity!.range.location && r.length > bestCity!.range.length) {
                             bestCity = (r, full, item.province)
                         }
                     }
-                    searchRange = NSRange(location: end, length: ns2.length - end)
+                    searchBare = NSRange(location: end, length: ns2.length - end)
                 }
             }
         }
@@ -1962,8 +2210,71 @@ public enum CaseSearchNaturalLanguage {
     private static func canonicalPlainField(_ raw: String?) -> String? {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
         let cleaned = raw.trimmingCharacters(in: CharacterSet(charactersIn: " ，,。；;：:"))
-        guard cleaned.count <= 40, !looksConversational(cleaned) else { return nil }
+        guard cleaned.count >= 1, cleaned.count <= 40 else { return nil }
+        // 注意不能用泛化的 looksConversational：机构名里合法包含“律师”“公司”“有”“查”等字，
+        // 只需要拦截真正的对话指令短语。
+        let chatMarkers = ["帮我", "查一下", "查询", "检索", "搜索", "请问", "有没有", "类似", "这样的", "案例", "判例", "怎么", "如何", "麻烦", "看看", "找一下", "我想", "再查", "再让", "代理的", "他代理", "她代理", "其代理"]
+        guard !chatMarkers.contains(where: { cleaned.contains($0) }) else { return nil }
         return cleaned
+    }
+
+    // MARK: 公司当事人 -> 全文核心词
+
+    private static let companyNameSuffixes = [
+        "股份有限公司", "有限责任公司", "集团有限公司", "有限公司", "集团公司",
+        "合伙企业", "个体工商户", "公司", "商行", "经营部", "工作室", "银行",
+        "医院", "学校", "大学", "学院", "研究院", "研究所", "协会", "学会", "合作社"
+    ]
+
+    /// 裁判文书网“当事人”高级字段（s17）对自由文本公司名并不可用（实测返回 0），
+    /// 用公司字号核心词走全文检索最稳定：如“青岛泰基置业有限公司”->“泰基置业”。
+    private static func companyCoreKeyword(from party: String?) -> String? {
+        guard var core = party?.trimmingCharacters(in: .whitespacesAndNewlines), !core.isEmpty else { return nil }
+        for suffix in companyNameSuffixes where core.hasSuffix(suffix) && core.count > suffix.count {
+            core = String(core.dropLast(suffix.count))
+            break
+        }
+        var regionAliases: [String] = []
+        for item in provinces.sorted(by: { $0.alias.count > $1.alias.count }) {
+            regionAliases.append(item.full)
+            regionAliases.append(item.alias)
+        }
+        for item in cities.sorted(by: { $0.name.count > $1.name.count }) {
+            regionAliases.append(item.name + "市")
+            regionAliases.append(item.name)
+        }
+        var changed = true
+        var guardCount = 0
+        while changed, guardCount < 3 {
+            changed = false
+            guardCount += 1
+            for alias in regionAliases.sorted(by: { $0.count > $1.count }) where alias.count >= 2 {
+                if core.hasPrefix(alias), core.count - alias.count >= 2 {
+                    core = String(core.dropFirst(alias.count))
+                    changed = true
+                    break
+                }
+            }
+        }
+        core = core.trimmingCharacters(in: CharacterSet(charactersIn: " ，,。；;：:、（）()"))
+        guard core.count >= 2, core.count <= 12 else { return nil }
+        if core == "有限" || core == "股份" || core == "集团" || core == "实业" || core == "发展" { return nil }
+        return core
+    }
+
+    private static func mergedKeywords(primary: String?, secondary: String, maxCount: Int) -> String {
+        guard maxCount > 0 else { return "" }
+        var result: [String] = []
+        func appendToken(_ token: String) {
+            let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !result.contains(trimmed), result.count < maxCount else { return }
+            result.append(trimmed)
+        }
+        if let primary {
+            for token in primary.split(separator: " ").map(String.init) { appendToken(token) }
+        }
+        for token in secondary.split(separator: " ").map(String.init) { appendToken(token) }
+        return result.joined(separator: " ")
     }
 
     // MARK: 关键词提炼
@@ -2250,7 +2561,7 @@ public enum CaseSearchNaturalLanguage {
     private static func emptyResult() -> CaseSearchParsedConditions {
         CaseSearchParsedConditions(
             query: "", cause: nil, caseName: nil, caseNo: nil, courtName: nil,
-            province: nil, city: nil, region: nil, courtLevel: nil, caseType: nil,
+            province: nil, city: nil, region: nil, party: nil, lawFirm: nil, lawyer: nil, courtLevel: nil, caseType: nil,
             procedureType: nil, documentType: nil, dateFrom: nil, dateTo: nil,
             caseLevel: nil, publicType: nil, keywordScope: nil, isCaseSearchIntent: false
         )

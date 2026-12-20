@@ -1071,7 +1071,8 @@ public final class HubServer {
                 if skillUse == nil, let request = CaseSearchIntent.extractRequest(from: body.text, limit: 50) {
                     let result: CaseSearchResponse
                     let labelParts: [String?] = [
-                        request.query, request.cause, request.caseNo, request.courtName,
+                        request.query, request.cause, request.caseNo, request.party,
+                        request.lawFirm, request.lawyer, request.courtName,
                         request.province, request.city, request.dateFrom, request.dateTo
                     ]
                     let label = labelParts

@@ -499,7 +499,7 @@ async function main() {
   const scopeKey = scopeMap[String(params.keywordScope || '全文')] || 's21';
   const advancedFields = ['cause', 'caseName', 'caseNo', 'courtName', 'province', 'city', 'region',
     'courtLevel', 'caseType', 'procedureType', 'documentType', 'dateFrom', 'dateTo', 'caseLevel',
-    'publicType', 'judge', 'party', 'lawFirm', 'lawyer', 'legalBasis'];
+    'publicType', 'judge', 'lawFirm', 'lawyer', 'legalBasis'];
   const hasAdvanced = advancedFields.some((key) => String(params[key] || '').trim().length > 0);
   if (!query && !hasAdvanced) {
     print({ ok: false, count: 0, items: [], message: '请至少填写一个检索条件' });
@@ -535,7 +535,7 @@ async function main() {
     add('s44', params.caseLevel);
     add('s43', params.publicType);
     add('s18', params.judge);
-    add('s17', params.party);
+    // 注意：裁判文书网 s17 当事人字段对自由文本公司名返回 0 条；公司名已转为字号核心词放进 s21 全文检索。
     add('s20', params.lawFirm);
     add('s19', params.lawyer);
     add('flyj', params.legalBasis);
@@ -797,6 +797,9 @@ async function main() {
       const bits = [];
       if (query) bits.push(query);
       if (causeName) bits.push(causeName);
+      if (String(params.party || '').trim()) bits.push('当事人：' + String(params.party).trim());
+      if (String(params.lawFirm || '').trim()) bits.push('律所：' + String(params.lawFirm).trim());
+      if (String(params.lawyer || '').trim()) bits.push('律师：' + String(params.lawyer).trim());
       if (provinceName) bits.push(provinceName);
       if (cityName) bits.push(cityName);
       if (params.dateFrom || params.dateTo) bits.push(`${params.dateFrom || '不限'} 至 ${params.dateTo || '不限'}`);

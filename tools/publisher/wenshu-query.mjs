@@ -129,6 +129,39 @@ export function sanitizeQuery(raw, cause = '', maxKeywords = 4) {
   return ordered.slice(0, maxKeywords).join(' ');
 }
 
+// 公司当事人 -> 全文核心词（裁判文书网 s17 当事人字段不支持自由文本，实测返回 0）
+function companyCoreKeyword(party) {
+  let core = String(party || '').trim();
+  if (!core) return '';
+  const suffixes = ['股份有限公司', '有限责任公司', '集团有限公司', '有限公司', '集团公司', '合伙企业', '个体工商户', '公司', '商行', '经营部', '工作室', '银行', '医院', '学校', '大学', '学院', '研究院', '研究所', '协会', '学会', '合作社'];
+  for (const suffix of suffixes) {
+    if (core.endsWith(suffix) && core.length > suffix.length) {
+      core = core.slice(0, -suffix.length);
+      break;
+    }
+  }
+  const aliases = [...Object.keys(PROVINCE_MAP), ...Object.keys(CITY_MAP), ...Object.keys(CITY_MAP).map((c) => c.replace(/市$/, ''))]
+    .filter((alias) => alias.length >= 2)
+    .sort((a, b) => b.length - a.length);
+  let changed = true;
+  let guard = 0;
+  while (changed && guard < 3) {
+    changed = false;
+    guard += 1;
+    for (const alias of aliases) {
+      if (core.startsWith(alias) && core.length - alias.length >= 2) {
+        core = core.slice(alias.length);
+        changed = true;
+        break;
+      }
+    }
+  }
+  core = core.replace(/^[ ，,。；;：:、（）()]+|[ ，,。；;：:、（）()]+$/g, '');
+  if (core.length < 2 || core.length > 12) return '';
+  if (['有限', '股份', '集团', '实业', '发展'].includes(core)) return '';
+  return core;
+}
+
 export function normalizeParams(rawParams = {}) {
   const params = { ...rawParams };
   const queryRaw = String(params.query || '').trim();
@@ -145,6 +178,11 @@ export function normalizeParams(rawParams = {}) {
     const fallback = sanitizeQuery(causeRaw, '', 2);
     if (fallback) query = sanitizeQuery([fallback, query].filter(Boolean).join(' '), '', 4);
     delete params.cause;
+  }
+  const rawParty = String(params.party || '').trim();
+  if (rawParty) {
+    const core = companyCoreKeyword(rawParty);
+    if (core) query = sanitizeQuery([core, query].filter(Boolean).join(' '), '', 4);
   }
   params.query = query;
   const province = canonicalProvince(params.province);
@@ -182,7 +220,7 @@ export function normalizeParams(rawParams = {}) {
   for (const key of ['courtName', 'caseNo', 'caseName', 'judge', 'party', 'lawFirm', 'lawyer', 'legalBasis', 'keywordScope', 'procedureType', 'caseLevel', 'publicType', 'region', 'courtLevel']) {
     if (typeof params[key] === 'string') {
       const value = params[key].trim();
-      if (!value || value.length > 40 || /[帮我查请问有没有类似这样的案例判例]/.test(value)) delete params[key];
+      if (!value || value.length > 40 || /(?:帮我|查一下|查询|请问|有没有|类似|这样的|案例|判例|怎么|如何)/.test(value)) delete params[key];
       else params[key] = value;
     }
   }

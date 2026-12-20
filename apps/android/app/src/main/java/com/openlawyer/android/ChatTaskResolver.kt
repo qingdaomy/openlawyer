@@ -129,9 +129,38 @@ object ChatTaskResolver {
                     (text.contains("一、") && text.contains("二、")) ||
                     (reply.quickReplies?.size ?: 0) >= 2
                 if (hasNumberedOptions && isOrdinalSelection(trimmed)) return active.taskId
+                if (isContextFollowUp(trimmed, reply)) return active.taskId
             }
         }
         return null
+    }
+
+    private fun isContextFollowUp(input: String, reply: ChatMessage): Boolean {
+        val text = input.trim()
+        if (text.isEmpty() || text.length > 260) return false
+        val explicitMarkers = listOf(
+            "再查", "再帮我查", "再检索", "再搜索", "再找", "再问", "再让你", "继续查", "继续检索",
+            "继续找", "继续问", "继续帮我", "接着查", "接着找", "接着问", "补充查", "补充一下",
+            "进一步查", "进一步了解", "进一步核实", "顺便查", "另外查", "另外再", "另外帮我",
+            "同时查", "再核实", "再确认一下", "再帮我核实", "再帮我确认", "基于刚才", "基于上面",
+            "基于前面", "在此基础上", "结合刚才", "结合上面", "针对刚才", "针对上面", "前面查到",
+            "上面查到", "刚才查到", "上一次", "上一轮", "前面的结果", "上面的结果", "这些案例",
+            "那些案例", "上述案例", "该律师", "这位律师", "那位律师", "这个律师", "同一个律师",
+            "同一律师", "他代理", "她代理", "其代理", "他委托", "她委托", "其委托", "他名下",
+            "她名下", "其名下", "该公司", "这家公司", "那家公司", "同一家公司", "同一个公司",
+            "上述公司", "这个案子", "该案", "此案", "同一个案子", "这个当事人", "同一个当事人"
+        )
+        if (explicitMarkers.any { text.contains(it) }) return true
+        val prefixes = listOf("另外", "此外", "还有", "同时", "接着", "然后", "继续", "补充", "进一步", "顺便", "基于", "针对刚才", "针对上面", "关于刚才", "关于上面", "上述", "前面", "刚才")
+        if (prefixes.any { text.startsWith(it) }) return true
+        if (isCaseSearchReply(reply)) return true
+        return false
+    }
+
+    private fun isCaseSearchReply(reply: ChatMessage): Boolean {
+        if (reply.text.contains("篇文书") || reply.text.contains("裁判文书网") || reply.text.contains("检索到")) return true
+        val quick = reply.quickReplies ?: return false
+        return quick.any { it.contains("案例") || it.contains("判例") || it.contains("检索") }
     }
 
     private fun isOrdinalSelection(input: String): Boolean {

@@ -71,3 +71,41 @@ test('dev mode: normalizeParams leaves clean keyword query untouched', () => {
   assert.equal(result.cause, undefined);
   assert.equal(result.keywordScope, '全文');
 });
+
+test('party, law firm and lawyer names are preserved and not treated as region', () => {
+  const result = normalizeParams({
+    query: '郑振律师 青岛泰基置业有限公司 案件情况',
+    party: '青岛泰基置业有限公司',
+    lawFirm: '山东天颐临律师事务所',
+    lawyer: '郑振',
+    province: '山东省',
+    city: '青岛市',
+  });
+  assert.equal(result.party, '青岛泰基置业有限公司');
+  assert.equal(result.lawFirm, '山东天颐临律师事务所');
+  assert.equal(result.lawyer, '郑振');
+  assert.ok(result.query.includes('泰基置业'), '公司名应转为核心字号进入全文检索');
+  // 旧版客户端/模型可能带进来的地域由 Swift 端主体检索规则处理；脚本层不清空调用方明确字段，
+  // 但这里验证字段本身不会被误删（含“有/律师”等字的合法机构名）。
+  assert.equal(result.province, '山东省');
+  assert.equal(result.city, '青岛市');
+});
+
+test('company party alone becomes core keyword instead of broken party filter', () => {
+  const result = normalizeParams({ party: '青岛泰基置业有限公司', limit: 5 });
+  assert.equal(result.query, '泰基置业');
+  assert.equal(result.party, '青岛泰基置业有限公司');
+});
+
+test('lawyer + company query builds searchable full-text combo without city', () => {
+  const result = normalizeParams({
+    query: '郑振律师 青岛泰基置业有限公司 案件情况',
+    lawyer: '郑振',
+    party: '青岛泰基置业有限公司',
+    limit: 10,
+  });
+  assert.equal(result.lawyer, '郑振');
+  assert.equal(result.query, '泰基置业');
+  assert.equal(result.city, undefined);
+  assert.equal(result.province, undefined);
+});

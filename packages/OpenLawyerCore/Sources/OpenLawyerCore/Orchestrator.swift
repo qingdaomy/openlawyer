@@ -45,6 +45,9 @@ public final class Orchestrator {
         var parts: [String] = []
         if !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append(request.query) }
         if let cause = request.cause, !cause.isEmpty { parts.append("案由：\(cause)") }
+        if let party = request.party, !party.isEmpty { parts.append("当事人：\(party)") }
+        if let firm = request.lawFirm, !firm.isEmpty { parts.append("律所：\(firm)") }
+        if let lawyer = request.lawyer, !lawyer.isEmpty { parts.append("律师：\(lawyer)") }
         if let court = request.courtName, !court.isEmpty { parts.append("法院：\(court)") }
         if let province = request.province, !province.isEmpty { parts.append(province) }
         if let city = request.city, !city.isEmpty { parts.append(city) }

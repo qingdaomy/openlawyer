@@ -557,4 +557,80 @@ final class CaseSearchTests: XCTestCase {
         XCTAssertEqual(noRegion?.dateFrom, "2024-01-01")
     }
 
+
+    // MARK: - 律师代理/公司主体检索与地域误判
+
+    func testCompanyAndLawFirmNamesDoNotBecomeRegionFilters() {
+        let first = "我想让你给我查一下青岛泰基置业有限公司历年涉及到的诉讼，在裁判文书网上记录的情况。"
+        let firstParsed = CaseSearchNaturalLanguage.parse(first, now: fixedNow(), maxKeywords: 2)
+        XCTAssertTrue(firstParsed.isCaseSearchIntent)
+        XCTAssertEqual(firstParsed.party, "青岛泰基置业有限公司")
+        XCTAssertNil(firstParsed.city, "公司名中的“青岛”不能变成城市限制")
+        XCTAssertNil(firstParsed.province)
+        XCTAssertEqual(firstParsed.query, "泰基置业")
+
+        let second = "我想再让你查一下，山东天颐临律师事务所的郑振律师，他代理青岛泰基置业有限公司案件的情况。"
+        let secondParsed = CaseSearchNaturalLanguage.parse(second, now: fixedNow(), maxKeywords: 2)
+        XCTAssertTrue(secondParsed.isCaseSearchIntent)
+        XCTAssertEqual(secondParsed.lawFirm, "山东天颐临律师事务所")
+        XCTAssertEqual(secondParsed.lawyer, "郑振")
+        XCTAssertEqual(secondParsed.party, "青岛泰基置业有限公司")
+        XCTAssertNil(secondParsed.city)
+        XCTAssertNil(secondParsed.province)
+        XCTAssertEqual(secondParsed.query, "泰基置业")
+    }
+
+    func testEntityFieldsFromDirectAndRefinedRequests() {
+        let second = "我想再让你查一下，山东天颐临律师事务所的郑振律师，他代理青岛泰基置业有限公司案件的情况。"
+        let direct = CaseSearchIntent.extractRequest(from: second)
+        XCTAssertEqual(direct?.lawFirm, "山东天颐临律师事务所")
+        XCTAssertEqual(direct?.lawyer, "郑振")
+        XCTAssertEqual(direct?.party, "青岛泰基置业有限公司")
+        XCTAssertNil(direct?.city)
+        XCTAssertNil(direct?.province)
+
+        let legacy = CaseSearchRequest(query: second, limit: 50)
+        let refined = CaseSearchNaturalLanguage.refine(legacy, now: fixedNow())
+        XCTAssertEqual(refined?.lawFirm, "山东天颐临律师事务所")
+        XCTAssertEqual(refined?.lawyer, "郑振")
+        XCTAssertEqual(refined?.party, "青岛泰基置业有限公司")
+        XCTAssertNil(refined?.city)
+        XCTAssertNil(refined?.province)
+        XCTAssertEqual(refined?.query, "泰基置业")
+    }
+
+    func testModelToolEntitySearchDropsStaleContextCity() {
+        let raw = """
+        CASE_SEARCH: {"query":"郑振律师 青岛泰基置业有限公司 案件情况","province":"山东省","city":"青岛市","limit":10}
+        """
+        let parsed = CaseSearchTool.parseAll(from: raw)
+        let req = parsed?.requests.first
+        XCTAssertNotNil(req)
+        XCTAssertEqual(req?.party, "青岛泰基置业有限公司")
+        XCTAssertEqual(req?.lawyer, "郑振")
+        XCTAssertNil(req?.city, "模型沿用上一轮或机构名里的青岛市必须清掉")
+        XCTAssertNil(req?.province)
+        XCTAssertEqual(req?.party, "青岛泰基置业有限公司")
+        XCTAssertEqual(req?.query, "泰基置业")
+    }
+
+    func testExplicitCourtWithEntityIsPreserved() {
+        let text = "查一下郑振律师在青岛中院代理青岛泰基置业有限公司的案件"
+        let request = CaseSearchIntent.extractRequest(from: text)
+        XCTAssertNotNil(request)
+        XCTAssertEqual(request?.lawyer, "郑振")
+        XCTAssertEqual(request?.party, "青岛泰基置业有限公司")
+        XCTAssertEqual(request?.courtName, "青岛市中级人民法院")
+        XCTAssertEqual(request?.city, "青岛市")
+        XCTAssertEqual(request?.province, "山东省")
+    }
+
+    func testLawyerConsultWithLawyerWordDoesNotEraseRegion() {
+        let request = CaseSearchIntent.extractRequest(from: "山东的律师帮我查一下买卖合同纠纷")
+        XCTAssertNotNil(request)
+        XCTAssertEqual(request?.province, "山东省")
+        XCTAssertEqual(request?.cause, "买卖合同纠纷")
+        XCTAssertNil(request?.lawyer)
+    }
+
 }

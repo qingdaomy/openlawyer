@@ -200,4 +200,29 @@ final class ChatTaskResolverTests: XCTestCase {
         XCTAssertEqual(loaded.first?.id, "m5")
         XCTAssertEqual(loaded.last?.id, "m204")
     }
+
+    func testCaseSearchFollowUpContinuesSameTaskAndKeepsPreviousAnswer() {
+        let caseItem = CaseSearchItem(id: "1", title: "某判决书", court: "青岛市中级人民法院", caseNo: "（2020）鲁02民终1号")
+        let previous = ChatMessage(id: "u1", role: "user", text: "帮我查一下青岛泰基置业有限公司的诉讼案件", threadId: "group", taskId: "u1")
+        let answer = ChatMessage(id: "a1", role: "assistant", assistantId: "document", text: "已检索到相关案件", threadId: "group", taskId: "u1", caseItems: [caseItem])
+        let followUp = "我想再让你查一下，山东天颐临律师事务所的郑振律师，他代理青岛泰基置业有限公司案件的情况。"
+        let messages = [previous, answer]
+        XCTAssertEqual(ChatTaskResolver.resolveTaskId(for: followUp, in: messages, assistants: []), "u1")
+        let next = ChatMessage(id: "u2", role: "user", text: followUp, threadId: "group", taskId: "u1")
+        let snapshot = ChatTaskResolver.task(taskId: "u1", in: messages + [next])
+        XCTAssertEqual(snapshot?.messages.count, 3, "追问应与上一轮问答显示在同一任务里")
+        XCTAssertEqual(snapshot?.replies.first?.caseItems?.count, 1)
+        XCTAssertTrue(snapshot?.isAwaitingReply == true)
+    }
+
+    func testEntityFollowUpWithoutSearchWordStillContinuesCaseTask() {
+        let caseItem = CaseSearchItem(id: "1", title: "某判决书")
+        let previous = ChatMessage(id: "u1", role: "user", text: "查青岛泰基置业有限公司案件", threadId: "group", taskId: "u1")
+        let answer = ChatMessage(id: "a1", role: "assistant", assistantId: "document", text: "已检索", threadId: "group", taskId: "u1", caseItems: [caseItem])
+        XCTAssertEqual(
+            ChatTaskResolver.resolveTaskId(for: "郑振律师代理这家公司的案件呢", in: [previous, answer], assistants: []),
+            "u1"
+        )
+    }
+
 }

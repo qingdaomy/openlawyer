@@ -370,7 +370,7 @@ public enum CaseSearchTool {
     public static let instruction = """
     【中国裁判文书网案例检索工具 · 调用规则】
     你可以先调用中国裁判文书网检索，再把真实检索结果作为回答依据。需要检索时，只输出下面这一行（不要输出其他正文）：
-    CASE_SEARCH: {"query":"提炼2到4个关键事实词，空格分隔","cause":"规范案由或罪名全称","province":"如：山东省","city":"如：青岛市","courtName":"具体法院，可选","dateFrom":"YYYY-MM-DD","dateTo":"YYYY-MM-DD","caseType":"02刑事/03民事/04行政","documentType":"01判决书/02裁定书","keywordScope":"全文/事实/理由/判决结果","limit":10}
+    CASE_SEARCH: {"query":"最多2个关键事实词（主体检索时留空）","cause":"规范案由或罪名全称，可选","province":"如：山东省，可选","city":"如：青岛市，可选","courtName":"具体法院，可选","party":"当事人/公司/机构全称，可选","lawFirm":"律师事务所全称，可选","lawyer":"律师姓名，可选","judge":"审判人员，可选","dateFrom":"YYYY-MM-DD","dateTo":"YYYY-MM-DD","caseType":"02刑事/03民事/04行政","documentType":"01判决书/02裁定书","keywordScope":"全文/事实/理由/判决结果","limit":10}
 
     一、什么时候必须调用
     1. 律师明确要求查案例、类案、判例、裁判文书网、类似判决、某地裁判口径、量刑参考或“找几篇案例支持这个观点”时。
@@ -384,6 +384,9 @@ public enum CaseSearchTool {
       正确示例：用户问“告诉我招摇撞骗罪…冒充国企高管骗色…山东省近两年的判决…有没有类似案例”，第一组应输出宽条件 {"query":"","cause":"招摇撞骗罪","province":"山东省","dateFrom":"…","dateTo":"…","caseType":"02"}（query 留空）；只有需要按事实特征缩小时，第二组最多用 2 个短词，如 {"query":"冒充 国企","cause":"招摇撞骗罪","province":"山东省"}。错误示例：{"query":"冒充 国企 高管 骗取 女性"}。
       不要把当事人真实姓名、身份证号、手机号、住址等敏感身份信息写进检索词。
     - 地域：用户说某省填 province（如“山东省”），说某市填 city（如“青岛市”“威海市”），明确法院填 courtName；用户没说地域就不要擅自限定地域（可全国检索或在回答中说明）。
+      **容易犯的错误**：公司名、律所名、人名里出现的地名（如“青岛泰基置业有限公司”“山东天颐临律师事务所”）不是地域限制，不能因此填 city/province；只有用户明确表达检索地域/法院范围（如“在青岛法院”“山东近两年”“烟台中院”“全省”）时才填地域。
+      **多轮追问**：每一轮都按用户最新一句话重新提炼条件，上一轮的地区/时间/关键词/法院不得自动沿用；只有用户明确说“还是山东/仍限青岛/同一个法院/还是近两年”等才继承。例如上一轮查“青岛泰基置业有限公司”，这一轮问“山东天颐临律师事务所的郑振律师代理青岛泰基置业有限公司案件的情况”，应清空 city/province（不因公司名带“青岛”而限青岛市），改用 party/lawFirm/lawyer。
+    - 主体检索（律师/律所/公司/当事人）：用户问某律师、某律所代理某公司的案件时，填 lawyer（律师姓名，如“郑振”）、lawFirm（律所全称，如“山东天颐临律师事务所”）、party（公司/当事人全称，如“青岛泰基置业有限公司”），**query 留空、cause 留空、不要加地域限制**；这样可完整覆盖基层法院、青岛中院、济南省高院等各级法院案件。若用户同时明确说“只查青岛法院/近两年”等，再额外填对应地域/时间。
     - 时间：以当前日期为准，“近两年”=今天往前推两年到今天；“今年/去年/YYYY年”转成 dateFrom/dateTo。用户没说时间就不要擅自限缩。
     - 类型：刑事案件一般 caseType=02，民事=03，行政=04；用户说“判决”可填 documentType=01，说“裁定”填 02，只说案例/裁判文书可省略。要找裁判说理可设 keywordScope=理由，一般情况用全文。
     - 检索策略（必须遵守，先宽后窄）：
@@ -429,18 +432,40 @@ public enum CaseSearchTool {
 
     private static func request(from payload: Payload) -> CaseSearchRequest? {
         let limit = min(max(payload.limit ?? 10, 1), 30)
+        let queryText = payload.query ?? ""
+        let parsedQuery = CaseSearchNaturalLanguage.parse(queryText, maxKeywords: 2)
+
+        // 律师/当事人主体检索：模型可能把公司名、律所名或律师名放进 query，也可能沿用上一轮的地域。
+        // 统一从 query 中补充主体字段，并且只要涉及主体检索，地域只采纳当前这句话里明确说出的地域
+        // （解析时会忽略公司名/律所名中的地名），避免把上一轮/机构名里的“青岛”当成本轮法院辖区限制。
+        let party = payload.party?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? parsedQuery.party
+        let lawFirm = payload.lawFirm?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? parsedQuery.lawFirm
+        let lawyer = payload.lawyer?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? parsedQuery.lawyer
+        let entitySearch = party != nil || lawFirm != nil || lawyer != nil
+        let province: String? = entitySearch
+            ? parsedQuery.province
+            : (payload.province?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty)
+        let city: String? = entitySearch
+            ? parsedQuery.city
+            : (payload.city?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty)
+        let courtName: String? = (payload.courtName?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty)
+            ?? parsedQuery.courtName
+
         let raw = CaseSearchRequest(
-            query: payload.query ?? "",
+            query: queryText,
             limit: limit,
             keywordScope: payload.keywordScope,
             cause: payload.cause,
             caseName: payload.caseName,
             caseNo: payload.caseNo,
-            courtName: payload.courtName,
-            province: payload.province,
-            city: payload.city,
-            region: payload.region,
-            courtLevel: payload.courtLevel,
+            courtName: courtName,
+            province: province,
+            city: city,
+            region: entitySearch ? nil : payload.region,
+            courtLevel: entitySearch ? nil : payload.courtLevel,
             caseType: payload.caseType,
             procedureType: payload.procedureType,
             documentType: payload.documentType,
@@ -449,9 +474,9 @@ public enum CaseSearchTool {
             caseLevel: payload.caseLevel,
             publicType: payload.publicType,
             judge: payload.judge,
-            party: payload.party,
-            lawFirm: payload.lawFirm,
-            lawyer: payload.lawyer,
+            party: party,
+            lawFirm: lawFirm,
+            lawyer: lawyer,
             legalBasis: payload.legalBasis
         )
         // 模型补充的检索参数同样经过统一提炼：清理对话口语、规范案由/地区/日期，query 最多保留 2 个事实短词。
@@ -521,7 +546,10 @@ public extension CaseSearchIntent {
             dateFrom: parsed.dateFrom,
             dateTo: parsed.dateTo,
             caseLevel: parsed.caseLevel,
-            publicType: parsed.publicType
+            publicType: parsed.publicType,
+            party: parsed.party,
+            lawFirm: parsed.lawFirm,
+            lawyer: parsed.lawyer
         )
         return CaseSearchNaturalLanguage.refine(raw, maxQueryKeywords: 2)
     }
@@ -547,8 +575,18 @@ public extension CaseSearchIntent {
             dateFrom: parsed.dateFrom,
             dateTo: parsed.dateTo,
             caseLevel: parsed.caseLevel,
-            publicType: parsed.publicType
+            publicType: parsed.publicType,
+            party: parsed.party,
+            lawFirm: parsed.lawFirm,
+            lawyer: parsed.lawyer
         )
         return CaseSearchNaturalLanguage.refine(request)
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }
