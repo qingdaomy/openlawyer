@@ -301,8 +301,8 @@ struct WorkbenchMediaDataPanel: View {
 
 struct WorkbenchTopicsPanel: View {
     @EnvironmentObject var app: AppState
-    @State private var showTopicsPreview = false
-    @State private var pendingTopicPreview = false
+    @State private var showTopicsStudio = false
+    @State private var pendingStudioOpen = false
 
     private var contentAssistantName: String {
         app.assistants.first { $0.roleKey == "content" }?.name ?? "内容助理"
@@ -323,8 +323,12 @@ struct WorkbenchTopicsPanel: View {
         }?.text ?? ""
     }
 
+    private var parsedTopics: [TopicOption] {
+        ContentTopicParser.parse(topicDraft)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 13) {
             HStack(alignment: .center, spacing: 11) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -339,101 +343,97 @@ struct WorkbenchTopicsPanel: View {
                     Text("今日选题")
                         .scaledFont(size: 15, weight: .semibold)
                         .foregroundStyle(Theme.text)
-                    Text("按所选方向抓取当前热点，直接给 3 个选题")
+                    Text("按所选方向抓取热点、生成 3 个选题；点开后可在专门页面查看热点并选一个转给\(contentAssistantName)")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.muted)
+                        .lineLimit(2)
                 }
                 Spacer(minLength: 8)
 
                 if !topicDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button("预览选题") { showTopicsPreview = true }
-                        .buttonStyle(GhostButtonStyle())
+                    Button {
+                        app.generateTopics(openChat: false)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if app.topicsGenerating { ProgressView().controlSize(.small) }
+                            Text(app.topicsGenerating ? "生成中…" : "换一批")
+                        }
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                    .disabled(app.topicsGenerating)
                 }
 
                 Button {
-                    app.generateTopics(openChat: false)
+                    showTopicsStudio = true
                 } label: {
                     HStack(spacing: 6) {
-                        if app.topicsGenerating {
-                            ProgressView().controlSize(.small)
-                        }
-                        Text(app.topicsGenerating ? "生成中…" : (topicDraft.isEmpty ? "生成选题" : "换一批"))
+                        Image(systemName: "rectangle.stack.fill")
+                            .scaledFont(size: 10.5, weight: .semibold)
+                        Text(topicDraft.isEmpty ? "打开选题页" : "打开热点与选题")
                     }
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(app.topicsGenerating)
+                .disabled(app.topicsGenerating && topicDraft.isEmpty)
             }
 
-            if !app.hotTopics.isEmpty {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("当前热点")
-                        .scaledFont(size: 10.5, weight: .medium)
-                        .foregroundStyle(Theme.secondary)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 9) {
-                            ForEach(app.hotTopics) { item in
-                                hotTopicCard(item)
-                            }
-                        }
-                        .padding(.vertical, 1)
+            Button {
+                showTopicsStudio = true
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(Theme.accent.opacity(0.10))
+                        Image(systemName: topicDraft.isEmpty ? "flame" : "list.number")
+                            .scaledFont(size: 13, weight: .semibold)
+                            .foregroundStyle(Theme.accent)
                     }
-                }
-            }
+                    .frame(width: 32, height: 32)
 
-            if topicDraft.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("还没有今日选题")
-                        .scaledFont(size: 12.5, weight: .medium)
-                        .foregroundStyle(Theme.secondary)
-                    Text("点右上角「生成选题」，\(contentAssistantName)会按设置里的热点方向抓取当前最热内容，直接给 3 个选题结果。")
-                        .scaledFont(size: 11)
-                        .foregroundStyle(Theme.muted)
-                        .lineSpacing(4)
+                    VStack(alignment: .leading, spacing: 3) {
+                        if topicDraft.isEmpty {
+                            Text("还没有今日选题")
+                                .scaledFont(size: 12.5, weight: .medium)
+                                .foregroundStyle(Theme.secondary)
+                            Text(app.hotTopics.isEmpty
+                                 ? "进入选题页生成今日热点与 3 个选题"
+                                 : "已抓到 \(app.hotTopics.count) 条热点，进入选题页生成 3 个选题")
+                                .scaledFont(size: 10.5)
+                                .foregroundStyle(Theme.muted)
+                        } else {
+                            Text("已生成 \(parsedTopics.isEmpty ? 3 : parsedTopics.count) 个选题\(app.hotTopics.isEmpty ? "" : " · 当前热点 \(app.hotTopics.count) 条")")
+                                .scaledFont(size: 12.5, weight: .medium)
+                                .foregroundStyle(Theme.text)
+                            Text(parsedTopics.isEmpty
+                                 ? "进入选题页查看完整内容并选择要拍的选题"
+                                 : parsedTopics.prefix(3).map(\.shortLabel).joined(separator: "  ·  "))
+                                .scaledFont(size: 10.5)
+                                .foregroundStyle(Theme.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 6)
+                    HStack(spacing: 4) {
+                        Text(topicDraft.isEmpty ? "去生成" : "查看并选择")
+                            .scaledFont(size: 10.5, weight: .medium)
+                        Image(systemName: "chevron.right")
+                            .scaledFont(size: 9, weight: .semibold)
+                    }
+                    .foregroundStyle(Theme.accent)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Theme.panelAlt.opacity(0.7))
-                )
-            } else {
-                ScrollView {
-                    Text(topicDraft)
-                        .scaledFont(size: 12)
-                        .foregroundStyle(Theme.text)
-                        .lineSpacing(5)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                }
-                .frame(maxHeight: 220)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Theme.panelAlt.opacity(0.7))
+                        .fill(Theme.panelAlt.opacity(0.75))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Theme.border.opacity(0.7), lineWidth: 1)
+                        .stroke(Theme.border.opacity(0.8), lineWidth: 1)
                 )
-                .overlay(alignment: .topTrailing) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .scaledFont(size: 8.5, weight: .semibold)
-                        Text("点击预览")
-                            .scaledMono(8)
-                    }
-                    .foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Theme.panel))
-                    .overlay(Capsule().stroke(Theme.accent.opacity(0.3), lineWidth: 1))
-                    .padding(8)
-                    .allowsHitTesting(false)
-                }
                 .contentShape(Rectangle())
-                .onTapGesture { showTopicsPreview = true }
-                .help("点击打开今日选题阅读窗口")
             }
+            .buttonStyle(.plain)
+            .help("打开专门的今日选题页面：查看当前热点、阅读 3 个选题并选择一个转给助理写口播文案")
 
             HStack(spacing: 8) {
                 Button("查看图文") { app.previewMedia(kind: "image") }
@@ -453,130 +453,388 @@ struct WorkbenchTopicsPanel: View {
                         .buttonStyle(GhostButtonStyle())
                 }
                 Spacer(minLength: 0)
-                Button("问\(contentAssistantName)") {
-                    sendTopicsToAssistant()
-                }
-                .buttonStyle(GhostButtonStyle())
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .panel(padding: 18)
         .onChange(of: app.topicsGenerating) { _, generating in
             if generating {
-                pendingTopicPreview = true
-            } else if pendingTopicPreview {
-                pendingTopicPreview = false
+                pendingStudioOpen = true
+            } else if pendingStudioOpen {
+                pendingStudioOpen = false
                 if !topicDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    showTopicsPreview = true
+                    showTopicsStudio = true
                 }
             }
         }
-        .sheet(isPresented: $showTopicsPreview) {
-            TopicReadingSheet(
+        .sheet(isPresented: $showTopicsStudio) {
+            TopicsStudioSheet(
                 content: topicDraft,
                 assistantName: contentAssistantName
-            ) {
-                showTopicsPreview = false
+            ) { selected in
+                showTopicsStudio = false
                 DispatchQueue.main.async {
-                    sendTopicsToAssistant()
+                    sendTopicsToAssistant(selected: selected)
                 }
             }
+            .environmentObject(app)
         }
     }
 
-    private func sendTopicsToAssistant() {
+    private func sendTopicsToAssistant(selected: TopicOption? = nil) {
         let draft = topicDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         if draft.isEmpty {
             app.openChat(threadId: contentId)
             return
         }
-        let prompt = """
-        基于我刚生成的今日选题继续帮我：
-        \(draft)
+        let prompt: String
+        if let selected {
+            prompt = """
+            基于我刚生成的今日选题，我选择\(selected.indexLabel)\(selected.title.isEmpty ? "" : "：\(selected.title)") 继续帮我：
 
-        请先帮我比较这 3 个选题，再挑一个最适合拍的，直接写成 60 秒可拍口播文案。
-        """
+            \(selected.text)
+
+            请直接围绕这个选题写成 60 秒可拍口播文案，先给推荐发布标题，再给口播正文；不要重新比较其他选题，也不要在口播正文中出现标题、标签或过程说明。
+            """
+        } else {
+            prompt = """
+            基于我刚生成的今日选题继续帮我：
+            \(draft)
+
+            请先帮我比较这 3 个选题，再挑一个最适合拍的，直接写成 60 秒可拍口播文案。
+            """
+        }
         app.openChat(threadId: contentId)
         app.send(prompt, imageData: nil, thread: contentId, echoUserMessage: true)
     }
-
-    private func hotTopicCard(_ item: HotTopicItem) -> some View {
-        Text(item.title)
-            .scaledFont(size: 11.5, weight: .medium)
-            .foregroundStyle(Theme.text)
-            .lineLimit(3)
-            .multilineTextAlignment(.leading)
-            .frame(width: 220, alignment: .topLeading)
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.panel))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border, lineWidth: 1))
-    }
 }
 
-/// 今日选题阅读窗口：工作台或聊天生成选题后自动弹出，可阅读全文、关闭或转给内容助理继续。
-private struct TopicReadingSheet: View {
+/// 专门的今日选题页面：上方看当前热点，下方选一个选题，再转给内容助理写口播文案。
+private struct TopicsStudioSheet: View {
+    @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
     let content: String
     let assistantName: String
-    let onSendToAssistant: () -> Void
+    let onSendToAssistant: (TopicOption?) -> Void
+
+    @State private var selectedTopicID: Int?
+
+    private var topics: [TopicOption] {
+        ContentTopicParser.parse(content)
+    }
+
+    private var selectedTopic: TopicOption? {
+        if let id = selectedTopicID, let found = topics.first(where: { $0.id == id }) {
+            return found
+        }
+        return topics.first
+    }
+
+    private var hasContent: Bool {
+        !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Theme.accent.opacity(0.14))
-                    Image(systemName: "sparkles")
-                        .scaledFont(size: 13, weight: .semibold)
-                        .foregroundStyle(Theme.accent)
-                }
-                .frame(width: 34, height: 34)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("今日选题阅读")
-                        .scaledFont(size: 15, weight: .semibold)
-                        .foregroundStyle(Theme.text)
-                    Text("可在这里查看完整选题；关闭不影响工作台预览，也可以直接转给\(assistantName)继续比较和写口播文案。")
-                        .scaledFont(size: 10)
-                        .foregroundStyle(Theme.secondary)
-                }
-                Spacer()
-                Button("关闭") { dismiss() }
-                    .buttonStyle(GhostButtonStyle())
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 13)
-
+            header
             Divider().overlay(Theme.border)
-
             ScrollView {
-                LegalMarkdownView(markdown: content, tint: Theme.accent)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(22)
+                VStack(alignment: .leading, spacing: 18) {
+                    hotTopicsSection
+                    topicsSection
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(Theme.bg)
-
             Divider().overlay(Theme.border)
-            HStack(spacing: 10) {
-                Button("复制全部") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(content, forType: .string)
-                }
-                .buttonStyle(GhostButtonStyle())
-                Spacer()
-                Button("关闭") { dismiss() }
-                    .buttonStyle(GhostButtonStyle())
-                Button("转\(assistantName)") {
-                    onSendToAssistant()
-                    dismiss()
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
+            footer
         }
-        .frame(width: 760, height: 680)
+        .frame(minWidth: 880, idealWidth: 1020, minHeight: 720, idealHeight: 820)
         .background(Theme.bg)
+        .onAppear {
+            if selectedTopicID == nil { selectedTopicID = topics.first?.id }
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 11) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Theme.accent.opacity(0.14))
+                Image(systemName: "sparkles")
+                    .scaledFont(size: 15, weight: .semibold)
+                    .foregroundStyle(Theme.accent)
+            }
+            .frame(width: 38, height: 38)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("今日选题")
+                    .scaledFont(size: 16, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                Text("先看当前热点，再点选一个选题，转给\(assistantName)直接写 60 秒口播文案")
+                    .scaledFont(size: 10.5)
+                    .foregroundStyle(Theme.secondary)
+            }
+            Spacer(minLength: 10)
+
+            Button {
+                app.generateTopics(openChat: false)
+            } label: {
+                HStack(spacing: 6) {
+                    if app.topicsGenerating { ProgressView().controlSize(.small) }
+                    Image(systemName: hasContent ? "arrow.triangle.2.circlepath" : "sparkles")
+                        .scaledFont(size: 10.5, weight: .semibold)
+                    Text(app.topicsGenerating ? "生成中…" : (hasContent ? "换一批" : "生成选题"))
+                }
+            }
+            .buttonStyle(GhostButtonStyle())
+            .disabled(app.topicsGenerating)
+
+            Button("关闭") { dismiss() }
+                .buttonStyle(GhostButtonStyle())
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+    }
+
+    // MARK: Hot topics
+
+    @ViewBuilder
+    private var hotTopicsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: "flame.fill")
+                    .scaledFont(size: 11, weight: .semibold)
+                    .foregroundStyle(Theme.amber)
+                Text("当前热点")
+                    .scaledFont(size: 13, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                if !app.hotTopics.isEmpty {
+                    Text("\(app.hotTopics.count) 条")
+                        .scaledMono(9)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Theme.amber.opacity(0.14)))
+                        .foregroundStyle(Theme.amber)
+                }
+                Text("只展示热点标题，不发散改写")
+                    .scaledFont(size: 10)
+                    .foregroundStyle(Theme.muted)
+                Spacer()
+            }
+
+            if app.hotTopics.isEmpty {
+                Text(hasContent ? "本次没有附带热点标题；可直接查看下方选题。" : "还没有热点数据，点右上角「生成选题」抓取当前热点方向。")
+                    .scaledFont(size: 11)
+                    .foregroundStyle(Theme.muted)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.panelAlt.opacity(0.65)))
+            } else {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 250), spacing: 10, alignment: .top)],
+                    alignment: .leading,
+                    spacing: 10
+                ) {
+                    ForEach(app.hotTopics.prefix(12)) { item in
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 5) {
+                                Text(item.platformName)
+                                    .scaledMono(8.5)
+                                    .foregroundStyle(Theme.accent)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Theme.accent.opacity(0.10)))
+                                if !item.snippet.isEmpty {
+                                    Text(item.snippet)
+                                        .scaledMono(8.5)
+                                        .foregroundStyle(Theme.muted)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            Text(item.title)
+                                .scaledFont(size: 11.5, weight: .medium)
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(3)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.panel))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border, lineWidth: 1))
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Topics
+
+    @ViewBuilder
+    private var topicsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: "list.number")
+                    .scaledFont(size: 11, weight: .semibold)
+                    .foregroundStyle(Theme.accent)
+                Text("生成的选题")
+                    .scaledFont(size: 13, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                if topics.count >= 2 {
+                    Text("点击卡片选择要拍的一个，再点右下角转给\(assistantName)")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer()
+            }
+
+            if app.topicsGenerating && !hasContent {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在抓取热点并生成 3 个选题…")
+                        .scaledFont(size: 11.5, weight: .medium)
+                        .foregroundStyle(Theme.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 48)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.panelAlt.opacity(0.55)))
+            } else if topics.count >= 2 {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 330), spacing: 12, alignment: .top)],
+                    alignment: .leading,
+                    spacing: 12
+                ) {
+                    ForEach(topics) { topic in
+                        topicCard(topic)
+                    }
+                }
+            } else if hasContent {
+                VStack(alignment: .leading, spacing: 10) {
+                    LegalMarkdownView(markdown: content, tint: Theme.accent)
+                    Text("未能识别出独立的选题编号，可直接点右下角转给\(assistantName)继续整理。")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.muted)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.panel))
+            } else {
+                Text("还没有生成选题，点右上角「生成选题」开始。")
+                    .scaledFont(size: 11)
+                    .foregroundStyle(Theme.muted)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.panelAlt.opacity(0.65)))
+            }
+        }
+    }
+
+    private func topicCard(_ topic: TopicOption) -> some View {
+        let isSelected = selectedTopic?.id == topic.id
+        return Button {
+            selectedTopicID = topic.id
+        } label: {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .center, spacing: 7) {
+                    Text(topic.indexLabel)
+                        .scaledFont(size: 10.5, weight: .semibold)
+                        .foregroundStyle(isSelected ? Theme.accent : Theme.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill((isSelected ? Theme.accent : Theme.muted).opacity(0.14)))
+                    if !topic.title.isEmpty {
+                        Text(topic.title)
+                            .scaledFont(size: 13, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .scaledFont(size: 15, weight: .semibold)
+                        .foregroundStyle(isSelected ? Theme.accent : Theme.muted.opacity(0.6))
+                }
+                Divider().overlay(Theme.border)
+                LegalMarkdownView(markdown: displayBody(topic), tint: Theme.accent)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isSelected ? Theme.accent.opacity(0.07) : Theme.panel)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(isSelected ? Theme.accent : Theme.border, lineWidth: isSelected ? 1.8 : 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isSelected ? "已选中 \(topic.indexLabel)" : "点击选择 \(topic.indexLabel)")
+    }
+
+    private func displayBody(_ topic: TopicOption) -> String {
+        var lines = topic.text.components(separatedBy: .newlines)
+        if let first = lines.first {
+            let cleaned = first.replacingOccurrences(of: "*", with: "").replacingOccurrences(of: "#", with: "").trimmingCharacters(in: .whitespaces)
+            if cleaned.hasPrefix("选题") {
+                lines.removeFirst()
+            }
+        }
+        let body = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return body.isEmpty ? topic.text : body
+    }
+
+    // MARK: Footer
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(content, forType: .string)
+            } label: {
+                Label("复制全部", systemImage: "doc.on.doc")
+            }
+            .buttonStyle(GhostButtonStyle())
+            .disabled(!hasContent)
+
+            if topics.count >= 2, let selectedTopic {
+                HStack(spacing: 5) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .scaledFont(size: 10.5)
+                        .foregroundStyle(Theme.accent)
+                    Text("已选：\(selectedTopic.shortLabel)")
+                        .scaledFont(size: 10.5, weight: .medium)
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            Button("关闭") { dismiss() }
+                .buttonStyle(GhostButtonStyle())
+            Button {
+                onSendToAssistant(selectedTopic)
+                dismiss()
+            } label: {
+                Label(transferButtonTitle, systemImage: "paperplane.fill")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(!hasContent)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 13)
+    }
+
+    private var transferButtonTitle: String {
+        if let selectedTopic, topics.count >= 2 {
+            return "用\(selectedTopic.indexLabel)转给\(assistantName)"
+        }
+        return "转给\(assistantName)"
     }
 }
 

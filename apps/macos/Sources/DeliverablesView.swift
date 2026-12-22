@@ -172,6 +172,7 @@ struct DeliverablesView: View {
 struct DeliverablesListPage: View {
     @EnvironmentObject var app: AppState
     let onBack: () -> Void
+    var embedded: Bool = false
     @State private var filter: DeliverableFilter = .all
     @State private var viewerImage: NSImage?
     @State private var viewerTitle = ""
@@ -193,14 +194,16 @@ struct DeliverablesListPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 12) {
-                    Button { onBack() } label: {
-                        Label("返回交付物", systemImage: "chevron.left")
+                    if !embedded {
+                        Button { onBack() } label: {
+                            Label("返回交付物", systemImage: "chevron.left")
+                        }
+                        .buttonStyle(GhostButtonStyle())
                     }
-                    .buttonStyle(GhostButtonStyle())
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("已生成列表")
-                            .scaledFont(size: 20, weight: .semibold)
+                        Text(embedded ? "交付物" : "已生成列表")
+                            .scaledFont(size: embedded ? 15 : 20, weight: .semibold)
                             .foregroundStyle(Theme.text)
                         Text("按海报、PPT、H5 分类查看与下载")
                             .scaledFont(size: 11)

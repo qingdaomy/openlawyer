@@ -2,16 +2,12 @@ import SwiftUI
 import AppKit
 import OpenLawyerCore
 
-private enum KnowledgeMode: String, CaseIterable, Identifiable {
+enum KnowledgeMode: String, CaseIterable, Identifiable {
     case skills = "技能"
     case experts = "专家"
     case cases = "案例"
     case laws = "法规"
     case documents = "文档"
-    case contracts = "合同"
-    case recipes = "配方"
-    case runs = "出稿"
-    case evidence = "阅卷"
 
     var id: String { rawValue }
 
@@ -22,10 +18,6 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
         case .cases: return "building.columns.fill"
         case .laws: return "books.vertical.fill"
         case .documents: return "doc.text.fill"
-        case .contracts: return "signature"
-        case .recipes: return "square.stack.3d.up.fill"
-        case .runs: return "clock.arrow.circlepath"
-        case .evidence: return "doc.text.viewfinder"
         }
     }
 
@@ -36,10 +28,6 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
         case .cases: return "裁判文书网"
         case .laws: return "离线检索"
         case .documents: return "个人文书"
-        case .contracts: return "起草审查"
-        case .recipes: return "复用交付"
-        case .runs: return "历史成稿"
-        case .evidence: return "证据阅卷"
         }
     }
 
@@ -50,10 +38,6 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
         case .cases: return Theme.amber
         case .laws: return Theme.teal
         case .documents: return Theme.green
-        case .contracts: return Theme.amber
-        case .recipes: return Theme.red
-        case .runs: return Theme.secondary
-        case .evidence: return Theme.accent
         }
     }
 
@@ -69,14 +53,6 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
             return "离线法规库，检索现行有效条文与司法解释"
         case .documents:
             return "你的范本、合同与文书，沉淀为个人知识资产"
-        case .contracts:
-            return "标准模板 + 律师范本学习 + AI 诊断"
-        case .recipes:
-            return "把常用场景固化为可复用的交付流程"
-        case .runs:
-            return "每一次出稿都可追溯、可复核"
-        case .evidence:
-            return "整理证据材料、梳理案件事实、辅助案件分析"
         }
     }
 
@@ -87,10 +63,6 @@ private enum KnowledgeMode: String, CaseIterable, Identifiable {
         case "cases", "案例", "裁判文书": self = .cases
         case "laws", "法规": self = .laws
         case "documents", "文档": self = .documents
-        case "contracts", "合同": self = .contracts
-        case "recipes", "配方": self = .recipes
-        case "runs", "出稿", "出稿记录": self = .runs
-        case "evidence", "阅卷", "证据阅卷", "证据": self = .evidence
         default: return nil
         }
     }
@@ -176,11 +148,15 @@ struct KnowledgeView: View {
     }
 
     private var modeAtlas: some View {
-        HStack(spacing: 7) {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 196), spacing: 12, alignment: .top)],
+            alignment: .leading,
+            spacing: 12
+        ) {
             ForEach(KnowledgeMode.allCases) { item in
                 KnowledgeModeTile(
                     mode: item,
-                    countLabel: item == .cases ? "在线" : (item == .evidence ? "AI" : "\(count(for: item))"),
+                    countLabel: item == .cases ? "在线" : "\(count(for: item))",
                     selected: mode == item
                 ) {
                     withAnimation(.easeOut(duration: 0.16)) {
@@ -198,10 +174,6 @@ struct KnowledgeView: View {
         case .cases: return 0
         case .laws: return LegalKnowledge.stats().laws
         case .documents: return app.documents.count
-        case .contracts: return app.contractTemplates.count
-        case .recipes: return app.recipes.count
-        case .runs: return app.runs.count
-        case .evidence: return 0
         }
     }
 
@@ -220,14 +192,6 @@ struct KnowledgeView: View {
             lawsSection
         case .documents:
             documentsSection
-        case .contracts:
-            ContractStudioSection()
-        case .recipes:
-            recipesSection
-        case .runs:
-            runsSection
-        case .evidence:
-            EvidenceReadingView()
         }
     }
 
@@ -548,69 +512,91 @@ private struct KnowledgeModeTile: View {
     @Environment(\.fontScale) private var fontScale
     @State private var hovering = false
 
+    private var outcome: String {
+        switch mode {
+        case .skills: return "开源法律技能规范，选中即可交给助理执行"
+        case .experts: return "专家工作流，串联多项技能完成交付"
+        case .cases: return "检索中国裁判文书网，可多选交助理分析"
+        case .laws: return "离线检索现行有效条文与司法解释"
+        case .documents: return "你的范本、合同与文书，沉淀为个人资产"
+        }
+    }
+
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: 4) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(mode.tint.opacity(selected ? 0.24 : 0.11))
-                        Image(systemName: mode.icon)
-                            .scaledFont(size: 11.5, weight: .semibold)
-                            .foregroundStyle(selected ? mode.tint : mode.tint.opacity(0.86))
+            ZStack(alignment: .trailing) {
+                // 半透明大号装饰水印
+                Text(mode.rawValue)
+                    .scaledFont(size: 54, weight: .black)
+                    .foregroundStyle(mode.tint.opacity(selected ? 0.11 : 0.065))
+                    .offset(x: 12, y: 8)
+                    .allowsHitTesting(false)
+                Image(systemName: mode.icon)
+                    .scaledFont(size: 62, weight: .regular)
+                    .foregroundStyle(mode.tint.opacity(selected ? 0.12 : 0.07))
+                    .offset(x: -66, y: -6)
+                    .allowsHitTesting(false)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(mode.tint.opacity(selected ? 0.18 : 0.11))
+                            Image(systemName: mode.icon)
+                                .scaledFont(size: 15, weight: .semibold)
+                                .foregroundStyle(mode.tint.opacity(selected ? 1 : 0.88))
+                        }
+                        .frame(width: 36, height: 36)
+                        Spacer()
+                        if selected {
+                            HStack(spacing: 4) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .scaledFont(size: 10, weight: .semibold)
+                                Text("当前")
+                                    .scaledFont(size: 9.5, weight: .medium)
+                            }
+                            .foregroundStyle(mode.tint)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(mode.tint.opacity(0.12)))
+                        } else {
+                            Text(countLabel)
+                                .scaledMono(9)
+                                .foregroundStyle(Theme.muted)
+                        }
                     }
-                    .frame(width: 25, height: 25)
-                    Spacer(minLength: 0)
-                    Text(countLabel)
-                        .scaledMono(9)
-                        .foregroundStyle(selected ? mode.tint : Theme.muted)
+                    Spacer(minLength: 4)
+                    Text(mode.rawValue)
+                        .scaledFont(size: 19, weight: .semibold)
+                        .foregroundStyle(selected ? Theme.text : Theme.text.opacity(0.88))
+                    Text(outcome)
+                        .scaledFont(size: 10.5)
+                        .foregroundStyle(Theme.secondary.opacity(0.86))
                         .lineLimit(1)
                 }
-
-                Spacer(minLength: 7)
-
-                Text(mode.rawValue)
-                    .scaledFont(size: 12, weight: selected ? .semibold : .medium)
-                    .foregroundStyle(selected ? Theme.text : Theme.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                Text(mode.caption)
-                    .scaledFont(size: 8.5)
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                    .padding(.top, 1)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .padding(9)
-            .frame(maxWidth: .infinity, minHeight: max(78, 78 * fontScale * 0.82), alignment: .topLeading)
+            .padding(15)
+            .frame(maxWidth: .infinity, minHeight: 138, maxHeight: 138, alignment: .topLeading)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(
-                        selected
-                            ? AnyShapeStyle(
-                                LinearGradient(
-                                    colors: [mode.tint.opacity(0.18), Theme.panel],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            : AnyShapeStyle(Theme.panel)
+                        LinearGradient(
+                            colors: [mode.tint.opacity(selected ? 0.15 : 0.075), Theme.panel.opacity(0.88)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
                     )
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(
-                        selected
-                            ? mode.tint.opacity(0.48)
-                            : (hovering ? mode.tint.opacity(0.28) : Theme.border),
-                        lineWidth: 1
-                    )
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(selected ? mode.tint.opacity(0.55) : (hovering ? mode.tint.opacity(0.28) : Theme.border.opacity(0.9)), lineWidth: selected ? 1.6 : 1)
             )
-            .shadow(color: selected ? mode.tint.opacity(0.12) : Color.clear, radius: 9, y: 4)
+            .shadow(color: mode.tint.opacity(selected ? 0.12 : 0), radius: 12, y: 5)
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("切换到\(mode.rawValue)")
+        .help("\(mode.rawValue)：\(mode.subtitle)")
     }
 }
 
@@ -786,7 +772,7 @@ private struct LawArticleCard: View {
 
 // MARK: - Generation run card
 
-private struct GenerationRunCard: View {
+struct GenerationRunCard: View {
     let run: GenerationRun
     let onOpen: () -> Void
 

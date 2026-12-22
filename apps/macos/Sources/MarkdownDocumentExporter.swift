@@ -19,6 +19,24 @@ enum MarkdownDocumentExporter {
         return renderPDF(title: title, body: body, lawyerName: lawyerName, firmName: firmName, to: url) ? url : nil
     }
 
+    /// 写入指定位置（用于把 PDF 交付物直接保存进工作目录并纳入版本历史）。
+    @discardableResult
+    static func writePDF(title: String, body: String, lawyerName: String = "", firmName: String = "", to url: URL) -> Bool {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        return renderPDF(title: title, body: body, lawyerName: lawyerName, firmName: firmName, to: url)
+    }
+
+    /// 写入可编辑的 Word 文档到指定位置（律师可用 Word 打开修改，保存后工作目录会自动记录新版本）。
+    @discardableResult
+    static func writeWord(title: String, body: String, lawyerName: String = "", firmName: String = "", to url: URL) -> Bool {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let docx = WordDocumentComposer.buildDOCX(title: title, body: body, lawyerName: lawyerName, firmName: firmName),
+           (try? docx.write(to: url)) != nil {
+            return true
+        }
+        return false
+    }
+
     /// 供移动端 Hub 调用：在内存/临时文件中生成 PDF 数据，不落桌面。
     static func pdfData(title: String, body: String, lawyerName: String = "", firmName: String = "") -> Data? {
         guard Thread.isMainThread else { return nil }

@@ -20,11 +20,20 @@ struct ContentHubViewContent: View {
     @State private var activeSheet: ContentSheet?
     @State private var bindings: [String: SocialBinding] = SocialBindingStore.all()
     @State private var dataPlatform: PlatformTarget = .douyin
+    @State private var activeGuide: String = "content-data"
+
+    private var contentId: String {
+        app.assistants.first(where: { $0.roleKey == "content" })?.id ?? "content"
+    }
+
+    private var contentAssistantName: String {
+        app.assistants.first { $0.roleKey == "content" }?.name ?? "内容助理"
+    }
 
     private var todayContentMessages: [ChatMessage] {
         app.messages.filter {
             Calendar.current.isDateInToday($0.createdAt)
-                && ($0.assistantId == "content" || $0.assistantId == app.assistants.first(where: { $0.roleKey == "content" })?.id)
+                && ($0.assistantId == "content" || $0.assistantId == contentId)
         }
     }
 
@@ -40,9 +49,17 @@ struct ContentHubViewContent: View {
         }
     }
 
-    private var pipelineSteps: [(time: String, title: String, state: String, tint: Color)] {
+    private var loggedInCount: Int {
+        PlatformTarget.allCases.filter { app.platformSessions[$0.rawValue]?.loggedIn == true }.count
+    }
+
+    private var collectedPlatformCount: Int {
+        PlatformTarget.allCases.filter { app.platformMetrics[$0.rawValue] != nil }.count
+    }
+
+    private var pipelineSteps: [(title: String, state: String, tint: Color, symbol: String)] {
         let contentTask = app.assistants.first(where: { $0.roleKey == "content" })?.currentTask ?? ""
-        let hasTask = lastContentMessage != nil || app.production != nil
+        let hasTask = lastContentMessage != nil || app.production != nil || !app.contentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasScript = lastContentMessage.map {
             $0.text.contains("逐字稿") || $0.text.contains("文案") || $0.text.contains("分镜")
         } ?? false
@@ -62,17 +79,31 @@ struct ContentHubViewContent: View {
             videoState = "等待中"
             videoTint = Theme.muted
         }
-        let time = lastContentMessage?.createdAt.formatted(date: .omitted, time: .shortened) ?? "--:--"
-
         return [
-            (time, "选题", hasTask ? "已完成" : "未开始", hasTask ? Theme.green : Theme.muted),
-            (time, "文案与分镜", hasScript ? "已完成" : (hasTask ? "处理中" : "未开始"),
-             hasScript ? Theme.green : (hasTask ? Theme.amber : Theme.muted)),
-            (time, "成片", videoState, videoTint),
-            (time, "审片", hasVideo ? "待你确认" : (contentTask.contains("审片") ? "待补发" : "等待中"),
-             hasVideo || contentTask.contains("审片") ? Theme.amber : Theme.muted),
-            (time, "发布", hasVideo ? "等待确认发布" : "等待中", hasVideo ? Theme.amber : Theme.muted)
+            ("选题", hasTask ? "已完成" : "待开始", hasTask ? Theme.green : Theme.muted, "sparkles"),
+            ("文案与分镜", hasScript ? "已完成" : (hasTask ? "处理中" : "待开始"),
+             hasScript ? Theme.green : (hasTask ? Theme.amber : Theme.muted), "text.alignleft"),
+            ("成片", videoState, videoTint, "film"),
+            ("审片", hasVideo ? "待确认" : (contentTask.contains("审片") ? "待补发" : "等待中"),
+             hasVideo || contentTask.contains("审片") ? Theme.amber : Theme.muted, "checkmark.seal"),
+            ("发布", hasVideo ? "待发布" : "等待中", hasVideo ? Theme.amber : Theme.muted, "paperplane")
         ]
+    }
+
+    private var nextWorkHint: String {
+        if app.contentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && lastContentMessage == nil {
+            return "今天还没有选题：先打开今日选题，看一看热点，选一个最值得拍的。"
+        }
+        if !pipelineSteps[1].state.contains("已完成") {
+            return "选题已有：下一步让\(contentAssistantName)把选中的选题写成 60 秒口播文案。"
+        }
+        if app.production != nil {
+            return "成片正在生成中，完成后会回到对话里请你审片。"
+        }
+        if lastVideoMessage == nil {
+            return "文案已就绪：下一步生成成片，再请你审片确认。"
+        }
+        return "成片已生成：请审片，确认后才会进入发布。"
     }
 
     var body: some View {
@@ -80,30 +111,57 @@ struct ContentHubViewContent: View {
             VStack(alignment: .leading, spacing: 16) {
                 PageHeader(
                     title: "内容",
-                    subtitle: "选题 · 文案 · 成片 · 发布 · 评论 · 全部经过你的确认"
-                )
-
-                platformRow
-
-                dataSection
-
-                HStack(alignment: .top, spacing: 12) {
-                    pipelineCard
-                    accountCard
+                    subtitle: "先看平台数据，再做今天的内容：选题 → 文案 → 成片 → 审片 → 发布"
+                ) {
+                    HStack(spacing: 8) {
+                        platformStatusPill
+                        Button {
+                            app.openPlatformSettings()
+                        } label: {
+                            Label("平台设置", systemImage: "gearshape")
+                                .scaledFont(size: 11.5, weight: .medium)
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                        .help("前往 设置 → 自动化 → 发布平台，管理各平台绑定与登录")
+                    }
                 }
 
-                draftSection
-                publishedSection
+                guideBar
+
+                activeSection
+                    .id(activeGuide)
+                    .transition(.opacity)
             }
             .padding(24)
         }
         .onAppear {
             handleContentRequest()
+            bindings = SocialBindingStore.all()
             app.reloadSocialMetrics()
             app.refreshPlatformSessions()
         }
         .onChange(of: app.contentRequest) { _, _ in
             handleContentRequest()
+        }
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .bind(let platform):
+                PlatformBindSheet(target: platform)
+                    .environmentObject(app)
+                    .onDisappear {
+                        bindings = SocialBindingStore.all()
+                        app.refreshPlatformSessions()
+                    }
+            case .multiPublish:
+                MultiPlatformPublishSheet()
+                    .environmentObject(app)
+            case .douyin:
+                DouyinBindSheet(existing: SocialBindingStore.all()["douyin"]) {
+                    bindings = SocialBindingStore.all()
+                    app.refreshPlatformSessions()
+                }
+                .environmentObject(app)
+            }
         }
     }
 
@@ -123,37 +181,121 @@ struct ContentHubViewContent: View {
         }
     }
 
-    private var platformRow: some View {
-        HStack(spacing: 10) {
-            ForEach(PlatformTarget.allCases) { platform in
-                platformCard(platform)
+    // MARK: 顶部导视
+
+    private var platformStatusPill: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(loggedInCount > 0 ? Theme.green : Theme.muted)
+                .frame(width: 6, height: 6)
+            Text("平台账号 \(loggedInCount)/\(PlatformTarget.allCases.count) 已登录")
+                .scaledFont(size: 10.5, weight: .medium)
+                .foregroundStyle(loggedInCount > 0 ? Theme.secondary : Theme.muted)
+            if bindings.count > 0 && loggedInCount == 0 {
+                Text("· 已绑定 \(bindings.count)")
+                    .scaledMono(8.5)
+                    .foregroundStyle(Theme.muted)
             }
-            Button("多平台发布") { activeSheet = .multiPublish }
-                .buttonStyle(GhostButtonStyle())
-            Button(app.platformChecking ? "检测中…" : "重新检测") {
-                app.refreshPlatformSessions()
-            }
-            .buttonStyle(GhostButtonStyle())
-            .disabled(app.platformChecking)
         }
-        .sheet(item: $activeSheet) { sheet in
-            switch sheet {
-            case .bind(let platform):
-                PlatformBindSheet(target: platform)
-                    .environmentObject(app)
-                    .onDisappear { bindings = SocialBindingStore.all() }
-            case .multiPublish:
-                MultiPlatformPublishSheet()
-                    .environmentObject(app)
-            case .douyin:
-                DouyinBindSheet(existing: SocialBindingStore.all()["douyin"]) {
-                    bindings = SocialBindingStore.all()
-                    app.refreshPlatformSessions()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panel))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border, lineWidth: 1))
+        .help("平台绑定与登录统一在 设置 → 自动化 → 发布平台 管理")
+    }
+
+    @ViewBuilder
+    private var activeSection: some View {
+        switch activeGuide {
+        case "content-today":
+            todayWorkSection
+        case "content-topics":
+            WorkbenchTopicsPanel()
+        case "content-published":
+            publishedSection
+        default:
+            dataSection
+        }
+    }
+
+    private var guideBar: some View {
+        let topicCount = app.contentDraft.isEmpty ? "待生成" : "已就绪"
+        let publishedCount: String = {
+            if let metrics = app.douyinMetrics { return "\(metrics.latest.items.count) 条" }
+            return "暂无"
+        }()
+        let items: [(id: String, number: String, title: String, detail: String, symbol: String, tint: Color)] = [
+            ("content-data", "01", "平台数据", collectedPlatformCount == 0 ? "尚未采集" : "\(collectedPlatformCount) 个平台已采集", "chart.bar.fill", Theme.accent),
+            ("content-today", "02", "今日工作", app.production != nil ? "成片生成中" : nextWorkTitle, "sun.max.fill", Theme.amber),
+            ("content-topics", "03", "今日选题", topicCount, "sparkles", Theme.purple),
+            ("content-published", "04", "已发布作品", publishedCount, "square.stack.3d.up.fill", Theme.green)
+        ]
+        return HStack(spacing: 10) {
+            ForEach(items, id: \.id) { item in
+                let selected = activeGuide == item.id
+                Button {
+                    guard activeGuide != item.id else { return }
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        activeGuide = item.id
+                    }
+                } label: {
+                    HStack(spacing: 9) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(item.tint.opacity(selected ? 0.22 : 0.12))
+                            Image(systemName: item.symbol)
+                                .scaledFont(size: 12, weight: .semibold)
+                                .foregroundStyle(selected ? item.tint : Theme.secondary)
+                        }
+                        .frame(width: 30, height: 30)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 5) {
+                                Text(item.number)
+                                    .scaledMono(8.5)
+                                    .foregroundStyle(selected ? item.tint : Theme.muted)
+                                Text(item.title)
+                                    .scaledFont(size: 12, weight: selected ? .bold : .semibold)
+                                    .foregroundStyle(selected ? Theme.text : Theme.secondary)
+                            }
+                            Text(item.detail)
+                                .scaledFont(size: 9.5)
+                                .foregroundStyle(selected ? Theme.secondary : Theme.muted)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 2)
+                        if selected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .scaledFont(size: 11, weight: .semibold)
+                                .foregroundStyle(item.tint)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(selected ? item.tint.opacity(0.10) : Theme.panel)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(selected ? item.tint.opacity(0.65) : Theme.border, lineWidth: selected ? 1.6 : 1)
+                    )
+                    .contentShape(Rectangle())
                 }
-                .environmentObject(app)
+                .buttonStyle(.plain)
+                .help("切换到：\(item.title)")
             }
         }
     }
+
+    private var nextWorkTitle: String {
+        if app.contentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && lastContentMessage == nil { return "待生成选题" }
+        if !pipelineSteps[1].state.contains("已完成") { return "待写口播文案" }
+        if lastVideoMessage != nil { return "待审片确认" }
+        return "待生成成片"
+    }
+
+    // MARK: 平台数据
 
     private var dataSection: some View {
         let snapshot = app.platformMetrics[dataPlatform.rawValue]
@@ -163,45 +305,60 @@ struct ContentHubViewContent: View {
         let collect = snapshot?.items.reduce(0) { $0 + $1.stats.collect_count }
         let share = snapshot?.items.reduce(0) { $0 + $1.stats.share_count }
 
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+        return VStack(alignment: .leading, spacing: 13) {
+            HStack(alignment: .center, spacing: 8) {
                 Text("平台数据")
-                    .scaledFont(size: 13, weight: .semibold)
+                    .scaledFont(size: 14, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Text(snapshot == nil ? "暂无数据" : "已采集")
-                    .scaledMono(8)
+                    .scaledMono(8.5)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill((snapshot == nil ? Theme.muted : Theme.green).opacity(0.12)))
                     .foregroundStyle(snapshot == nil ? Theme.muted : Theme.green)
                 if let snapshot {
                     Text(Date(timeIntervalSince1970: snapshot.ts / 1000).formatted(date: .omitted, time: .shortened))
-                        .scaledMono(8)
+                        .scaledMono(8.5)
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
-                Button("刷新数据") { app.collectSocialMetrics() }
+                Button(app.platformChecking ? "检测中…" : "检测登录") { app.refreshPlatformSessions() }
                     .buttonStyle(GhostButtonStyle())
+                    .disabled(app.platformChecking)
+                Button("采集数据") { app.collectSocialMetrics() }
+                    .buttonStyle(GhostButtonStyle())
+            }
+
+            HStack(spacing: 6) {
                 ForEach(PlatformTarget.allCases) { platform in
+                    let selected = dataPlatform == platform
+                    let hasData = app.platformMetrics[platform.rawValue] != nil
                     Button {
                         dataPlatform = platform
                     } label: {
-                        HStack(spacing: 4) {
-                            PlatformLogo(platform: platform, size: 12)
+                        HStack(spacing: 5) {
+                            PlatformLogo(platform: platform, size: 13)
                             Text(platform.name)
-                                .scaledFont(size: 10, weight: .medium)
+                                .scaledFont(size: 11, weight: selected ? .semibold : .medium)
+                            if hasData {
+                                Circle().fill(platform.tint).frame(width: 4, height: 4)
+                            }
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(dataPlatform == platform ? platform.tint.opacity(0.16) : Theme.panelAlt)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(selected ? platform.tint.opacity(0.15) : Theme.panelAlt)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(dataPlatform == platform ? platform.tint.opacity(0.4) : Theme.border, lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(selected ? platform.tint.opacity(0.45) : Theme.border, lineWidth: 1)
                         )
-                        .foregroundStyle(dataPlatform == platform ? Theme.text : Theme.secondary)
+                        .foregroundStyle(selected ? Theme.text : Theme.secondary)
                     }
                     .buttonStyle(.plain)
                 }
+                Spacer()
             }
 
             HStack(spacing: 10) {
@@ -213,92 +370,175 @@ struct ContentHubViewContent: View {
             }
 
             if snapshot == nil {
-                Text("\(dataPlatform.name)还没有采集到数据。登录后等待下一轮采集。")
-                    .scaledFont(size: 10)
-                    .foregroundStyle(Theme.muted)
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.muted)
+                    Text("\(dataPlatform.name)还没有采集到数据；如需登录或绑定账号，请点右上角「平台设置」到 设置 → 发布平台 管理。")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.muted)
+                    Spacer()
+                    if bindings.count > 0 || loggedInCount > 0 {
+                        Button("去采集") { app.collectSocialMetrics() }
+                            .buttonStyle(GhostButtonStyle())
+                    }
+                }
             }
         }
-        .panel()
+        .panel(padding: 16)
     }
 
     private func dataMetric(_ label: String, _ value: String, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label)
-                .scaledMono(8)
+                .scaledMono(8.5)
                 .foregroundStyle(Theme.muted)
             Text(value)
-                .scaledFont(size: 18, weight: .semibold, design: .rounded)
+                .scaledFont(size: 20, weight: .semibold, design: .rounded)
                 .foregroundStyle(value == "--" ? Theme.muted : Theme.text)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
+        .padding(11)
         .background(Theme.panelAlt)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .stroke(tint.opacity(value == "--" ? 0.08 : 0.22), lineWidth: 1)
         )
     }
 
-    private func platformCard(_ platform: PlatformTarget) -> some View {
-        let bound = bindings[platform.rawValue] != nil
-        let session = app.platformSessions[platform.rawValue]
-        let statusText: String = {
-            if let session {
-                if session.loggedIn { return "已登录" }
-                if session.reason == "browser_unavailable" { return "浏览器未启动" }
-                if session.reason == "creator_ui_not_ready" { return "页面未就绪" }
-                return "登录失效"
+    // MARK: 今日工作
+
+    private var todayWorkSection: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(alignment: .center, spacing: 8) {
+                Text("今日工作")
+                    .scaledFont(size: 14, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                Text("今天要做什么内容")
+                    .scaledFont(size: 10)
+                    .foregroundStyle(Theme.muted)
+                Spacer()
+                Text(Date().formatted(date: .abbreviated, time: .omitted))
+                    .scaledMono(9)
+                    .foregroundStyle(Theme.muted)
             }
-            return bound ? "已绑定" : "待绑定"
-        }()
-        let statusTint: Color = {
-            if let session {
-                if session.loggedIn { return Theme.green }
-                return session.reason == "browser_unavailable" ? Theme.muted : Theme.amber
-            }
-            return bound ? platform.tint : Theme.muted
-        }()
-        return Button {
-            if platform == .douyin {
-                activeSheet = .douyin
-            } else {
-                activeSheet = .bind(platform)
-            }
-        } label: {
-            HStack(spacing: 9) {
-                PlatformLogo(platform: platform, size: 30)
-                    .opacity(bound ? 1 : 0.55)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(platform.name)
-                        .scaledFont(size: 11, weight: .medium)
-                        .foregroundStyle(Theme.text)
-                    Text(statusText)
-                        .scaledMono(8)
-                        .foregroundStyle(statusTint)
+
+            HStack(spacing: 8) {
+                ForEach(Array(pipelineSteps.enumerated()), id: \.offset) { index, step in
+                    HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Image(systemName: step.symbol)
+                                    .scaledFont(size: 11, weight: .semibold)
+                                    .foregroundStyle(step.tint)
+                                Text("0\(index + 1)")
+                                    .scaledMono(8)
+                                    .foregroundStyle(Theme.muted)
+                                Text(step.title)
+                                    .scaledFont(size: 11.5, weight: .semibold)
+                                    .foregroundStyle(Theme.text)
+                                    .lineLimit(1)
+                                Spacer(minLength: 2)
+                            }
+                            Text(step.state)
+                                .scaledFont(size: 10, weight: .medium)
+                                .foregroundStyle(step.tint)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(step.tint.opacity(step.tint == Theme.muted ? 0.04 : 0.08))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(step.tint.opacity(step.tint == Theme.muted ? 0.18 : 0.35), lineWidth: 1)
+                        )
+                        if index < pipelineSteps.count - 1 {
+                            Image(systemName: "chevron.right")
+                                .scaledFont(size: 9, weight: .semibold)
+                                .foregroundStyle(Theme.muted.opacity(0.65))
+                                .frame(width: 8)
+                        }
+                    }
                 }
-                Spacer(minLength: 4)
             }
-            .padding(9)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Theme.panel)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(bound ? platform.tint.opacity(0.3) : Theme.border, lineWidth: 1)
-            )
+
+            HStack(spacing: 9) {
+                Image(systemName: "lightbulb.fill")
+                    .scaledFont(size: 11, weight: .semibold)
+                    .foregroundStyle(Theme.amber)
+                Text(nextWorkHint)
+                    .scaledFont(size: 11)
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                nextActionButton
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.panelAlt.opacity(0.75)))
+
+            if app.production != nil {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("正在生成成片…完成后会回到对话里请你审片")
+                        .scaledFont(size: 10.5)
+                        .foregroundStyle(Theme.amber)
+                }
+            }
         }
-        .buttonStyle(.plain)
+        .panel(padding: 16)
     }
 
+    @ViewBuilder
+    private var nextActionButton: some View {
+        if app.contentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && lastContentMessage == nil {
+            Button {
+                app.generateTopics(openChat: false)
+            } label: {
+                Label("生成今日选题", systemImage: "sparkles")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(app.topicsGenerating)
+        } else if !pipelineSteps[1].state.contains("已完成") {
+            Button {
+                app.openChat(threadId: contentId)
+            } label: {
+                Label("去写口播文案", systemImage: "square.and.pencil")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+        } else if lastVideoMessage != nil {
+            Button {
+                app.previewMedia(kind: "video")
+            } label: {
+                Label("预览成片 / 审片", systemImage: "play.rectangle.fill")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+        } else {
+            Button {
+                app.startProduction()
+            } label: {
+                Label("生成成片", systemImage: "film.fill")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(app.production != nil)
+        }
+    }
+
+    // MARK: 已发布作品
+
     private var publishedSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("已发布作品")
-                    .scaledFont(size: 13, weight: .semibold)
+                    .scaledFont(size: 14, weight: .semibold)
                     .foregroundStyle(Theme.text)
+                Text("发布后的数据会在这里汇总")
+                    .scaledFont(size: 10)
+                    .foregroundStyle(Theme.muted)
                 Spacer()
                 if let metrics = app.douyinMetrics {
                     Text("抖音 · \(metrics.latest.items.count) 条")
@@ -325,14 +565,23 @@ struct ContentHubViewContent: View {
                         smallStat("点赞", item.stats.digg_count)
                     }
                     .padding(.vertical, 6)
+                    if item.id != metrics.latest.items.last?.id {
+                        Divider().overlay(Theme.border.opacity(0.7))
+                    }
                 }
             } else {
-                Text("暂无数据，等待每小时采集。")
-                    .scaledFont(size: 11)
-                    .foregroundStyle(Theme.muted)
+                HStack(spacing: 6) {
+                    Image(systemName: "tray")
+                        .scaledFont(size: 12)
+                        .foregroundStyle(Theme.muted)
+                    Text("暂无已发布作品数据，等待平台采集。")
+                        .scaledFont(size: 11)
+                        .foregroundStyle(Theme.muted)
+                }
+                .padding(.vertical, 6)
             }
         }
-        .panel()
+        .panel(padding: 16)
     }
 
     private func smallStat(_ label: String, _ value: Int) -> some View {
@@ -345,146 +594,5 @@ struct ContentHubViewContent: View {
                 .foregroundStyle(Theme.muted)
         }
         .frame(width: 46, alignment: .trailing)
-    }
-
-    private var pipelineCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("今日流水线")
-                    .scaledFont(size: 13, weight: .semibold)
-                    .foregroundStyle(Theme.text)
-                Spacer()
-                Text(Date().formatted(date: .abbreviated, time: .omitted))
-                    .scaledMono(9)
-                    .foregroundStyle(Theme.muted)
-            }
-
-            ForEach(Array(pipelineSteps.enumerated()), id: \.offset) { _, step in
-                HStack(spacing: 10) {
-                    Text(step.time)
-                        .scaledMono(10)
-                        .foregroundStyle(Theme.muted)
-                        .frame(width: 38, alignment: .leading)
-
-                    Circle()
-                        .fill(step.tint)
-                        .frame(width: 6, height: 6)
-
-                    Text(step.title)
-                        .scaledFont(size: 12)
-                        .foregroundStyle(Theme.text)
-
-                    Spacer()
-
-                    Text(step.state)
-                        .scaledMono(9)
-                        .foregroundStyle(step.tint)
-                }
-                .padding(.vertical, 3)
-            }
-
-            if lastVideoMessage == nil {
-                HStack {
-                    Text(app.production == nil ? "还没有成片，先用当前文案生成一版。" : "正在生成成片…")
-                        .scaledFont(size: 10)
-                        .foregroundStyle(Theme.muted)
-                    Spacer()
-                    Button("生成成片") { app.startProduction() }
-                        .buttonStyle(GhostButtonStyle())
-                        .disabled(app.production != nil)
-                }
-                .padding(.top, 4)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .panel()
-    }
-
-    private var accountCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("发布账号")
-                    .scaledFont(size: 13, weight: .semibold)
-                    .foregroundStyle(Theme.text)
-                Spacer()
-                HStack(spacing: 4) {
-                    Circle().fill(Theme.green).frame(width: 5, height: 5)
-                    Text("已连接")
-                        .scaledMono(9)
-                        .foregroundStyle(Theme.green)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 7) {
-                accountRow("平台", "\(bindings.count) / 4 已绑定")
-                accountRow("抖音", bindings["douyin"] == nil ? "未绑定" : "已绑定")
-                accountRow("视频号", bindings["wechat"] == nil ? "未绑定" : "已绑定")
-                accountRow("小红书", bindings["xiaohongshu"] == nil ? "未绑定" : "已绑定")
-                accountRow("快手", bindings["kuaishou"] == nil ? "未绑定" : "已绑定")
-            }
-
-            Text("发布前会先给你预览。账号受限时会自动暂停并在页面显示状态，不会静默重试。")
-                .scaledFont(size: 10)
-                .foregroundStyle(Theme.muted)
-                .lineSpacing(3)
-        }
-        .frame(width: 250, alignment: .leading)
-        .panel()
-    }
-
-    private func accountRow(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label)
-                .scaledFont(size: 11)
-                .foregroundStyle(Theme.secondary)
-            Spacer()
-            Text(value)
-                .scaledMono(10)
-                .foregroundStyle(Theme.text)
-        }
-    }
-
-    private var draftSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("今日选题")
-                    .scaledFont(size: 13, weight: .semibold)
-                    .foregroundStyle(Theme.text)
-                Spacer()
-                Button {
-                    app.generateTopics()
-                } label: {
-                    HStack(spacing: 6) {
-                        if app.isThinking {
-                            ProgressView().controlSize(.small)
-                        }
-                        Text(app.contentDraft.isEmpty ? "让内容助理出 3 个选题" : "换一批")
-                    }
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(app.isThinking)
-
-                Button("查看图文") { app.previewMedia(kind: "image") }
-                    .buttonStyle(GhostButtonStyle())
-                Button("查看成片") { app.previewMedia(kind: "video") }
-                    .buttonStyle(GhostButtonStyle())
-            }
-
-            if app.contentDraft.isEmpty {
-                EmptyHint(
-                    symbol: "sparkles",
-                    title: "还没有选题",
-                    detail: "内容助理会结合你的执业方向、客户行业与今日热点给出候选，并说明推荐理由"
-                )
-            } else {
-                Text(app.contentDraft)
-                    .scaledFont(size: 12)
-                    .foregroundStyle(Theme.text)
-                    .lineSpacing(5)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .panel()
-            }
-        }
     }
 }

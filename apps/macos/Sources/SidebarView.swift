@@ -5,7 +5,7 @@ import OpenLawyerCore
 struct SidebarView: View {
     @EnvironmentObject var app: AppState
 
-    private let primarySections: [AppSection] = [.dashboard, .chat, .clients, .knowledge, .content, .deliverables]
+    private let primarySections: [AppSection] = [.dashboard, .practice, .knowledge, .clients, .content]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -114,10 +114,23 @@ struct SidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(navHelp(item))
+    }
+
+    private func navHelp(_ item: AppSection) -> String {
+        switch item {
+        case .dashboard: return "工作台：今日简报、日程、待维护客户与快捷入口"
+        case .practice: return "办案：阅卷、诉讼可视化、合同、配方、出稿等工作工具"
+        case .knowledge: return "知识：技能、专家、案例、法规、文档等资料查阅与知识库"
+        case .clients: return "客户：客户名片、事项、跟进与维护"
+        case .content: return "内容：平台数据、今日工作、今日选题与已发布作品"
+        default: return item.title
+        }
     }
 
     private func assistantRow(_ assistant: Assistant) -> some View {
-        Button {
+        let isActive = app.section == .chat && app.chatThread == assistant.id
+        return Button {
             app.selectedAssistantID = assistant.id
             app.openChat(threadId: assistant.id)
         } label: {
@@ -125,8 +138,8 @@ struct SidebarView: View {
                 AssistantAvatar(assistant: assistant, size: 22)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(assistant.name)
-                        .scaledFont(size: 12.5, weight: .medium)
-                        .foregroundStyle(Theme.text)
+                        .scaledFont(size: 12.5, weight: isActive ? .semibold : .medium)
+                        .foregroundStyle(isActive ? Theme.text : Theme.text.opacity(0.92))
                     Text(assistant.roleKey == "chief" ? "总控" : assistant.tagline)
                         .scaledMono(9)
                         .foregroundStyle(Theme.muted)
@@ -139,12 +152,13 @@ struct SidebarView: View {
                         .fill(Theme.red)
                         .frame(width: 6, height: 6)
                 }
-                Circle()
-                    .fill(assistant.enabled ? Theme.green : Theme.muted)
-                    .frame(width: 5, height: 5)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isActive ? Theme.panelAlt : Color.clear)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -162,7 +176,7 @@ struct SidebarView: View {
                     Text("设置")
                         .scaledFont(size: 12)
                     Spacer()
-                    Text("v0.1")
+                    Text("v\(OpenLawyerAbout.version)")
                         .scaledMono(9)
                         .foregroundStyle(Theme.muted)
                 }

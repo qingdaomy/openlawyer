@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 object AboutInfo {
-    const val version = "0.2.0"
+    const val version = "0.2.1"
     const val appName = "OpenLawyer"
     const val licenseName = "Apache License 2.0"
     const val authors = "Ross.Wang & Orik.Wang"

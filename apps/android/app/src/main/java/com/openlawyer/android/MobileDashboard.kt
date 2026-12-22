@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -86,6 +87,9 @@ fun DashboardScreen(state: AndroidState) {
         .sortedBy { it.nextFollowupAt ?: Long.MAX_VALUE }
     val activeMatters = state.matters.filter { it.isActive }
     val pending = state.approvals.filter { it.isPending }
+    val context = LocalContext.current
+    var quickEntryIds by remember { mutableStateOf(MobileQuickEntryStore.load(context)) }
+    var showQuickEntryEditor by remember { mutableStateOf(false) }
     var showAddContact by remember { mutableStateOf(false) }
     var showOrderEditor by remember { mutableStateOf(false) }
     var showScanMenu by remember { mutableStateOf(false) }
@@ -117,7 +121,11 @@ fun DashboardScreen(state: AndroidState) {
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
             GreetingHeader(state, onAdd = { showScanMenu = true })
-            QuickEntriesRow(state)
+            QuickEntriesRow(
+                state = state,
+                entries = quickEntryIds,
+                onMore = { showQuickEntryEditor = true },
+            )
 
             state.workbenchSections.forEach { section ->
                 when (section) {
@@ -157,6 +165,17 @@ fun DashboardScreen(state: AndroidState) {
         }
     }
 
+    if (showQuickEntryEditor) {
+        MobileQuickEntryEditorDialog(
+            selection = quickEntryIds,
+            onDismiss = { showQuickEntryEditor = false },
+            onChange = { updated ->
+                quickEntryIds = updated
+                MobileQuickEntryStore.save(context, updated)
+                showQuickEntryEditor = false
+            },
+        )
+    }
     if (showAddContact) {
         AddContactSheet(state) { showAddContact = false }
     }
@@ -460,36 +479,64 @@ private fun GreetingHeader(state: AndroidState, onAdd: () -> Unit) {
 }
 
 @Composable
-private fun QuickEntriesRow(state: AndroidState) {
-    data class QuickEntry(val title: String, val symbol: String, val tint: Color, val action: () -> Unit)
-    val entries = listOf(
-        QuickEntry("问助理", "bubble.left.and.bubble.right.fill", MTheme.accent) { state.openChat("group") },
-        QuickEntry("客户与事项", "person.crop.rectangle.stack.fill", MTheme.green) { state.selectTab(MobileTab.CLIENTS) },
-        QuickEntry("日历", "calendar", MTheme.teal) { state.push(Route.Calendar) },
-        QuickEntry("知识中心", "books.vertical.fill", MTheme.purple) { state.push(Route.Knowledge()) },
-        QuickEntry("内容发布", "play.rectangle.fill", MTheme.amber) {
-            val contentId = state.assistants.firstOrNull { it.roleKey == "content" }?.id ?: "content"
-            state.selectedAssistantID = contentId
-            state.openChat(contentId)
-        },
-        QuickEntry("交付物", "square.stack.3d.up.fill", MTheme.red) { state.push(Route.Deliverables) },
-    )
+private fun QuickEntriesRow(
+    state: AndroidState,
+    entries: List<MobileQuickEntry>,
+    onMore: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         entries.forEach { entry ->
+            val tint = mobileQuickEntryTint(entry)
             Column(
-                Modifier.width(70.dp).clip(RoundedCornerShape(10.dp)).clickable { entry.action() }.padding(vertical = 8.dp),
+                Modifier.width(70.dp).clip(RoundedCornerShape(10.dp)).clickable {
+                    when (entry) {
+                        MobileQuickEntry.ASK -> state.openChat("group")
+                        MobileQuickEntry.CLIENTS -> state.selectTab(MobileTab.CLIENTS)
+                        MobileQuickEntry.CALENDAR -> state.push(Route.Calendar)
+                        MobileQuickEntry.PRACTICE -> state.push(Route.Practice)
+                        MobileQuickEntry.KNOWLEDGE -> state.push(Route.Knowledge())
+                        MobileQuickEntry.CONTENT -> {
+                            val contentId = state.assistants.firstOrNull { it.roleKey == "content" }?.id ?: "content"
+                            state.selectedAssistantID = contentId
+                            state.openChat(contentId)
+                        }
+                        MobileQuickEntry.CONTRACTS -> state.push(Route.Contracts)
+                        MobileQuickEntry.WORK_DIRECTORY -> state.push(Route.WorkDirectory)
+                        MobileQuickEntry.DELIVERABLES -> state.push(Route.Deliverables)
+                        MobileQuickEntry.METRICS -> state.push(Route.Metrics)
+                    }
+                }.padding(vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(
-                    Modifier.size(34.dp).clip(CircleShape).background(entry.tint.copy(alpha = 0.12f)),
+                    Modifier.size(34.dp).clip(CircleShape).background(tint.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
-                ) { SymbolIcon(entry.symbol, entry.tint, 16.dp) }
-                Text(entry.title, color = MTheme.text, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                ) { SymbolIcon(entry.symbol, tint, 16.dp) }
+                Text(
+                    entry.title,
+                    color = MTheme.text,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
             }
+        }
+        Column(
+            Modifier.width(70.dp).clip(RoundedCornerShape(10.dp)).clickable { onMore() }.padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                Modifier.size(34.dp).clip(CircleShape).background(MTheme.panelAlt).border(1.dp, MTheme.border, CircleShape),
+                contentAlignment = Alignment.Center
+            ) { SymbolIcon("ellipsis", MTheme.secondary, 17.dp) }
+            Text("更多", color = MTheme.secondary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         }
     }
 }

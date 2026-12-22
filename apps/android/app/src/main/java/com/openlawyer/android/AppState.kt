@@ -44,6 +44,7 @@ sealed class Route {
     data class Knowledge(val mode: String? = null, val query: String? = null) : Route()
     data class LegalDetail(val kind: String, val id: String) : Route()
     data object Contracts : Route()
+    data object Practice : Route()
     data class ContractDetail(val template: HubContractTemplate) : Route()
     data object Calendar : Route()
     data object Metrics : Route()

@@ -13,6 +13,8 @@ struct MobileDashboard: View {
     @State private var showAddContact = false
     @State private var sectionOrder = MobileWorkbenchOrderStore.load()
     @State private var showOrderEditor = false
+    @State private var quickEntryIDs = MobileQuickEntryStore.load()
+    @State private var showQuickEntryEditor = false
     @State private var smartDestination: MobileSmartDestination?
     @State private var showPlusMenu = false
     @State private var showDocumentScanner = false
@@ -110,6 +112,10 @@ struct MobileDashboard: View {
                 MobileWorkbenchOrderSheet(order: $sectionOrder) {
                     MobileWorkbenchOrderStore.save(sectionOrder)
                 }
+            }
+            .sheet(isPresented: $showQuickEntryEditor) {
+                MobileQuickEntryEditorSheet(selection: $quickEntryIDs)
+                    .environmentObject(state)
             }
             .sheet(isPresented: $showPlusMenu, onDismiss: {
                 switch pendingPlusAction {
@@ -411,40 +417,100 @@ struct MobileDashboard: View {
     private var quickEntries: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
-                MobileQuickEntry(title: "问助理", symbol: "bubble.left.and.bubble.right.fill", tint: MTheme.accent) {
-                    state.openChat(threadId: "group")
+                ForEach(quickEntryIDs) { entry in
+                    quickEntryView(entry)
                 }
-                MobileQuickEntry(title: "客户与事项", symbol: "person.crop.rectangle.stack.fill", tint: MTheme.green) {
-                    state.tab = .clients
-                }
-                NavigationLink {
-                    MobileCalendarView()
-                        .environmentObject(state)
+                Button {
+                    showQuickEntryEditor = true
                 } label: {
-                    MobileQuickEntryLabel(title: "日历", symbol: "calendar", tint: MTheme.teal)
+                    VStack(spacing: 6) {
+                        Image(systemName: "ellipsis.circle.fill")
+                            .scaledFont(size: 15, weight: .medium)
+                            .foregroundStyle(MTheme.secondary)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(MTheme.panelAlt))
+                            .overlay(Circle().stroke(MTheme.border, lineWidth: 1))
+                        Text("更多")
+                            .scaledFont(size: 10.5, weight: .medium)
+                            .foregroundStyle(MTheme.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(width: 70, alignment: .center)
+                    .padding(.vertical, 8)
                 }
                 .buttonStyle(.plain)
-                NavigationLink {
-                    MobileKnowledge()
-                        .environmentObject(state)
-                } label: {
-                    MobileQuickEntryLabel(title: "知识中心", symbol: "books.vertical.fill", tint: MTheme.purple)
-                }
-                .buttonStyle(.plain)
-                MobileQuickEntry(title: "内容发布", symbol: "play.rectangle.fill", tint: MTheme.amber) {
-                    let contentId = state.assistants.first { $0.roleKey == "content" }?.id ?? "content"
-                    state.selectedAssistantID = contentId
-                    state.openChat(threadId: contentId)
-                }
-                NavigationLink {
-                    MobileDeliverables()
-                        .environmentObject(state)
-                } label: {
-                    MobileQuickEntryLabel(title: "交付物", symbol: "square.stack.3d.up.fill", tint: MTheme.red)
-                }
-                .buttonStyle(.plain)
+                .accessibilityLabel("更多快捷入口")
             }
             .padding(.horizontal, 2)
+        }
+    }
+
+    @ViewBuilder
+    private func quickEntryView(_ entry: MobileQuickEntryID) -> some View {
+        switch entry {
+        case .ask:
+            MobileQuickEntry(title: entry.title, symbol: entry.symbol, tint: entry.tint) {
+                state.openChat(threadId: "group")
+            }
+        case .clients:
+            MobileQuickEntry(title: entry.title, symbol: entry.symbol, tint: entry.tint) {
+                state.tab = .clients
+            }
+        case .calendar:
+            NavigationLink {
+                MobileCalendarView().environmentObject(state)
+            } label: {
+                MobileQuickEntryLabel(title: entry.title, symbol: entry.symbol, tint: entry.tint)
+            }
+            .buttonStyle(.plain)
+        case .practice:
+            NavigationLink {
+                MobilePractice().environmentObject(state)
+            } label: {
+                MobileQuickEntryLabel(title: entry.title, symbol: entry.symbol, tint: entry.tint)
+            }
+            .buttonStyle(.plain)
+        case .knowledge:
+            NavigationLink {
+                MobileKnowledge().environmentObject(state)
+            } label: {
+                MobileQuickEntryLabel(title: entry.title, symbol: entry.symbol, tint: entry.tint)
+            }
+            .buttonStyle(.plain)
+        case .content:
+            MobileQuickEntry(title: entry.title, symbol: entry.symbol, tint: entry.tint) {
+                let contentId = state.assistants.first { $0.roleKey == "content" }?.id ?? "content"
+                state.selectedAssistantID = contentId
+                state.openChat(threadId: contentId)
+            }
+        case .contracts:
+            NavigationLink {
+                MobileContracts().environmentObject(state)
+            } label: {
+                MobileQuickEntryLabel(title: entry.title, symbol: entry.symbol, tint: entry.tint)
+            }
+            .buttonStyle(.plain)
+        case .workDirectory:
+            NavigationLink {
+                MobileWorkDirectoryView().environmentObject(state)
+            } label: {
+                MobileQuickEntryLabel(title: entry.title, symbol: entry.symbol, tint: entry.tint)
+            }
+            .buttonStyle(.plain)
+        case .deliverables:
+            NavigationLink {
+                MobileDeliverables().environmentObject(state)
+            } label: {
+                MobileQuickEntryLabel(title: entry.title, symbol: entry.symbol, tint: entry.tint)
+            }
+            .buttonStyle(.plain)
+        case .metrics:
+            NavigationLink {
+                MobileSocialMetrics().environmentObject(state)
+            } label: {
+                MobileQuickEntryLabel(title: entry.title, symbol: entry.symbol, tint: entry.tint)
+            }
+            .buttonStyle(.plain)
         }
     }
 

@@ -36,33 +36,41 @@ struct SettingsView: View {
     @State private var imageProbing = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                PageHeader(title: "设置", subtitle: "模型、自动化、媒体与数据都留在本机")
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    PageHeader(title: "设置", subtitle: "模型、自动化、媒体与数据都留在本机")
 
-                appearanceCard
-                fontSizeCard
-                modelCard
-                caseSearchCard
-                hotTopicsCard
-                automationCard
-                ttsCard
-                mediaCard
-                mcpCard
-                hubCard
-                emailCard
-                dataCard
-                aboutCard
+                    appearanceCard
+                    fontSizeCard
+                    modelCard
+                    caseSearchCard
+                    hotTopicsCard
+                    automationCard.id("settings-platform")
+                    ttsCard
+                    mediaCard
+                    mcpCard
+                    hubCard
+                    emailCard
+                    dataCard
+                    aboutCard
 
-                HStack {
-                    Spacer()
-                    Button("保存设置") { app.saveSettings() }
-                        .buttonStyle(PrimaryButtonStyle())
+                    HStack {
+                        Spacer()
+                        Button("保存设置") { app.saveSettings() }
+                            .buttonStyle(PrimaryButtonStyle())
+                    }
                 }
+                .padding(24)
             }
-            .padding(24)
+            .onAppear {
+                syncOfficialDouyin()
+                scrollToRequestedAnchor(proxy)
+            }
+            .onChange(of: app.settingsAnchorRequest) { _, _ in
+                scrollToRequestedAnchor(proxy)
+            }
         }
-        .onAppear { syncOfficialDouyin() }
         .onReceive(NotificationCenter.default.publisher(for: .openLawyerAvatarChanged)) { _ in
             avatar = ProfileStore.loadAvatar()
         }
@@ -85,6 +93,21 @@ struct SettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .openLawyerShowAbout)) { _ in
             showAbout = true
+        }
+    }
+
+    private func scrollToRequestedAnchor(_ proxy: ScrollViewProxy) {
+        guard let anchor = app.settingsAnchorRequest else { return }
+        app.settingsAnchorRequest = nil
+        let target: String
+        switch anchor {
+        case "platform": target = "settings-platform"
+        default: target = anchor
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            withAnimation(.easeOut(duration: 0.25)) {
+                proxy.scrollTo(target, anchor: .top)
+            }
         }
     }
 

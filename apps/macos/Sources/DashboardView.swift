@@ -15,6 +15,11 @@ struct DashboardView: View {
         max(292, 292 * fontScale * 0.9)
     }
 
+    /// 空状态卡片采用紧凑高度，避免背景框上下留白过多。
+    private var compactPanelHeight: CGFloat {
+        max(152, 152 * fontScale * 0.92)
+    }
+
     private var greeting: String {
         let hour = calendar.component(.hour, from: Date())
         switch hour {
@@ -201,6 +206,21 @@ struct DashboardView: View {
                         .scaledFont(size: 11.5, weight: .medium)
                 }
                 .buttonStyle(GhostButtonStyle())
+                Button {
+                    app.openChat(threadId: "group")
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "bubble.left.and.bubble.right")
+                            .scaledFont(size: 11, weight: .medium)
+                        Text("对话")
+                            .scaledFont(size: 11.5, weight: .medium)
+                        if app.unreadThreads.contains("group") {
+                            Circle().fill(Theme.red).frame(width: 5, height: 5)
+                        }
+                    }
+                }
+                .buttonStyle(GhostButtonStyle())
+                .help("进入对话")
             }
             .fixedSize(horizontal: true, vertical: false)
         }
@@ -260,7 +280,7 @@ struct DashboardView: View {
             panelHeader("今日日程", count: todayEvents.count, actionTitle: "打开日历") { showCalendar = true }
             if todayEvents.isEmpty {
                 EmptyHint(symbol: "calendar", title: "今天没有日程",
-                          detail: "在日历里新建，或直接对工作台说“明天上午 10 点和张先生面谈”")
+                          detail: "在日历里新建，或直接对工作台说“明天上午 10 点和张先生面谈”", compact: true)
             } else {
                 ForEach(todayEvents.prefix(4)) { event in
                     HStack(alignment: .top, spacing: 9) {
@@ -320,7 +340,7 @@ struct DashboardView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: panelHeight)
+        .frame(height: todayEvents.isEmpty ? compactPanelHeight : panelHeight)
         .panel(padding: 18)
     }
 
@@ -331,7 +351,7 @@ struct DashboardView: View {
             }
             if maintenanceContacts.isEmpty {
                 EmptyHint(symbol: "person.2", title: "本周没有到期维护",
-                          detail: "客户维护周期到期后会自动出现在这里，不再发通知打扰")
+                          detail: "客户维护周期到期后会自动出现在这里，不再发通知打扰", compact: true)
             } else {
                 ForEach(maintenanceContacts.prefix(4)) { contact in
                     HStack(alignment: .center, spacing: 9) {
@@ -369,7 +389,7 @@ struct DashboardView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: panelHeight)
+        .frame(height: maintenanceContacts.isEmpty ? compactPanelHeight : panelHeight)
         .panel(padding: 18)
     }
 
@@ -387,7 +407,7 @@ struct DashboardView: View {
             }
             if activeMatters.isEmpty {
                 EmptyHint(symbol: "briefcase", title: "暂无在办事项",
-                          detail: "在客户页为客户建立事项，关联日程、期限和产出")
+                          detail: "在客户页为客户建立事项，关联日程、期限和产出", compact: true)
             } else {
                 ForEach(activeMatters.prefix(4)) { matter in
                     Button {
@@ -430,7 +450,7 @@ struct DashboardView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: panelHeight)
+        .frame(height: activeMatters.isEmpty ? compactPanelHeight : panelHeight)
         .panel(padding: 18)
     }
 
@@ -439,7 +459,7 @@ struct DashboardView: View {
             panelHeader("待处理事项", count: app.pendingApprovals.count)
             if app.pendingApprovals.isEmpty {
                 EmptyHint(symbol: "checkmark.seal", title: "没有待处理事项",
-                          detail: "需要你确认的发布、发送等动作会出现在这里")
+                          detail: "需要你确认的发布、发送等动作会出现在这里", compact: true)
             } else {
                 ForEach(app.pendingApprovals.prefix(3)) { approval in
                     ApprovalRow(approval: approval)
@@ -447,7 +467,7 @@ struct DashboardView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: panelHeight)
+        .frame(height: app.pendingApprovals.isEmpty ? compactPanelHeight : panelHeight)
         .panel(padding: 18)
     }
 

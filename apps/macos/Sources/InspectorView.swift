@@ -16,6 +16,7 @@ struct InspectorView: View {
     @State private var showPersonalSettings = false
     @State private var quickActionToDelete: QuickActionItem?
     @State private var draggingQuickActionID: String?
+    @State private var contactPendingDelete: Contact?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -82,6 +83,20 @@ struct InspectorView: View {
         .sheet(isPresented: $showAddMatter) {
             AddMatterSheet(contact: app.selectedContact)
                 .environmentObject(app)
+        }
+        .alert("删除客户", isPresented: Binding(
+            get: { contactPendingDelete != nil },
+            set: { if !$0 { contactPendingDelete = nil } }
+        )) {
+            Button("取消", role: .cancel) { contactPendingDelete = nil }
+            Button("确认删除", role: .destructive) {
+                if let contact = contactPendingDelete {
+                    app.deleteContact(contact)
+                }
+                contactPendingDelete = nil
+            }
+        } message: {
+            Text("确认删除客户「\(contactPendingDelete?.name ?? "")」？删除后该客户资料及相关信息将无法恢复。")
         }
     }
 
@@ -166,7 +181,7 @@ struct InspectorView: View {
                             app.showToast("微信号已复制")
                         }
                         .buttonStyle(GhostButtonStyle())
-                        Button("删除") { app.deleteContact(contact) }
+                        Button("删除") { contactPendingDelete = contact }
                             .buttonStyle(DangerButtonStyle())
                     }
                 }
@@ -567,33 +582,50 @@ struct InspectorView: View {
         Button {
             openWorkingDirectory()
         } label: {
-            HStack(spacing: 7) {
-                Image(systemName: "folder.fill")
-                    .scaledFont(size: 10, weight: .medium)
-                    .foregroundStyle(Theme.accent)
+            HStack(spacing: 9) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Theme.accent.opacity(0.20))
+                    Image(systemName: "folder.fill.badge.gearshape")
+                        .scaledFont(size: 13, weight: .semibold)
+                        .foregroundStyle(Theme.accent)
+                }
+                .frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("工作文档 · 历史记录与文件")
-                        .scaledFont(size: 9.5, weight: .medium)
+                    HStack(spacing: 5) {
+                        Text("交付与工作文档")
+                            .scaledFont(size: 11, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                        Text("\(app.deliverables.count) 项交付")
+                            .scaledMono(8)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Theme.accent.opacity(0.14)))
+                            .foregroundStyle(Theme.accent)
+                    }
+                    Text("交付物 · 工作目录版本与历史")
+                        .scaledFont(size: 9.5)
                         .foregroundStyle(Theme.secondary)
-                    Text(workingDirectoryURL.path)
-                        .scaledMono(8.5)
-                        .foregroundStyle(Theme.muted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "arrow.up.forward.square")
-                    .scaledFont(size: 10, weight: .medium)
-                    .foregroundStyle(Theme.muted)
+                Image(systemName: "chevron.right")
+                    .scaledFont(size: 10, weight: .semibold)
+                    .foregroundStyle(Theme.accent)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panel.opacity(0.6)))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border.opacity(0.7), lineWidth: 1))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Theme.accent.opacity(0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Theme.accent.opacity(0.28), lineWidth: 1)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("打开工作文档与历史记录页面：\(workingDirectoryURL.path)")
+        .help("打开交付物与工作文档：\(workingDirectoryURL.path)")
     }
 
     private var workingDirectoryURL: URL {

@@ -27,12 +27,17 @@ enum WorkDocumentsFolder {
         appSupport.appendingPathComponent("workdoc_history.json")
     }
 
+    static var visualization: URL {
+        root.appendingPathComponent("可视化", isDirectory: true)
+    }
+
     @discardableResult
     static func prepare() -> URL {
         let manager = FileManager.default
         try? manager.createDirectory(at: root, withIntermediateDirectories: true)
         try? manager.createDirectory(at: exports, withIntermediateDirectories: true)
         try? manager.createDirectory(at: historyRoot, withIntermediateDirectories: true)
+        try? manager.createDirectory(at: visualization, withIntermediateDirectories: true)
         linkFolder(name: "交付物", target: appSupport.appendingPathComponent("deliverables", isDirectory: true))
         linkFolder(name: "合同", target: appSupport.appendingPathComponent("contracts", isDirectory: true))
         linkFolder(name: "图片与素材", target: appSupport.appendingPathComponent("media", isDirectory: true))
@@ -539,6 +544,7 @@ struct WorkDocumentsHistoryView: View {
     @State private var query = ""
     @State private var period: WorkDocumentPeriod = .all
     @State private var importingFiles = false
+    @State private var tab: Int = 0
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -593,44 +599,57 @@ struct WorkDocumentsHistoryView: View {
         VStack(spacing: 0) {
             header
             Divider().overlay(Theme.border)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    historyHeader
-                    filterBar
-                    if matchedRecords.isEmpty {
-                        EmptyHint(
-                            symbol: "clock.arrow.circlepath",
-                            title: query.isEmpty && period == .all ? "还没有工作文档记录" : "没有匹配的历史记录",
-                            detail: query.isEmpty && period == .all
-                                ? "点击右上角「导入文件」自动归档并读取，或直接把 Word、PDF、TXT 等文件丢进工作文档目录，系统会自动记录版本。"
-                                : "可尝试按文件名、日期时间（如 2026-12-19）搜索，或切换时间范围。"
-                        )
-                        .panel(padding: 22)
-                    } else {
-                        ForEach(matchedRecords, id: \.record.id) { item in
-                            documentCard(item.record, versions: item.versions)
+            if tab == 0 {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        historyHeader
+                        filterBar
+                        if matchedRecords.isEmpty {
+                            EmptyHint(
+                                symbol: "clock.arrow.circlepath",
+                                title: query.isEmpty && period == .all ? "还没有工作文档记录" : "没有匹配的历史记录",
+                                detail: query.isEmpty && period == .all
+                                    ? "点击右上角「导入文件」自动归档并读取，或直接把 Word、PDF、TXT 等文件丢进工作文档目录，系统会自动记录版本。"
+                                    : "可尝试按文件名、日期时间（如 2026-12-19）搜索，或切换时间范围。"
+                            )
+                            .panel(padding: 22)
+                        } else {
+                            ForEach(matchedRecords, id: \.record.id) { item in
+                                documentCard(item.record, versions: item.versions)
+                            }
                         }
                     }
+                    .padding(24)
                 }
-                .padding(24)
+            } else {
+                DeliverablesListPage(onBack: { tab = 0 }, embedded: true)
+                    .environmentObject(app)
             }
         }
-        .frame(minWidth: 880, minHeight: 660)
+        .frame(minWidth: 920, minHeight: 680)
         .background(Theme.bg)
         .onAppear { history.scanNow() }
     }
 
     private var header: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("工作文档")
+            HStack(spacing: 5) {
+                Text("交付与工作文档")
                     .scaledFont(size: 17, weight: .semibold)
                     .foregroundStyle(Theme.text)
-                Text("工作目录已纳入版本管理 · 每次保存自动留存时间戳与变更简要")
+                    .fixedSize(horizontal: true, vertical: false)
+                Image(systemName: "info.circle")
                     .scaledFont(size: 10.5)
-                    .foregroundStyle(Theme.secondary)
+                    .foregroundStyle(Theme.muted)
             }
-            Spacer()
+            .help("交付物与工作目录统一入口 · 版本自动留存时间戳与变更简要")
+            HStack(spacing: 6) {
+                tabButton(title: "工作文档", symbol: "folder.fill", count: history.records.count, index: 0)
+                tabButton(title: "交付物", symbol: "square.stack.3d.up.fill", count: app.deliverables.count, index: 1)
+            }
+            .padding(.leading, 6)
+            .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 8)
             Button {
                 pickFilesForImport()
             } label: {
@@ -661,6 +680,39 @@ struct WorkDocumentsHistoryView: View {
         .padding(.vertical, 14)
     }
 
+    private func tabButton(title: String, symbol: String, count: Int, index: Int) -> some View {
+        let selected = tab == index
+        return Button {
+            tab = index
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .scaledFont(size: 10, weight: .semibold)
+                Text(title)
+                    .scaledFont(size: 11.5, weight: selected ? .semibold : .medium)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Text("\(count)")
+                    .scaledMono(8.5)
+                    .opacity(0.8)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .fixedSize(horizontal: true, vertical: false)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(selected ? Theme.accent.opacity(0.16) : Theme.panel)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(selected ? Theme.accent.opacity(0.5) : Theme.border, lineWidth: 1)
+            )
+            .foregroundStyle(selected ? Theme.accent : Theme.secondary)
+        }
+        .buttonStyle(.plain)
+    }
+
     private var historyHeader: some View {
         HStack(alignment: .center, spacing: 12) {
             ZStack {
@@ -683,11 +735,8 @@ struct WorkDocumentsHistoryView: View {
                         .background(Capsule().fill(Theme.accent.opacity(0.13)))
                         .foregroundStyle(Theme.accent)
                 }
-                Text("所有版本同步保存在工作目录的「工作文档的历史记录」文件夹内；每个版本都可直接拖到桌面或其他文件夹，点击打开即可查看当前文档或历史版本。")
-                    .scaledFont(size: 10.5)
-                    .foregroundStyle(Theme.muted)
-                    .lineSpacing(3)
             }
+            .help("所有版本同步保存在工作目录的「工作文档的历史记录」文件夹内；每个版本都可直接拖到桌面或其他文件夹，点击打开即可查看当前文档或历史版本。")
             Spacer(minLength: 8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

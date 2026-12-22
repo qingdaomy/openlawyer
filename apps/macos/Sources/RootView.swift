@@ -72,6 +72,8 @@ struct ContentHubView: View {
                 ClientsView()
             case .knowledge:
                 KnowledgeView()
+            case .practice:
+                PracticeView()
             case .content:
                 ContentHubViewContent()
             case .deliverables:

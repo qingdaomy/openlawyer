@@ -129,22 +129,24 @@ struct EmptyHint: View {
     let symbol: String
     let title: String
     let detail: String
+    var compact: Bool = false
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: compact ? 6 : 10) {
             Image(systemName: symbol)
-                .scaledFont(size: 26, weight: .light)
+                .scaledFont(size: compact ? 21 : 26, weight: .light)
                 .foregroundStyle(Theme.muted)
             Text(title)
-                .scaledFont(size: 13, weight: .medium)
+                .scaledFont(size: compact ? 12 : 13, weight: .medium)
                 .foregroundStyle(Theme.secondary)
             Text(detail)
-                .scaledFont(size: 11)
+                .scaledFont(size: compact ? 10 : 11)
                 .foregroundStyle(Theme.muted)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 34)
+        .padding(.vertical, compact ? 14 : 34)
     }
 }
 

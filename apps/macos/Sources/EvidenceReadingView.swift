@@ -111,7 +111,7 @@ private struct EvidenceReadingFile: Identifiable {
     }
 }
 
-private enum EvidenceFileReader {
+enum EvidenceFileReader {
     static var allowedTypes: [UTType] {
         var types: [UTType] = ContractFileImporter.allowedTypes
         if !types.contains(.image) { types.append(.image) }
@@ -225,7 +225,7 @@ private enum EvidenceFileReader {
     }
 }
 
-private enum EvidenceReadError: Error {
+enum EvidenceReadError: Error {
     case message(String)
     case passwordRequired
     case wrongPassword
@@ -1290,6 +1290,13 @@ struct EvidenceReadingView: View {
                         app.exportWord(title: "证据阅卷报告", body: result)
                     }
                     .buttonStyle(GhostButtonStyle())
+                    Button {
+                        app.openVisualization(seed: result, moduleID: "V8")
+                    } label: {
+                        Label("生成诉讼可视化", systemImage: "chart.xyaxis.line")
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                    .help("带着本次阅卷结果进入「知识中心 → 可视化」，优先生成案件看板（也可切换时间轴/大事记等模块）")
                 }
                 Spacer()
                 Text("本地解析证据文件，不上传原文件；仅将解析文本用于当前阅卷分析")

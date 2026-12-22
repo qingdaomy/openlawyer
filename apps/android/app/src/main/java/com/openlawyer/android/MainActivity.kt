@@ -115,6 +115,7 @@ private fun OpenLawyerRoot(state: AndroidState) {
                     is Route.Knowledge -> KnowledgeScreen(state, route.mode, route.query)
                     is Route.LegalDetail -> LegalDetailScreen(state, route.kind, route.id)
                     Route.Contracts -> ContractsScreen(state)
+                    Route.Practice -> PracticeScreen(state)
                     is Route.ContractDetail -> ContractDetailScreen(state, route.template)
                     Route.Calendar -> CalendarScreen(state)
                     Route.Metrics -> SocialMetricsScreen(state)

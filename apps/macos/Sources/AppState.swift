@@ -9,6 +9,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     case team
     case clients
     case knowledge
+    case practice
     case content
     case deliverables
     case settings
@@ -22,6 +23,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .team: return "团队"
         case .clients: return "客户"
         case .knowledge: return "知识"
+        case .practice: return "办案"
         case .content: return "内容"
         case .deliverables: return "交付"
         case .settings: return "设置"
@@ -35,6 +37,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .team: return "person.3"
         case .clients: return "person.crop.rectangle.stack"
         case .knowledge: return "books.vertical"
+        case .practice: return "briefcase.fill"
         case .content: return "play.rectangle"
         case .deliverables: return "square.stack.3d.up.fill"
         case .settings: return "gearshape"
@@ -153,6 +156,11 @@ final class AppState: ObservableObject {
     @Published var lastOutputTitle = ""
     @Published var showOutput = false
     @Published var knowledgeRequest: String?
+    @Published var practiceRequest: String?
+    @Published var visualizationSeedText = ""
+    @Published var visualizationRequestedModuleID: String?
+    @Published var lastVisualizationWorkDir: URL?
+    @Published var settingsAnchorRequest: String?
     @Published var showAddContact = false
     @Published var showAddDocument = false
     @Published var showAddRecipe = false
@@ -839,9 +847,26 @@ final class AppState: ObservableObject {
         messages.filter { $0.threadId == chatThread }
     }
 
+    func openPlatformSettings() {
+        settingsAnchorRequest = "platform"
+        section = .settings
+    }
+
+    func openVisualization(seed: String = "", moduleID: String? = nil) {
+        visualizationSeedText = seed
+        visualizationRequestedModuleID = moduleID
+        openKnowledge("visualization")
+    }
+
     func openKnowledge(_ mode: String) {
-        knowledgeRequest = mode
-        section = .knowledge
+        // 工作性质入口归入「办案」；查询/查阅/资料型入口留在「知识」。
+        if PracticeModeRequest.isWorkMode(mode) {
+            practiceRequest = mode
+            section = .practice
+        } else {
+            knowledgeRequest = mode
+            section = .knowledge
+        }
     }
 
     func openLawSearch(seed: String? = nil) {
@@ -928,7 +953,8 @@ final class AppState: ObservableObject {
                 let thread = assistants.first { $0.roleKey == "content" }?.id ?? "content"
                 sendInNewTask(thread: thread, text: text)
             } else {
-                section = .deliverables
+                _ = WorkDocumentsFolder.prepare()
+                showWorkDocuments = true
             }
         case .knowledge:
             openKnowledge(route.target ?? "skills")
@@ -1273,7 +1299,9 @@ final class AppState: ObservableObject {
             case "clients": section = .clients
             case "dashboard": section = .dashboard
             case "team": section = .team
-            case "deliverables": section = .deliverables
+            case "deliverables":
+                _ = WorkDocumentsFolder.prepare()
+                showWorkDocuments = true
             default: break
             }
         case "knowledge":
@@ -2729,8 +2757,10 @@ final class AppState: ObservableObject {
             || lastAssistantText.contains("全部发布 /")
             || lastAssistantText.contains("已暂停发布")
         let contentContext = inReview || hasContentReply
+        // 短口令才按阶段控制处理；长段落（如把今日选题粘贴进对话）不得被“驳回/取消”等字眼误判。
+        let isShortCommand = trimmed.count <= 30 && !trimmed.contains("\n")
 
-        if trimmed.contains("审片通过") || trimmed == "确认成片" {
+        if isShortCommand && (trimmed.contains("审片通过") || trimmed == "确认成片") {
             guard contentContext else { return false }
             guard let video = latestReviewVideo(thread: thread, taskId: taskId) else {
                 updateContentTask("等待成片")
@@ -2788,7 +2818,7 @@ final class AppState: ObservableObject {
         }
 
         let isMediaRequest = ["海报", "封面", "图片", "PPT", "ppt", "H5", "h5", "合同", "文档"].contains { trimmed.contains($0) }
-        if (trimmed == "重做" || trimmed.contains("重新做") || trimmed.contains("重新生成")) && !isMediaRequest {
+        if isShortCommand && (trimmed == "重做" || trimmed.contains("重新做") || trimmed.contains("重新生成")) && !isMediaRequest {
             guard contentContext else { return false }
             updateContentTask("重新生成成片")
             let started = startProduction(thread: thread, taskId: taskId)
@@ -2804,7 +2834,7 @@ final class AppState: ObservableObject {
             return true
         }
 
-        if trimmed.contains("先不发布") || trimmed.contains("稍后发布") {
+        if isShortCommand && (trimmed.contains("先不发布") || trimmed.contains("稍后发布")) {
             guard contentContext else { return false }
             updateContentTask("已暂停发布")
             appendAssistantMessage(ChatMessage(
@@ -2819,7 +2849,7 @@ final class AppState: ObservableObject {
             return true
         }
 
-        if trimmed == "继续发布" || trimmed.contains("继续发布") {
+        if isShortCommand && (trimmed == "继续发布" || trimmed.contains("继续发布")) {
             guard contentContext else { return false }
             if latestReviewVideo(thread: thread, taskId: taskId) == nil {
                 appendAssistantMessage(ChatMessage(
@@ -2844,9 +2874,9 @@ final class AppState: ObservableObject {
             return true
         }
 
-        if trimmed.contains("先不做") || trimmed.contains("先不拍")
+        if isShortCommand && (trimmed.contains("先不做") || trimmed.contains("先不拍")
             || trimmed.contains("先暂停") || trimmed.contains("先不出这条")
-            || trimmed.contains("驳回") || trimmed.contains("取消内容") {
+            || trimmed.contains("驳回") || trimmed.contains("取消内容")) {
             guard contentContext else { return false }
             updateContentTask("已结束当前内容任务")
             appendAssistantMessage(ChatMessage(
