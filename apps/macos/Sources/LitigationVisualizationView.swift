@@ -257,6 +257,8 @@ private struct VisualizationModuleSheet: View {
     @State private var instruction = ""
     @State private var inputFiles: [URL] = []
     @State private var showImporter = false
+    @State private var privacyEnabled = true
+    @State private var sensitiveNames = ""
 
     init(module: VisualizationModule, initialMaterials: String) {
         self.module = module
@@ -443,6 +445,41 @@ private struct VisualizationModuleSheet: View {
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.panel))
                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.border, lineWidth: 1))
                     .disabled(runner.running)
+            }
+
+            Divider().overlay(Theme.border)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(isOn: $privacyEnabled) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "lock.shield.fill")
+                            .scaledFont(size: 12, weight: .semibold)
+                            .foregroundStyle(Theme.teal)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("隐私脱敏门（推荐开启）")
+                                .scaledFont(size: 12, weight: .semibold)
+                                .foregroundStyle(Theme.text)
+                            Text("原图不上传，仅本机 OCR 提取文字；模型上下文中只出现代号，生成结果在本机还原真实名称")
+                                .scaledFont(size: 9.5)
+                                .foregroundStyle(Theme.muted)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+                .toggleStyle(.switch)
+                .disabled(runner.running)
+
+                if privacyEnabled {
+                    TextField("额外敏感名称（可选，逗号分隔，例如：张三、某某科技有限公司）", text: $sensitiveNames)
+                        .textFieldStyle(.plain)
+                        .scaledFont(size: 11.5)
+                        .foregroundStyle(Theme.text)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panel))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border, lineWidth: 1))
+                        .disabled(runner.running)
+                }
             }
         }
         .panel(padding: 14)
@@ -665,6 +702,26 @@ private struct VisualizationModuleSheet: View {
                 }
             }
 
+            if !runner.privacySummary.isEmpty || runner.deliveryVersion > 0 {
+                HStack(spacing: 8) {
+                    if !runner.privacySummary.isEmpty {
+                        Label(runner.privacySummary, systemImage: "lock.shield.fill")
+                            .scaledFont(size: 9.5)
+                            .foregroundStyle(Theme.teal)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 4)
+                    if runner.deliveryVersion > 0 {
+                        Text("交付版本 V\(runner.deliveryVersion) · 法源来源声明已置顶 · 交付清单已记录 SHA-256")
+                            .scaledMono(8.5)
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.teal.opacity(0.07)))
+            }
+
             if !runner.outputs.isEmpty {
                 VStack(spacing: 7) {
                     ForEach(runner.outputs, id: \.self) { url in
@@ -706,6 +763,68 @@ private struct VisualizationModuleSheet: View {
                 .frame(height: 260)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.panel))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border, lineWidth: 1))
+            }
+
+            if !runner.outputs.isEmpty {
+                Divider().overlay(Theme.border)
+                HStack(alignment: .center, spacing: 9) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("红军挑刺复核（独立视角，不改主交付物）")
+                            .scaledFont(size: 12, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                        Text("把关键信息放进独立短上下文，模拟对方律师/严格法官挑毛病；只提示弱点与补强建议，不替代律师终审")
+                            .scaledFont(size: 9.5)
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 6)
+                    Button {
+                        let snapshotSettings = (try? app.store.loadSettings()) ?? app.settings
+                        Task { @MainActor in await runner.runRedTeamReview(settings: snapshotSettings) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if runner.redTeamRunning { ProgressView().controlSize(.small) }
+                            Image(systemName: "flame.fill")
+                                .scaledFont(size: 10.5, weight: .semibold)
+                            Text(runner.redTeamRunning ? "挑刺中…" : (runner.redTeamText.isEmpty ? "开始挑刺复核" : "重新挑刺复核"))
+                                .scaledFont(size: 11, weight: .semibold)
+                        }
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                    .disabled(runner.redTeamRunning || runner.running)
+                }
+                if let err = runner.redTeamError {
+                    Text(err)
+                        .scaledFont(size: 10.5)
+                        .foregroundStyle(Theme.red)
+                }
+                if !runner.redTeamText.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "flame.fill")
+                                .scaledFont(size: 10, weight: .semibold)
+                                .foregroundStyle(Theme.red)
+                            Text("红军挑刺官复核结果")
+                                .scaledFont(size: 11.5, weight: .semibold)
+                                .foregroundStyle(Theme.text)
+                            Spacer()
+                            if let url = runner.redTeamURL {
+                                Button("打开复核文件") { NSWorkspace.shared.open(url) }
+                                    .buttonStyle(GhostButtonStyle())
+                            }
+                        }
+                        GeometryReader { geo in
+                            ScrollView(.vertical, showsIndicators: true) {
+                                LegalMarkdownView(markdown: runner.redTeamText, tint: Theme.red)
+                                    .padding(11)
+                                    .frame(width: max(200, geo.size.width - 22), alignment: .leading)
+                            }
+                        }
+                        .frame(height: 220)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.panelAlt.opacity(0.55)))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.red.opacity(0.25), lineWidth: 1))
+                    }
+                }
             }
         }
     }
@@ -765,13 +884,17 @@ private struct VisualizationModuleSheet: View {
         let text = materials
         let files = inputFiles
         let extra = instruction
+        let usePrivacy = privacyEnabled
+        let names = sensitiveNames
         Task { @MainActor in
             await runner.run(
                 module: module,
                 materialsText: text,
                 inputFiles: files,
                 instruction: extra,
-                settings: snapshot
+                settings: snapshot,
+                privacyEnabled: usePrivacy,
+                extraSensitiveNames: names
             )
         }
     }

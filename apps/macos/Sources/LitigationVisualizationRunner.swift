@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import CryptoKit
 import OpenLawyerCore
 
 // MARK: - 原生诉讼可视化生成器（Swift 自研实现，Apache-2.0）
@@ -54,6 +55,17 @@ final class VisualizationTaskRunner: ObservableObject {
     @Published var workDir: URL?
     @Published var previewURL: URL?
     @Published var errorText: String?
+    @Published var privacySummary = ""
+    @Published var deliveryVersion = 0
+    @Published var manifestURL: URL?
+    @Published var redTeamRunning = false
+    @Published var redTeamText = ""
+    @Published var redTeamURL: URL?
+    @Published var redTeamError: String?
+
+    private var lastData: VizCaseData?
+    private var lastModule: VisualizationModule?
+    private var lastDeliverableMarkdown = ""
 
     func reset() {
         progress = []
@@ -63,6 +75,16 @@ final class VisualizationTaskRunner: ObservableObject {
         workDir = nil
         previewURL = nil
         errorText = nil
+        privacySummary = ""
+        deliveryVersion = 0
+        manifestURL = nil
+        redTeamRunning = false
+        redTeamText = ""
+        redTeamURL = nil
+        redTeamError = nil
+        lastData = nil
+        lastModule = nil
+        lastDeliverableMarkdown = ""
     }
 
     func run(
@@ -70,7 +92,9 @@ final class VisualizationTaskRunner: ObservableObject {
         materialsText: String,
         inputFiles: [URL],
         instruction: String,
-        settings: AppSettings
+        settings: AppSettings,
+        privacyEnabled: Bool = true,
+        extraSensitiveNames: String = ""
     ) async {
         guard !running else { return }
         running = true
@@ -110,11 +134,28 @@ final class VisualizationTaskRunner: ObservableObject {
             }
             logs.append(contentsOf: fileLogs)
 
+            // 零信任隐私门：原图仅在本地 OCR/解析，绝不把原图直接上传；文本按机构名/证件号/手机号/邮箱/指定名称脱敏为代号后再交给模型。
+            var materialForModel = materials
+            var privacyMapping: [String: String] = [:]
+            if privacyEnabled {
+                let extraNames = extraSensitiveNames
+                    .components(separatedBy: CharacterSet(charactersIn: ",，、\n;；"))
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                let redacted = PrivacyGate.redact(materials, extraSensitive: extraNames)
+                privacyMapping = redacted.mapping
+                materialForModel = redacted.text
+                privacySummary = PrivacyGate.sensitiveSummary(mapping: privacyMapping)
+                logs.append("隐私门：" + privacySummary)
+            } else {
+                privacySummary = "未开启隐私脱敏（材料文本直接交给模型）"
+            }
+
             progress.append("模块：\(module.id) \(module.title)")
             progress.append("材料共 \(materials.count) 字，正在请求模型整理结构化案件底稿（只输出 JSON，图表由本机确定性渲染）…")
 
             let system = NativeVisualizationPrompt.system(moduleID: module.id)
-            let user = NativeVisualizationPrompt.user(materials: materials, instruction: instruction)
+            let user = NativeVisualizationPrompt.user(materials: materialForModel, instruction: instruction)
             let raw: String
             do {
                 raw = try await LLMClient().complete(settings: settings, system: system, user: user, temperature: 0.2)
@@ -124,9 +165,10 @@ final class VisualizationTaskRunner: ObservableObject {
             progress.append("模型返回完成，正在解析案件底稿…")
             logs.append("模型原始返回（前 2000 字）：\n\(String(raw.prefix(2000)))")
 
-            guard let data = VizCaseDataParser.parse(raw) else {
+            guard let rawData = VizCaseDataParser.parse(raw) else {
                 throw VisualizationRunError.parseFailed("未能从返回内容中解析出案件底稿，请重试一次。返回片段：\(String(raw.prefix(240)))")
             }
+            let data = privacyMapping.isEmpty ? rawData : Self.restore(rawData, mapping: privacyMapping)
             logs.append("底稿解析成功：事件 \(data.events.count) / 主体 \(data.parties.count) / 关系 \(data.relations.count) / 事实 \(data.facts.count) / 争点 \(data.claims.count) / 统计 \(data.stats.items.count)")
 
             let fm = FileManager.default
@@ -142,23 +184,35 @@ final class VisualizationTaskRunner: ObservableObject {
 
             progress.append("正在本机渲染 \(module.id) \(module.title) 产物，并生成 Word / PDF 交付文档…")
             let rendered = NativeVisualizationRenderer.render(moduleID: module.id, data: data)
-            var outputURLs: [URL] = []
+            var renderedURLs: [URL] = []
             for item in rendered {
                 let url = workDir.appendingPathComponent(item.fileName)
                 try item.content.write(to: url, atomically: true, encoding: .utf8)
-                outputURLs.append(url)
+                renderedURLs.append(url)
             }
 
-            // 生成可编辑 Word 与 PDF，保存进工作目录「可视化」下；律师用 Word 保存后自动记录新版本。
+            // 法源与案例来源快照：在交付文档最前插入来源声明，并写入核验快照文件。
+            let deliverableBody = Self.deliverableMarkdown(module: module, data: data)
+            let sourceText = deliverableBody + "\n" + NativeVisualizationRenderer.markdownBase(data)
+            let snapshot = LegalSourceSnapshot.extract(from: sourceText)
+            let bodyWithDeclaration = snapshot.declaration + "\n\n---\n\n" + deliverableBody
+            let lawsURL = workDir.appendingPathComponent("verified_laws.json")
+            let casesURL = workDir.appendingPathComponent("verified_cases.json")
+            try snapshot.lawsJSON().write(to: lawsURL, atomically: true, encoding: .utf8)
+            try snapshot.casesJSON().write(to: casesURL, atomically: true, encoding: .utf8)
+
+            // 版本化交付：YYYYMMDD_文书名_Vn；旧版本与律师手改稿只增不覆盖。
+            let version = Self.nextDeliveryVersion(in: workDir)
+            let datePrefix = Self.datePrefix()
+            let shortTitle = Self.safeBaseName(title)
+            let baseName = "\(datePrefix)_\(shortTitle)_\(module.id)_V\(version)"
             let deliverableTitle = "\(title) · \(module.title)"
-            let baseName = Self.safeBaseName("\(title)-\(module.id)\(module.title)")
             let docxURL = workDir.appendingPathComponent("\(baseName).docx")
             let pdfURL = workDir.appendingPathComponent("\(baseName).pdf")
-            let deliverableBody = Self.deliverableMarkdown(module: module, data: data)
             var deliverableURLs: [URL] = []
             if MarkdownDocumentExporter.writeWord(
                 title: deliverableTitle,
-                body: deliverableBody,
+                body: bodyWithDeclaration,
                 lawyerName: settings.lawyerName,
                 firmName: settings.firmName,
                 to: docxURL
@@ -168,7 +222,7 @@ final class VisualizationTaskRunner: ObservableObject {
             }
             if MarkdownDocumentExporter.writePDF(
                 title: deliverableTitle,
-                body: deliverableBody,
+                body: bodyWithDeclaration,
                 lawyerName: settings.lawyerName,
                 firmName: settings.firmName,
                 to: pdfURL
@@ -176,18 +230,206 @@ final class VisualizationTaskRunner: ObservableObject {
                 deliverableURLs.append(pdfURL)
                 logs.append("已生成 PDF：\(pdfURL.lastPathComponent)")
             }
-            outputURLs = deliverableURLs + outputURLs
 
-            let summary = Self.summaryMarkdown(module: module, data: data, outputs: rendered, deliverableURLs: deliverableURLs)
-            try summary.write(to: workDir.appendingPathComponent("生成说明.md"), atomically: true, encoding: .utf8)
+            // 交付清单：记录版本、路径与 SHA-256 哈希（只增不覆盖）。
+            let manifestURL = workDir.appendingPathComponent("delivery_manifest.json")
+            let manifestFiles = (deliverableURLs + renderedURLs + [lawsURL, casesURL])
+            Self.appendManifest(
+                url: manifestURL,
+                module: module,
+                title: title,
+                version: version,
+                files: manifestFiles,
+                note: privacyEnabled ? "隐私门开启：模型仅接收脱敏代号，生成结果本地还原" : "隐私门关闭"
+            )
+            self.deliveryVersion = version
+            self.manifestURL = manifestURL
+            self.lastData = data
+            self.lastModule = module
+            self.lastDeliverableMarkdown = bodyWithDeclaration
+
+            var outputURLs = deliverableURLs + renderedURLs + [lawsURL, casesURL]
+            let summary = Self.summaryMarkdown(
+                module: module,
+                data: data,
+                outputs: rendered,
+                deliverableURLs: deliverableURLs,
+                snapshot: snapshot,
+                version: version,
+                privacySummary: privacySummary
+            )
+            let summaryURL = workDir.appendingPathComponent("生成说明.md")
+            try summary.write(to: summaryURL, atomically: true, encoding: .utf8)
+            outputURLs.append(summaryURL)
             WorkDocumentHistoryStore.shared.scanNow()
             finalText = summary
             outputs = outputURLs
             previewURL = outputURLs.first { ["html", "htm", "svg"].contains($0.pathExtension.lowercased()) }
-            progress.append("已生成 \(outputURLs.count) 个文件，已保存到工作目录：\(workDir.path)")
-            progress.append("Word 可直接在「交付与工作文档」中打开编辑，保存后自动记录新版本；历史版本可按时间点打开。")
+            progress.append("已生成第 V\(version) 版 \(outputURLs.count) 个文件，已保存到工作目录：\(workDir.path)")
+            progress.append("旧版本与律师手改稿不会覆盖；Word 可直接在「交付与工作文档」中打开编辑，保存后自动记录新版本。")
         } catch {
             errorText = error.localizedDescription
+        }
+    }
+
+    private static func restore(_ data: VizCaseData, mapping: [String: String]) -> VizCaseData {
+        func r(_ s: String) -> String { PrivacyGate.restore(s, mapping: mapping) }
+        var out = data
+        out.caseName = r(out.caseName)
+        out.cause = r(out.cause)
+        out.summary = r(out.summary)
+        out.events = out.events.map { e in
+            var v = e; v.title = r(v.title); v.detail = r(v.detail); v.source = r(v.source); v.date = r(v.date); return v
+        }
+        out.parties = out.parties.map { p in
+            var v = p; v.name = r(v.name); v.role = r(v.role); v.note = r(v.note); return v
+        }
+        out.relations = out.relations.map { rel in
+            var v = rel; v.from = r(v.from); v.to = r(v.to); v.label = r(v.label); v.source = r(v.source); return v
+        }
+        out.claims = out.claims.map { c in
+            var v = c; v.issue = r(v.issue); v.claimant = r(v.claimant); v.claim = r(v.claim)
+            v.defense = r(v.defense); v.courtView = r(v.courtView); v.basis = r(v.basis); v.source = r(v.source); return v
+        }
+        out.facts = out.facts.map { f in
+            var v = f; v.date = r(v.date); v.fact = r(v.fact); v.source = r(v.source); v.dispute = r(v.dispute); return v
+        }
+        out.stats.title = r(out.stats.title)
+        out.stats.unit = r(out.stats.unit)
+        out.stats.items = out.stats.items.map { item in
+            var v = item; v.label = r(v.label); return v
+        }
+        return out
+    }
+
+    private static func datePrefix() -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd"
+        return f.string(from: Date())
+    }
+
+    private static func nextDeliveryVersion(in dir: URL) -> Int {
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        var maxVersion = 0
+        if let regex = try? NSRegularExpression(pattern: #"_V(\d+)\.(docx|pdf)$"#, options: [.caseInsensitive]) {
+            for url in files {
+                let name = url.lastPathComponent
+                let ns = name as NSString
+                if let m = regex.firstMatch(in: name, range: NSRange(location: 0, length: ns.length)), m.numberOfRanges > 1,
+                   let v = Int(ns.substring(with: m.range(at: 1))) {
+                    maxVersion = max(maxVersion, v)
+                }
+            }
+        }
+        return maxVersion + 1
+    }
+
+    private static func sha256Hex(of url: URL) -> String {
+        guard let data = try? Data(contentsOf: url) else { return "" }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func appendManifest(
+        url: URL,
+        module: VisualizationModule,
+        title: String,
+        version: Int,
+        files: [URL],
+        note: String
+    ) {
+        var deliveries: [[String: Any]] = []
+        if let data = try? Data(contentsOf: url),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let existing = object["deliveries"] as? [[String: Any]] {
+            deliveries = existing
+        }
+        let fileEntries: [[String: Any]] = files.map { file in
+            [
+                "name": file.lastPathComponent,
+                "path": file.path,
+                "bytes": (try? Data(contentsOf: file).count) ?? 0,
+                "sha256": sha256Hex(of: file)
+            ]
+        }
+        let formatter = ISO8601DateFormatter()
+        deliveries.append([
+            "version": "V\(version)",
+            "createdAt": formatter.string(from: Date()),
+            "caseName": title,
+            "module": "\(module.id) \(module.title)",
+            "note": note,
+            "files": fileEntries
+        ])
+        let manifest: [String: Any] = [
+            "schema": "openlawyer.delivery_manifest.v1",
+            "note": "旧版本与律师手改稿只增不覆盖；每次生成为新版本并记录 SHA-256 哈希。",
+            "deliveries": deliveries
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// 红军挑刺官：把关键信息放入独立短上下文，按清单逐项找漏洞；只提示风险，不修改主交付物。
+    func runRedTeamReview(settings: AppSettings) async {
+        guard !redTeamRunning else { return }
+        guard let data = lastData, let module = lastModule, let workDir else {
+            redTeamError = "请先生成一次成果，再进行红军挑刺复核"
+            return
+        }
+        guard settings.isModelConfigured else {
+            redTeamError = "模型未配置，请先在 设置 → 模型 填写接口地址、模型名称与 API Key。"
+            return
+        }
+        redTeamRunning = true
+        redTeamError = nil
+        redTeamText = ""
+        defer { redTeamRunning = false }
+
+        let shortContext = """
+        【独立复核材料（短上下文）】
+        案件：\(data.caseName)
+        案由：\(data.cause)
+        模块：\(module.id) \(module.title)
+        概述：\(data.summary)
+        时间/事实：\(data.events.map { "\($0.date) \($0.title)：\($0.detail)（出处：\($0.source)）" }.joined(separator: "；"))
+        事实：\(data.facts.map { "\($0.date) \($0.fact)（出处：\($0.source)）\($0.disputed ? "【争议：\($0.dispute)】" : "")" }.joined(separator: "；"))
+        主体与关系：\(data.parties.map { "\($0.role)：\($0.name)" }.joined(separator: "、")); \(data.relations.map { "\($0.from)→\($0.to)：\($0.label)" }.joined(separator: "；"))
+        争点与对抗：\(data.claims.map { "\($0.issue)：主张\($0.claim) / 抗辩\($0.defense) / 法院审查\($0.courtView) / 依据\($0.basis)" }.joined(separator: "；"))
+        交付正文（节选）：\(String(lastDeliverableMarkdown.prefix(4000)))
+        """
+        let system = """
+        你是一名独立的“红军挑刺官”（模拟对方律师/严格法官），任务是在交付前尽量攻击这份诉讼可视化/法律成果的薄弱点。你只复核，不篡改主交付物，也不得编造未出现的事实、法条、案号或裁判观点。
+        请按下面清单逐项检查并输出简体中文 Markdown：
+        1. 事实与时间线漏洞（缺失节点、先后矛盾、说法不一未标、日期/金额存疑）
+        2. 证据链与出处风险（无出处、出处与结论不匹配、关键证据缺口、待核实事项）
+        3. 法源与案例引用风险（未核验条文/案例、可能已修订、引用超出依据射程、应以原文核对）
+        4. 主张/抗辩/法院审查的弱点（哪些点最容易被对方击穿，如何补强）
+        5. 图形/文案表达歧义（可能被误读或对我方不利的呈现）
+        6. 优先补强清单（按紧急程度排序的前 5 项）
+        每条写：攻击点 → 风险说明 → 建议补强动作。最后注明“本复核仅为辅助暴露弱点，不能替代承办律师终审”。
+        """
+        do {
+            let reply = try await LLMClient().complete(settings: settings, system: system, user: shortContext, temperature: 0.3)
+            let trimmed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+            let version = max(deliveryVersion, 1)
+            let url = workDir.appendingPathComponent("red_team_review_V\(version).md")
+            try trimmed.write(to: url, atomically: true, encoding: .utf8)
+            redTeamText = trimmed
+            redTeamURL = url
+            logs.append("红军挑刺复核完成：\(url.lastPathComponent)")
+            Self.appendManifest(
+                url: workDir.appendingPathComponent("delivery_manifest.json"),
+                module: module,
+                title: data.caseName,
+                version: version,
+                files: [url],
+                note: "红军挑刺官独立复核（只暴露弱点，不改主交付物）"
+            )
+            WorkDocumentHistoryStore.shared.scanNow()
+        } catch {
+            redTeamError = "红军挑刺复核失败：\(error.localizedDescription)"
         }
     }
 
@@ -288,10 +530,29 @@ final class VisualizationTaskRunner: ObservableObject {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func summaryMarkdown(module: VisualizationModule, data: VizCaseData, outputs: [NativeVisualizationRenderer.Output], deliverableURLs: [URL] = []) -> String {
+    private static func summaryMarkdown(
+        module: VisualizationModule,
+        data: VizCaseData,
+        outputs: [NativeVisualizationRenderer.Output],
+        deliverableURLs: [URL] = [],
+        snapshot: LegalSourceSnapshot? = nil,
+        version: Int = 1,
+        privacySummary: String = ""
+    ) -> String {
         let title = data.caseName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "案件可视化底稿" : data.caseName
         var lines: [String] = []
         lines.append("# \(module.id) \(module.title) · 生成说明")
+        lines.append("")
+        if let snapshot {
+            lines.append(snapshot.declaration)
+            lines.append("")
+            lines.append("---")
+            lines.append("")
+        }
+        if !privacySummary.isEmpty {
+            lines.append("- 隐私门：\(privacySummary)")
+        }
+        lines.append("- 交付版本：V\(version)（版本化命名，旧版本与律师手改稿只增不覆盖，详见 `delivery_manifest.json` 与 SHA-256 哈希）")
         lines.append("")
         lines.append("- 案件：\(title)（\(data.cause.isEmpty ? "案由待核实" : data.cause)）")
         lines.append("- 已提取：时间事件 \(data.events.count) 条、主体 \(data.parties.count) 个、关系 \(data.relations.count) 条、事实 \(data.facts.count) 条、争点 \(data.claims.count) 个、统计项 \(data.stats.items.count) 项")
