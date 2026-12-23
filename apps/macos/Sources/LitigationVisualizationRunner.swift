@@ -158,7 +158,14 @@ final class VisualizationTaskRunner: ObservableObject {
             let user = NativeVisualizationPrompt.user(materials: materialForModel, instruction: instruction)
             let raw: String
             do {
-                raw = try await LLMClient().complete(settings: settings, system: system, user: user, temperature: 0.2)
+                raw = try await LLMClient().complete(
+                    settings: settings,
+                    system: system,
+                    user: user,
+                    temperature: 0.2,
+                    maxTokens: 8192,
+                    allowReasoningFallback: false
+                )
             } catch {
                 throw VisualizationRunError.modelFailed(error.localizedDescription)
             }
@@ -177,14 +184,31 @@ final class VisualizationTaskRunner: ObservableObject {
                     settings: settings,
                     system: fixerSystem,
                     user: String(raw.prefix(18_000)),
-                    temperature: 0
+                    temperature: 0,
+                    maxTokens: 8192,
+                    allowReasoningFallback: false
                 ), let repairedData = VizCaseDataParser.parse(fixed) {
                     parsedData = repairedData
                     logs.append("底稿 JSON 自动修复成功")
                 }
             }
+            if parsedData == nil {
+                progress.append("底稿格式修复未成功，正在重新请求模型直接输出完整 JSON…")
+                let strictSystem = system + "\n\n【重要】上一次输出没有给出合法 JSON 正文（只输出了思考过程或格式错误）。本次必须直接输出最终 JSON 对象本身，不要输出任何思考过程、解释或 Markdown 代码块，确保括号完整闭合。"
+                if let retryRaw = try? await LLMClient().complete(
+                    settings: settings,
+                    system: strictSystem,
+                    user: user,
+                    temperature: 0.1,
+                    maxTokens: 8192,
+                    allowReasoningFallback: false
+                ), let retryData = VizCaseDataParser.parse(retryRaw) {
+                    parsedData = retryData
+                    logs.append("重新请求输出 JSON 成功")
+                }
+            }
             guard let rawData = parsedData else {
-                throw VisualizationRunError.parseFailed("模型返回的案件底稿不是合法 JSON，自动修复仍未成功，请重试一次。返回片段：\(String(raw.prefix(240)))")
+                throw VisualizationRunError.parseFailed("模型返回的案件底稿不是合法 JSON，自动修复与重试仍未成功，请再试一次。返回片段：\(String(raw.prefix(240)))")
             }
             let data = privacyMapping.isEmpty ? rawData : Self.restore(rawData, mapping: privacyMapping)
             logs.append("底稿解析成功：事件 \(data.events.count) / 主体 \(data.parties.count) / 关系 \(data.relations.count) / 事实 \(data.facts.count) / 争点 \(data.claims.count) / 统计 \(data.stats.items.count)")

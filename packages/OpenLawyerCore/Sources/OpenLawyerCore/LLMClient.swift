@@ -59,7 +59,9 @@ public final class LLMClient {
         user: String,
         imageBase64: String? = nil,
         mimeType: String = "image/jpeg",
-        temperature: Double = 0.3
+        temperature: Double = 0.3,
+        maxTokens: Int? = nil,
+        allowReasoningFallback: Bool = true
     ) async throws -> String {
         var base = settings.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !base.isEmpty else { throw LLMError.missingBaseURL }
@@ -87,7 +89,7 @@ public final class LLMClient {
             userContent = user
         }
 
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "model": model,
             "messages": [
                 ["role": "system", "content": system],
@@ -96,6 +98,7 @@ public final class LLMClient {
             "temperature": temperature,
             "stream": false
         ]
+        if let maxTokens { payload["max_tokens"] = maxTokens }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         var lastNetworkError: Error?
@@ -121,7 +124,7 @@ public final class LLMClient {
                     }
 
                     do {
-                        return try Self.extractReply(from: data)
+                        return try Self.extractReply(from: data, allowReasoningFallback: allowReasoningFallback)
                     } catch LLMError.empty {
                         lastEmptyError = LLMError.empty
                         // 思考模型偶发空正文，自动补发一次，避免律师直接看到失败。
@@ -142,7 +145,7 @@ public final class LLMClient {
     /// - 标准 message.content 字符串
     /// - content 为内容块数组
     /// - DeepSeek V4.1 等思考模型偶发把完整答复放在 reasoning_content、content 为空
-    static func extractReply(from data: Data) throws -> String {
+    static func extractReply(from data: Data, allowReasoningFallback: Bool = true) throws -> String {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = object["choices"] as? [[String: Any]],
               let firstChoice = choices.first else {
@@ -154,6 +157,10 @@ public final class LLMClient {
             return content
         }
         // 兼容部分服务商把 reasoning 放在 reasoning_content / reasoning / thinking。
+        // 结构化 JSON 任务（allowReasoningFallback=false）不能把思考过程当成最终答案返回，否则会把“Let me carefully build...”这类思考当成业务结果。
+        if !allowReasoningFallback {
+            throw LLMError.empty
+        }
         let reasoning = textValue(from: message["reasoning_content"])
         if !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return reasoning.trimmingCharacters(in: .whitespacesAndNewlines)

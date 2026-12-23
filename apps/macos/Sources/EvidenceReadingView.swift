@@ -129,38 +129,42 @@ enum EvidenceFileReader {
             guard let text = ocrImage(url), text.count >= 2 else {
                 return .failure(.message("未能从图片中识别到文字，请确认图片清晰或换一张"))
             }
-            let truncated = text.count > 40_000
-            return .success((String(text.prefix(40_000)), truncated))
+            let limit = 300_000
+            let truncated = text.count > limit
+            return .success((String(text.prefix(limit)), truncated))
         }
         if ext == "pdf" {
             switch ContractFileImporter.readPDF(url, password: password) {
             case .success(let text):
-                let truncated = text.count > 60_000
-                return .success((String(text.prefix(60_000)), truncated))
+                let limit = 1_000_000
+                let truncated = text.count > limit
+                return .success((String(text.prefix(limit)), truncated))
             case .passwordRequired:
                 return .failure(.passwordRequired)
             case .wrongPassword:
                 return .failure(.wrongPassword)
             case .noText:
-                // 加密 PDF、扫描件或只有水印文字层的 PDF，自动按页 OCR（最多处理前 120 页）。
+                // 加密 PDF、扫描件或只有水印文字层的 PDF，自动按页 OCR（长文件处理至 400 页、100 万字）。
                 guard let document = unlockedPDF(url, password: password) else {
                     return .failure(.message("PDF 无法打开，请确认文件未损坏"))
                 }
-                let maxPages = 120
+                let maxPages = 400
+                let charLimit = 1_000_000
                 let ocrText = ocrPDF(document, maxPages: maxPages)
                 guard let ocrText, ocrText.count >= 2 else {
                     return .failure(.message("PDF 已解锁，但未识别出文字；可能是空白扫描件或清晰度不足"))
                 }
-                let truncated = ocrText.count > 60_000 || document.pageCount > maxPages
-                let clipped = String(ocrText.prefix(60_000))
-                return .success((clipped, truncated || ocrText.count > 60_000))
+                let truncated = ocrText.count > charLimit || document.pageCount > maxPages
+                let clipped = String(ocrText.prefix(charLimit))
+                return .success((clipped, truncated))
             case .unreadable:
                 return .failure(.message("PDF 无法打开，请确认文件未损坏"))
             }
         }
         if let text = ContractFileImporter.read(url) {
-            let truncated = text.count > 60_000
-            return .success((String(text.prefix(60_000)), truncated))
+            let limit = 1_000_000
+            let truncated = text.count > limit
+            return .success((String(text.prefix(limit)), truncated))
         }
         return .failure(.message("无法解析该文件，请确认文件未损坏或转换为 PDF / Word 后重试"))
     }
@@ -192,7 +196,7 @@ enum EvidenceFileReader {
                   !text.isEmpty else { continue }
             pageTexts.append(text)
             total += text.count
-            if total >= 60_000 { break }
+            if total >= 1_000_000 { break }
         }
         let joined = pageTexts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
         return joined.isEmpty ? nil : joined
@@ -305,8 +309,10 @@ private enum DeepEvidenceReviewer {
         let combined = files.enumerated().map { index, file in
             "【证据文件 \(index + 1)：\(file.name)】\n\(file.text)"
         }.joined(separator: "\n\n")
-        let limited = String(combined.prefix(96_000))
-        let chunks = splitChunks(limited, count: 16)
+        let totalChars = combined.count
+        let targetChunk = 6_000
+        let groupTarget = max(8, min(48, Int(ceil(Double(totalChars) / Double(targetChunk)))))
+        let chunks = splitChunks(combined, count: groupTarget)
         guard !chunks.isEmpty else {
             throw Failure(message: "没有可供深度阅卷的证据文本")
         }
@@ -317,7 +323,7 @@ private enum DeepEvidenceReviewer {
         case .civil: roleLabel = "民商事诉讼律师"
         case .admin: roleLabel = "行政案件代理律师"
         }
-        await progress("启动 \(groupCount) 组子 Agent 并行阅卷…")
+        await progress("共 \(totalChars) 字材料，启动 \(groupCount) 组子 Agent 分组全覆盖阅卷…")
 
         var summaries = Array(repeating: "", count: groupCount)
         var failures: [String] = []
@@ -426,7 +432,7 @@ private enum DeepEvidenceReviewer {
         语言风格（必须严格遵守）：去除 AI 腔，以自然人尤其是执业\(roleLabel)的实务语言起草；短句与长句结合，少用空泛排比、口号、模板化过渡词，不要出现“综上所述”“值得注意的是”“不难发现”“作为一名AI”“本文认为”等腔调；意见要具体落到证据名称、卷宗页码、人物、时间、金额与争点上，逻辑直接、有分寸，像律师准备提交法庭的文书。
         不得编造证据、事实、法条、案号、程序节点或承诺办案结果；材料没有的姓名、罪名、阶段、页码等写【待核实：需核对原件】；只引用有把握的现行法律条文，不确定的法条写“相关法条【待核实】”。
         """
-        let draftContext = String((aggregated + "\n\n【子 Agent 摘要备查】\n" + subText).prefix(38_000))
+        let draftContext = String((aggregated + "\n\n【子 Agent 摘要备查】\n" + subText).prefix(50_000))
         let baseInfo = """
         律师身份：\(identity)
         案件类型：\(caseType.title)
@@ -1648,11 +1654,11 @@ struct EvidenceReadingView: View {
                     .lineLimit(1)
                 switch file.status {
                 case .reading:
-                    Text("正在解析 \(file.sizeText)…")
+                    Text("正在本地解析/OCR（\(file.sizeText)，大文件请稍候）…")
                         .scaledMono(8.5)
                         .foregroundStyle(Theme.muted)
                 case .ready(let count, let truncated):
-                    Text(truncated ? "已读取约 \(count) 字（内容较长，仅使用前部分）· \(file.sizeText)" : "已读取约 \(count) 字 · \(file.sizeText)")
+                    Text(truncated ? "已读取 \(count) 字（文件超长，已处理前部分）· \(file.sizeText)" : "已读取 \(count) 字 · \(file.sizeText)")
                         .scaledMono(8.5)
                         .foregroundStyle(truncated ? Theme.amber : Theme.green)
                 case .needsPassword:
@@ -1987,10 +1993,15 @@ struct EvidenceReadingView: View {
         let effectivePassword = (detected ?? pdfPassword).trimmingCharacters(in: .whitespacesAndNewlines)
         let sanitizedFacts = factsWithoutPassword(caseFacts)
         let deepMode = DeepEvidenceReviewer.shouldRun(sanitizedFacts)
-        let effectiveCaseType: EvidenceCaseType = (deepMode && DeepEvidenceReviewer.isCriminalInstruction(sanitizedFacts)) ? .criminal : caseType
+        let totalEvidenceChars = files.filter { file in
+            if case .ready = file.status { return !file.text.isEmpty }
+            return false
+        }.reduce(0) { $0 + $1.text.count }
+        let useDeepReview = deepMode || totalEvidenceChars > 90_000
+        let effectiveCaseType: EvidenceCaseType = (useDeepReview && DeepEvidenceReviewer.isCriminalInstruction(sanitizedFacts)) ? .criminal : caseType
         passwordRetryTask?.cancel()
         generating = true
-        deepStatus = deepMode ? "准备深度阅卷…" : ""
+        deepStatus = useDeepReview ? (deepMode ? "准备深度阅卷…" : "材料较长（\(totalEvidenceChars) 字），自动切换分组深度阅卷…") : ""
         result = ""
         Task { @MainActor in
             if !effectivePassword.isEmpty {
@@ -2019,7 +2030,7 @@ struct EvidenceReadingView: View {
                 errorMessage = "请先等待文件解析完成，或添加可读取的证据文件。"
                 return
             }
-            if deepMode {
+            if useDeepReview {
                 do {
                     let output = try await DeepEvidenceReviewer.run(
                         files: readableFiles,
