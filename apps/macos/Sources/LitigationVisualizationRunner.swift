@@ -111,9 +111,14 @@ final class VisualizationTaskRunner: ObservableObject {
             var materials = pasted
             var fileLogs: [String] = []
             if !inputFiles.isEmpty {
-                progress.append("正在本机读取所选文件…")
-                for file in inputFiles {
-                    let result = EvidenceFileReader.read(url: file)
+                progress.append("正在本机读取所选文件（共 \(inputFiles.count) 个）…")
+                for (fileIndex, file) in inputFiles.enumerated() {
+                    // 图像 OCR / PDF 解析必须放到后台线程，避免阻塞主线程导致界面卡在“正在读取…”
+                    progress.append("正在本机读取文件 \(fileIndex + 1)/\(inputFiles.count)：\(file.lastPathComponent)…")
+                    let fileURL = file
+                    let result = await Task.detached(priority: .userInitiated) {
+                        EvidenceFileReader.read(url: fileURL)
+                    }.value
                     switch result {
                     case .success(let (text, truncated)):
                         materials += "\n\n===== 文件：\(file.lastPathComponent) =====\n\(text)\(truncated ? "\n（内容过长，已截断）" : "")"
@@ -127,6 +132,7 @@ final class VisualizationTaskRunner: ObservableObject {
                         }
                         fileLogs.append("读取文件失败 \(file.lastPathComponent)：\(message)")
                     }
+                    progress.append("已完成文件读取 \(fileIndex + 1)/\(inputFiles.count)：\(file.lastPathComponent)")
                 }
             }
             guard !materials.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
