@@ -84,6 +84,10 @@ final class AppState: ObservableObject {
     @Published var assistants: [Assistant] = []
     @Published var customSkills: [CustomSkill] = []
     @Published var favoriteSkillIDs: Set<String> = []
+    @Published var contentStyles: [ContentStyle] = ContentStyleStore.load()
+    @Published var selectedContentStyleID: String = ContentStyleStore.selectedID {
+        didSet { ContentStyleStore.saveSelectedID(selectedContentStyleID) }
+    }
     @Published var contacts: [Contact] = []
     @Published var documents: [KnowledgeDocument] = []
     @Published var contractTemplates: [ContractTemplate] = []
@@ -909,6 +913,57 @@ final class AppState: ObservableObject {
         messages.filter { $0.threadId == chatThread }
     }
 
+    var selectedContentStyle: ContentStyle {
+        contentStyles.first { $0.id == selectedContentStyleID }
+            ?? contentStyles.first
+            ?? ContentStyleStore.builtins[0]
+    }
+
+    func selectContentStyle(_ id: String) {
+        if contentStyles.contains(where: { $0.id == id }) {
+            selectedContentStyleID = id
+            showToast("已切换小媒风格：\(selectedContentStyle.name)")
+        }
+    }
+
+    func saveContentStyle(_ style: ContentStyle) {
+        if let index = contentStyles.firstIndex(where: { $0.id == style.id }) {
+            if contentStyles[index].isBuiltin {
+                // 内置风格不可覆盖：复制为自定义风格
+                var copy = style
+                copy.id = "custom-\(UUID().uuidString)"
+                copy.name = style.name + "（自定义）"
+                copy.isBuiltin = false
+                contentStyles.append(copy)
+                selectedContentStyleID = copy.id
+            } else {
+                contentStyles[index] = style
+                selectedContentStyleID = style.id
+            }
+        } else {
+            contentStyles.append(style)
+            selectedContentStyleID = style.id
+        }
+        ContentStyleStore.saveCustom(contentStyles)
+        showToast("风格已保存")
+    }
+
+    func deleteContentStyle(_ id: String) {
+        guard let style = contentStyles.first(where: { $0.id == id }), !style.isBuiltin else { return }
+        contentStyles.removeAll { $0.id == id }
+        ContentStyleStore.saveCustom(contentStyles)
+        if selectedContentStyleID == id { selectedContentStyleID = ContentStyleStore.builtins[0].id }
+        showToast("自定义风格已删除")
+    }
+
+    /// 小媒对话追加当前选中风格到系统提示词。
+    func contentStyleContext(thread: String) -> String? {
+        let contentID = assistants.first { $0.roleKey == "content" }?.id ?? "content"
+        guard thread == "content" || thread == contentID else { return nil }
+        let style = selectedContentStyle
+        return "【当前律师选用的内容风格：\(style.name)】\n\(style.prompt)\n请在本次全部文案、口播稿、标题与视频脚本中严格体现该风格，并按该风格对应的画面风格「\(style.visualStyleTitle)」进行成片。"
+    }
+
     func openPlatformSettings() {
         settingsAnchorRequest = "platform"
         section = .settings
@@ -1691,7 +1746,8 @@ final class AppState: ObservableObject {
                 imageBase64: base64,
                 mimeType: "image/jpeg",
                 preferredAssistantId: preferred,
-                skillContext: self.skillDirective(for: taskId)
+                skillContext: self.skillDirective(for: taskId),
+                extraSystemContext: self.contentStyleContext(thread: thread)
             )
             let quickReplies: [String]? = result.caseSearchUsed
                 ? (result.caseSearchItems.isEmpty ? ["再检索一次"] : ["分析这些案例", "提炼裁判规则", "排查不利判例", "再检索一次"])
@@ -3236,11 +3292,11 @@ final class AppState: ObservableObject {
         let instruction = videoInstructionText(thread: replyThread, taskId: taskId, extra: requirements)
         let options = VideoGenerationOptions.resolve(
             instruction: instruction,
-            baseStyle: VideoStyleStore.style,
-            baseMusic: VideoStyleStore.music,
+            baseStyle: selectedContentStyle.visualStyle,
+            baseMusic: selectedContentStyle.music ?? VideoStyleStore.music,
             baseImages: baseImages,
-            baseVoice: TTSVoiceStore.voice,
-            baseRate: TTSVoiceStore.rate,
+            baseVoice: selectedContentStyle.voice ?? TTSVoiceStore.voice,
+            baseRate: selectedContentStyle.rate.map { TTSVoiceStore.defaultRate + 20 * $0 } ?? TTSVoiceStore.rate,
             baseIntro: VideoBrandingStore.intro,
             baseOutro: VideoBrandingStore.outro
         )

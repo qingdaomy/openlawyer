@@ -899,22 +899,8 @@ struct MobileScanFlow: View {
                                 startTemplate(template)
                             } label: {
                                 VStack(spacing: 7) {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .fill(Color.white)
-                                        GeometryReader { geo in
-                                            ForEach(Array(template.slots.enumerated()), id: \.offset) { _, slot in
-                                                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                                    .fill(MTheme.teal.opacity(0.18))
-                                                    .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(MTheme.teal.opacity(0.55), lineWidth: 1))
-                                                    .frame(width: slot.w * geo.size.width, height: slot.h * geo.size.height)
-                                                    .position(x: (slot.x + slot.w / 2) * geo.size.width, y: (slot.y + slot.h / 2) * geo.size.height)
-                                            }
-                                        }
-                                        .padding(8)
-                                    }
-                                    .aspectRatio(1240.0 / 1754.0, contentMode: .fit)
-                                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(MTheme.border, lineWidth: 1))
+                                    MobileScanTemplatePreview(template: template)
+                                        .padding(6)
                                     VStack(spacing: 2) {
                                         Text(template.title)
                                             .scaledFont(size: 12, weight: .semibold)
@@ -980,18 +966,18 @@ struct MobileScanFlow: View {
     }
 
     private var reviewView: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 14) {
-                    previewCard
-                    filterBar
-                    thumbnailStrip
-                    ocrCard
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 18)
+        ScrollView {
+            VStack(spacing: 14) {
+                previewCard
+                filterBar
+                thumbnailStrip
+                ocrCard
             }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 14)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             bottomBar
         }
         .background(MTheme.bg)
@@ -1173,7 +1159,7 @@ struct MobileScanFlow: View {
     }
 
     private var bottomBar: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             Divider().overlay(MTheme.border)
             HStack(spacing: 8) {
                 Text("文件名")
@@ -1208,16 +1194,16 @@ struct MobileScanFlow: View {
                 }
                 .foregroundStyle(MTheme.onAccent)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
+                .padding(.vertical, 12)
                 .background(RoundedRectangle(cornerRadius: 12).fill(MTheme.accent))
             }
             .buttonStyle(.plain)
             .disabled(busy || pages.isEmpty || processingCount > 0)
             .opacity(busy || pages.isEmpty || processingCount > 0 ? 0.65 : 1)
             .padding(.horizontal, 14)
-            .padding(.bottom, 8)
+            .padding(.bottom, 6)
         }
-        .background(MTheme.bg)
+        .background(MTheme.bg.ignoresSafeArea(edges: .bottom))
     }
 
     private var saveButtonTitle: String {

@@ -482,15 +482,18 @@ public final class Orchestrator {
         imageBase64: String? = nil,
         mimeType: String = "image/jpeg",
         preferredAssistantId: String? = nil,
-        skillContext: String? = nil
+        skillContext: String? = nil,
+        extraSystemContext: String? = nil
     ) async -> OrchestratorReply {
         let fallback = assistant(for: text)
         let allAssistants = (try? store.assistants()) ?? []
         let documentAssistant = allAssistants.first { $0.roleKey == "document" }
         let settings = (try? store.loadSettings()) ?? .default
         let skillBlock: String = {
-            guard let skillContext, !skillContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
-            return "\n\n" + skillContext
+            var blocks: [String] = []
+            if let skillContext, !skillContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { blocks.append(skillContext) }
+            if let extraSystemContext, !extraSystemContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { blocks.append(extraSystemContext) }
+            return blocks.isEmpty ? "" : "\n\n" + blocks.joined(separator: "\n\n")
         }()
         guard settings.isModelConfigured else {
             return OrchestratorReply(assistant: fallback, text: modelError(nil))

@@ -1460,22 +1460,65 @@ private fun ScanTemplatePickerDialog(
                                         .border(1.dp, MTheme.border, RoundedCornerShape(7.dp))
                                 ) {
                                     Canvas(Modifier.fillMaxSize()) {
+                                        val isCard = tpl.previewStyle == "two_card"
                                         tpl.slots.forEach { slot ->
                                             val topLeft = Offset(slot.x * size.width, slot.y * size.height)
                                             val sz = Size(slot.w * size.width, slot.h * size.height)
                                             drawRoundRect(
-                                                color = previewTint.copy(alpha = 0.18f),
+                                                color = previewTint.copy(alpha = 0.10f),
                                                 topLeft = topLeft,
                                                 size = sz,
-                                                cornerRadius = CornerRadius(3f, 3f)
+                                                cornerRadius = CornerRadius(4f, 4f)
                                             )
                                             drawRoundRect(
                                                 color = previewTint.copy(alpha = 0.55f),
                                                 topLeft = topLeft,
                                                 size = sz,
-                                                cornerRadius = CornerRadius(3f, 3f),
-                                                style = Stroke(width = 1.6f)
+                                                cornerRadius = CornerRadius(4f, 4f),
+                                                style = Stroke(width = 1.5f)
                                             )
+                                            if (isCard) {
+                                                drawCircle(
+                                                    color = previewTint.copy(alpha = 0.26f),
+                                                    radius = min(sz.width, sz.height) * 0.18f,
+                                                    center = Offset(topLeft.x + sz.width * 0.78f, topLeft.y + sz.height * 0.5f)
+                                                )
+                                                drawRoundRect(
+                                                    color = previewTint.copy(alpha = 0.48f),
+                                                    topLeft = Offset(topLeft.x + sz.width * 0.08f, topLeft.y + sz.height * 0.34f),
+                                                    size = Size(sz.width * 0.42f, sz.height * 0.12f),
+                                                    cornerRadius = CornerRadius(2f, 2f)
+                                                )
+                                                drawRoundRect(
+                                                    color = previewTint.copy(alpha = 0.26f),
+                                                    topLeft = Offset(topLeft.x + sz.width * 0.08f, topLeft.y + sz.height * 0.58f),
+                                                    size = Size(sz.width * 0.30f, sz.height * 0.10f),
+                                                    cornerRadius = CornerRadius(2f, 2f)
+                                                )
+                                            } else {
+                                                drawRoundRect(
+                                                    color = previewTint.copy(alpha = 0.52f),
+                                                    topLeft = Offset(topLeft.x + sz.width * 0.08f, topLeft.y + sz.height * 0.12f),
+                                                    size = Size(sz.width * 0.38f, sz.height * 0.07f),
+                                                    cornerRadius = CornerRadius(2f, 2f)
+                                                )
+                                                for (line in 0..<3) {
+                                                    drawRoundRect(
+                                                        color = previewTint.copy(alpha = 0.22f),
+                                                        topLeft = Offset(topLeft.x + sz.width * 0.08f, topLeft.y + sz.height * (0.30f + line * 0.16f)),
+                                                        size = Size(sz.width * (if (line == 2) 0.46f else 0.72f), sz.height * 0.055f),
+                                                        cornerRadius = CornerRadius(2f, 2f)
+                                                    )
+                                                }
+                                                if (tpl.id == "business_license" || tpl.id == "property_cert") {
+                                                    drawCircle(
+                                                        color = previewTint.copy(alpha = 0.60f),
+                                                        radius = min(sz.width, sz.height) * 0.085f,
+                                                        center = Offset(topLeft.x + sz.width * 0.86f, topLeft.y + sz.height * 0.82f),
+                                                        style = Stroke(width = 1.4f)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

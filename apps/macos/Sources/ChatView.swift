@@ -17,6 +17,10 @@ struct ChatView: View {
     @State private var taskDeleteTarget: ChatTaskSummary?
     @State private var articleSheet: CaseArticleSheetData?
     @State private var articleLoadingID: String?
+    @State private var documentAttachments: [ChatAttachment] = []
+    @State private var readingAttachment = false
+    @State private var attachmentError: String?
+    @State private var showContentStylePicker = false
     @State private var selectedCaseIDsByMessage: [String: Set<String>] = [:]
     @FocusState private var inputFocused: Bool
 
@@ -70,6 +74,10 @@ struct ChatView: View {
         }
         .sheet(item: $articleSheet) { data in
             CaseArticleSheet(title: data.title, text: data.text)
+        }
+        .sheet(isPresented: $showContentStylePicker) {
+            ContentStylePickerSheet()
+                .environmentObject(app)
         }
         .alert("删除任务", isPresented: Binding(
             get: { taskDeleteTarget != nil },
@@ -784,6 +792,85 @@ struct ChatView: View {
                 }
             }
 
+            if isContentThread {
+                HStack(spacing: 8) {
+                    Button {
+                        showContentStylePicker = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "paintpalette.fill")
+                                .scaledFont(size: 10, weight: .semibold)
+                                .foregroundStyle(Theme.purple)
+                            Text("小媒风格：\(app.selectedContentStyle.name)")
+                                .scaledFont(size: 10.5, weight: .semibold)
+                                .foregroundStyle(Theme.text)
+                            Text(app.selectedContentStyle.visualStyleTitle)
+                                .scaledMono(8.5)
+                                .foregroundStyle(Theme.muted)
+                            Image(systemName: "chevron.down")
+                                .scaledFont(size: 8, weight: .semibold)
+                                .foregroundStyle(Theme.muted)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.purple.opacity(0.09)))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.purple.opacity(0.25), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help("选择/新建小媒风格：文案与成片会按所选风格输出")
+                    Text(app.selectedContentStyle.prompt)
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 22)
+            }
+
+            if !documentAttachments.isEmpty || readingAttachment || attachmentError != nil {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(documentAttachments) { item in
+                            HStack(spacing: 5) {
+                                Image(systemName: "doc.richtext.fill")
+                                    .scaledFont(size: 10, weight: .semibold)
+                                    .foregroundStyle(Theme.accent)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.name)
+                                        .scaledFont(size: 10.5, weight: .medium)
+                                        .foregroundStyle(Theme.text)
+                                        .lineLimit(1)
+                                    Text("已读取 \(item.text.count) 字")
+                                        .scaledMono(8)
+                                        .foregroundStyle(Theme.green)
+                                }
+                                Button {
+                                    documentAttachments.removeAll { $0.id == item.id }
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .scaledFont(size: 10)
+                                        .foregroundStyle(Theme.muted)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panel))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border, lineWidth: 1))
+                        }
+                        if readingAttachment {
+                            HStack(spacing: 5) {
+                                ProgressView().controlSize(.mini)
+                                Text("正在读取文档…").scaledFont(size: 10).foregroundStyle(Theme.secondary)
+                            }
+                        }
+                        if let attachmentError {
+                            Text(attachmentError).scaledFont(size: 10).foregroundStyle(Theme.red)
+                        }
+                    }
+                    .padding(.horizontal, 22)
+                }
+            }
+
             if let imagePreview {
                 HStack(spacing: 8) {
                     Image(nsImage: imagePreview)
@@ -853,6 +940,24 @@ struct ChatView: View {
 
             HStack(spacing: 10) {
                 Button {
+                    pickDocuments()
+                } label: {
+                    if readingAttachment {
+                        ProgressView().controlSize(.mini)
+                            .frame(width: 30, height: 30)
+                    } else {
+                        Image(systemName: "paperclip")
+                            .scaledFont(size: 12, weight: .medium)
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(Theme.panel))
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(readingAttachment)
+                .help("添加 Word / PDF / Excel / 文本文件，读取文档内容后由小媒输出文案")
+
+                Button {
                     pickImage()
                 } label: {
                     Image(systemName: "photo")
@@ -910,7 +1015,15 @@ struct ChatView: View {
     }
 
     private var canSend: Bool {
-        !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || imageData != nil || activeSkill != nil
+        !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || imageData != nil || activeSkill != nil || !documentAttachments.isEmpty
+    }
+
+    private var contentAssistantID: String {
+        app.assistants.first { $0.roleKey == "content" }?.id ?? "content"
+    }
+
+    private var isContentThread: Bool {
+        app.chatThread == "content" || app.chatThread == contentAssistantID
     }
 
     private var composerPlaceholder: String {
@@ -944,18 +1057,59 @@ struct ChatView: View {
     private func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let skill = activeSkill
-        guard !text.isEmpty || imageData != nil || skill != nil else { return }
+        let attachments = documentAttachments
+        guard !text.isEmpty || imageData != nil || skill != nil || !attachments.isEmpty else { return }
         let image = imageData
         input = ""
         imageData = nil
         imagePreview = nil
         activeSkill = nil
+        documentAttachments = []
+        attachmentError = nil
+        var outgoing = text
+        if !attachments.isEmpty {
+            let docs = attachments.map { "【律师上传文档：\($0.name)】\n\($0.text)" }.joined(separator: "\n\n")
+            let ask = text.isEmpty ? "请阅读上面的文档内容，按当前风格整理成可直接拍摄的 60 秒口播文案。需要引用文档事实时不得编造，缺失处标注【待补充】。" : text
+            outgoing = "请阅读以下律师上传的文档内容，并据此完成律师要求。\n\n\(docs)\n\n律师要求：\(ask)"
+            if skill == nil && (app.chatThread == "content" || app.chatThread == contentAssistantID) == false {
+                // 其他助理也支持读取文档，沿用当前线程
+            }
+        }
         if let skill, let kind = skill.skillKind, let id = skill.skillId, let name = skill.skillName {
             // 专家/技能调用走结构化协议，气泡中展示友好的自然语言。
-            let encoded = LegalSkillCodec.encode(kind: kind, id: id, name: name, task: text)
+            let encoded = LegalSkillCodec.encode(kind: kind, id: id, name: name, task: outgoing)
             app.send(encoded, imageData: image)
         } else {
-            app.send(text, imageData: image)
+            app.send(outgoing, imageData: image)
+        }
+    }
+
+    private func pickDocuments() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = DocumentAttachmentReader.allowedTypes
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK else { return }
+        let urls = panel.urls
+        guard !urls.isEmpty else { return }
+        readingAttachment = true
+        attachmentError = nil
+        Task { @MainActor in
+            var failures: [String] = []
+            for url in urls {
+                let result = await Task.detached(priority: .userInitiated) {
+                    DocumentAttachmentReader.read(url: url)
+                }.value
+                switch result {
+                case .success(let (text, truncated)):
+                    let note = truncated ? "（内容超长，已截取前部分）" : ""
+                    documentAttachments.append(ChatAttachment(name: url.lastPathComponent + note, text: text))
+                case .failure(let error):
+                    failures.append(error.localizedDescription)
+                }
+            }
+            readingAttachment = false
+            if !failures.isEmpty { attachmentError = failures.first }
         }
     }
 
@@ -1054,4 +1208,11 @@ private struct CaseSearchCountdownView: View {
             }
         }
     }
+}
+
+
+private struct ChatAttachment: Identifiable {
+    let id = UUID()
+    let name: String
+    let text: String
 }

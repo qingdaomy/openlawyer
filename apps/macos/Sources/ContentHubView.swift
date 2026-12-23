@@ -21,6 +21,7 @@ struct ContentHubViewContent: View {
     @State private var bindings: [String: SocialBinding] = SocialBindingStore.all()
     @State private var dataPlatform: PlatformTarget = .douyin
     @State private var activeGuide: String = "content-data"
+    @State private var showContentStylePicker = false
 
     private var contentId: String {
         app.assistants.first(where: { $0.roleKey == "content" })?.id ?? "content"
@@ -114,6 +115,20 @@ struct ContentHubViewContent: View {
                     subtitle: "先看平台数据，再做今天的内容：选题 → 文案 → 成片 → 审片 → 发布"
                 ) {
                     HStack(spacing: 8) {
+                        Button {
+                            showContentStylePicker = true
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "paintpalette.fill")
+                                    .scaledFont(size: 10, weight: .semibold)
+                                    .foregroundStyle(Theme.purple)
+                                Text("小媒风格：\(app.selectedContentStyle.name)")
+                                    .scaledFont(size: 10.5, weight: .semibold)
+                                    .foregroundStyle(Theme.text)
+                            }
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                        .help("选择或新建小媒风格，文案与成片会按该风格输出")
                         platformStatusPill
                         Button {
                             app.openPlatformSettings()
@@ -142,6 +157,10 @@ struct ContentHubViewContent: View {
         }
         .onChange(of: app.contentRequest) { _, _ in
             handleContentRequest()
+        }
+        .sheet(isPresented: $showContentStylePicker) {
+            ContentStylePickerSheet()
+                .environmentObject(app)
         }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {

@@ -92,3 +92,93 @@ enum MobileScanTemplateComposer {
         }
     }
 }
+
+
+/// 证件模板的 A4 排版示意缩略图（比纯色块更直观看出证件正反面/资料页/印章位置）。
+struct MobileScanTemplatePreview: View {
+    let template: MobileScanTemplate
+
+    private var tint: Color {
+        switch template.id {
+        case "id_card", "driver_license", "vehicle_license", "bank_card": return MTheme.accent
+        case "business_license": return MTheme.red
+        case "property_cert": return MTheme.amber
+        case "passport": return MTheme.purple
+        default: return MTheme.teal
+        }
+    }
+
+    private var isCardTemplate: Bool {
+        ["id_card", "driver_license", "vehicle_license", "bank_card"].contains(template.id)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.white)
+                ForEach(Array(template.slots.enumerated()), id: \.offset) { _, slot in
+                    let w = slot.w * geo.size.width
+                    let h = slot.h * geo.size.height
+                    slotMock(width: w, height: h)
+                        .frame(width: w, height: h)
+                        .position(x: (slot.x + slot.w / 2) * geo.size.width,
+                                  y: (slot.y + slot.h / 2) * geo.size.height)
+                }
+            }
+        }
+        .aspectRatio(1240.0 / 1754.0, contentMode: .fit)
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(MTheme.border, lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private func slotMock(width: CGFloat, height: CGFloat) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .fill(tint.opacity(0.10))
+            if isCardTemplate {
+                HStack(spacing: 3) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(0..<3, id: \.self) { index in
+                            Capsule()
+                                .fill(tint.opacity(index == 0 ? 0.45 : 0.25))
+                                .frame(width: width * (index == 0 ? 0.42 : 0.30), height: 1.4)
+                        }
+                    }
+                    Spacer(minLength: 1)
+                    Circle()
+                        .fill(tint.opacity(0.22))
+                        .frame(width: max(5, height * 0.38), height: max(5, height * 0.38))
+                        .overlay(Circle().stroke(tint.opacity(0.5), lineWidth: 0.8))
+                }
+                .padding(.horizontal, max(3, width * 0.05))
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 2) {
+                        Capsule()
+                            .fill(tint.opacity(0.55))
+                            .frame(width: width * 0.38, height: 2.2)
+                        Spacer(minLength: 1)
+                        if template.id == "business_license" || template.id == "property_cert" {
+                            Circle()
+                                .stroke(tint.opacity(0.65), lineWidth: 1)
+                                .frame(width: max(5, height * 0.14), height: max(5, height * 0.14))
+                        }
+                    }
+                    ForEach(0..<3, id: \.self) { index in
+                        Capsule()
+                            .fill(tint.opacity(0.22))
+                            .frame(width: width * (index == 2 ? 0.48 : 0.72), height: 1.2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, max(3, width * 0.05))
+                .padding(.vertical, max(2, height * 0.07))
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .stroke(tint.opacity(0.55), lineWidth: 1)
+        )
+    }
+}
