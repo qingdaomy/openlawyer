@@ -1026,7 +1026,15 @@ struct SettingsView: View {
                     HStack(spacing: 8) {
                         Button("使用 Tailscale 地址") { app.useTailscaleAddress() }
                             .buttonStyle(GhostButtonStyle())
+                        Button("使用局域网地址") { app.useLANAddress() }
+                            .buttonStyle(GhostButtonStyle())
                         Spacer()
+                        if !app.hubURL.isEmpty && app.hubURL.contains(".local") {
+                            Text("当前为 .local 地址，部分 Android 手机无法解析，建议切换为 Tailscale 或局域网 IP")
+                                .scaledFont(size: 9.5)
+                                .foregroundStyle(Theme.amber)
+                                .lineLimit(2)
+                        }
                     }
 
                     Text("手机与 Mac 需在同一 Tailscale 网络或同一局域网。Hub 只监听本机网络，不经过我们的服务器。")

@@ -719,8 +719,24 @@ final class AppState: ObservableObject {
             hubToken = info.token
             let saved = UserDefaults.standard.string(forKey: "hubURL") ?? ""
             let tailscale = tailscaleIPv4()
-            let defaultURL = tailscale.map { "http://\($0):8787" } ?? info.url
-            hubURL = saved.isEmpty ? defaultURL : saved
+            let lan = localLANIPv4()
+            // 自动优先使用手机可解析的地址：Tailscale IP > 局域网 IP > 已保存的非 .local 地址 > .local 兜底
+            let resolvedURL: String
+            if let tailscale {
+                resolvedURL = "http://\(tailscale):8787"
+            } else if saved.isEmpty || saved.contains(".local") {
+                if let lan {
+                    resolvedURL = "http://\(lan):8787"
+                } else {
+                    resolvedURL = saved.isEmpty ? info.url : saved
+                }
+            } else {
+                resolvedURL = saved
+            }
+            hubURL = resolvedURL
+            if saved != resolvedURL {
+                UserDefaults.standard.set(resolvedURL, forKey: "hubURL")
+            }
             hubRunning = true
             hubError = nil
             syncContractTemplatesToHub()
@@ -748,8 +764,21 @@ final class AppState: ObservableObject {
         updateHubURL()
     }
 
+    func useLANAddress() {
+        guard let ip = localLANIPv4() else {
+            showToast("未检测到局域网 IPv4 地址，请确认已连接 Wi-Fi 或网线")
+            return
+        }
+        hubURL = "http://\(ip):8787"
+        updateHubURL()
+    }
+
     func tailscaleIPv4() -> String? {
-        let candidates = ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"]
+        let candidates = [
+            "/usr/local/bin/tailscale",
+            "/opt/homebrew/bin/tailscale",
+            "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+        ]
         for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: path)
@@ -771,6 +800,39 @@ final class AppState: ObservableObject {
             }
         }
         return nil
+    }
+
+    /// 获取本机局域网 IPv4（优先 en0 / Wi-Fi / 有线），供手机通过同一局域网连接 Hub。
+    func localLANIPv4() -> String? {
+        var addressList: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&addressList) == 0, let first = addressList else { return nil }
+        defer { freeifaddrs(first) }
+        var candidates: [(name: String, ip: String)] = []
+        var pointer: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = pointer {
+            defer { pointer = current.pointee.ifa_next }
+            let flags = Int32(current.pointee.ifa_flags)
+            guard (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0 else { continue }
+            guard let addr = current.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+            let name = String(cString: current.pointee.ifa_name)
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let result = getnameinfo(
+                addr,
+                socklen_t(addr.pointee.sa_len),
+                &host,
+                socklen_t(host.count),
+                nil,
+                0,
+                NI_NUMERICHOST
+            )
+            guard result == 0 else { continue }
+            let ip = String(cString: host)
+            if ip.hasPrefix("169.254.") || ip.hasPrefix("127.") { continue }
+            candidates.append((name, ip))
+        }
+        if let en0 = candidates.first(where: { $0.name == "en0" }) { return en0.ip }
+        if let en = candidates.first(where: { $0.name.hasPrefix("en") }) { return en.ip }
+        return candidates.first { !$0.name.hasPrefix("utun") && !$0.name.hasPrefix("bridge") && !$0.name.hasPrefix("lo") }?.ip
     }
 
     func updateHubURL() {
