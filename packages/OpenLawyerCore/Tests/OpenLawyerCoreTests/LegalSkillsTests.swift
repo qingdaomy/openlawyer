@@ -3,14 +3,14 @@ import XCTest
 
 final class LegalSkillsTests: XCTestCase {
     func testCatalogLoadsAllSkillsAndExperts() {
-        XCTAssertEqual(LegalSkillLibrary.skills.count, 117)
+        XCTAssertEqual(LegalSkillLibrary.skills.count, 116)
         XCTAssertEqual(LegalSkillLibrary.experts.count, 34)
-        XCTAssertEqual(LegalSkillLibrary.supplementalSkillCount, 47)
+        XCTAssertEqual(LegalSkillLibrary.supplementalSkillCount, 46)
         XCTAssertEqual(LegalSkillLibrary.source.license, "MIT")
         XCTAssertEqual(LegalSkillLibrary.skills(category: "core").count, 7)
         XCTAssertEqual(LegalSkillLibrary.skills(category: "litigation").count, 35)
         XCTAssertEqual(LegalSkillLibrary.skills(category: "nonlitigation").count, 59)
-        XCTAssertEqual(LegalSkillLibrary.skills(category: "utility").count, 16)
+        XCTAssertEqual(LegalSkillLibrary.skills(category: "utility").count, 15)
     }
 
     func testSupplementalSkillsCarryPerSkillAttribution() {

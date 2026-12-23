@@ -43,8 +43,8 @@ enum LegalDetailSelection: Identifiable {
 
     var symbol: String {
         switch self {
-        case .skill(let skill): return LegalCatalogStyle.skillSymbol(skill.category)
-        case .expert(let expert): return LegalCatalogStyle.expertSymbol(expert.category)
+        case .skill(let skill): return skill.category == "custom" ? "sparkles" : LegalSkillIcons.skillSymbol(skill)
+        case .expert(let expert): return LegalSkillIcons.expertSymbol(expert)
         }
     }
 
@@ -377,7 +377,7 @@ private struct SkillLibraryCard: View {
                     ZStack {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(tint.opacity(0.14))
-                        Image(systemName: LegalCatalogStyle.skillSymbol(skill.category))
+                        Image(systemName: skill.category == "custom" ? "sparkles" : LegalSkillIcons.skillSymbol(skill))
                             .scaledFont(size: 15, weight: .semibold)
                             .foregroundStyle(tint)
                     }
@@ -457,7 +457,7 @@ private struct ExpertLibraryCard: View {
                     ZStack {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(tint.opacity(0.14))
-                        Image(systemName: LegalCatalogStyle.expertSymbol(expert.category))
+                        Image(systemName: LegalSkillIcons.expertSymbol(expert))
                             .scaledFont(size: 15, weight: .semibold)
                             .foregroundStyle(tint)
                     }

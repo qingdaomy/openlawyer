@@ -801,64 +801,63 @@ struct WorkDocumentsHistoryView: View {
 
     private func documentCard(_ record: WorkDocumentRecord, versions: [WorkDocumentVersion]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Theme.accent.opacity(0.12))
-                    Image(systemName: fileSymbol(record.fileName))
-                        .scaledFont(size: 15, weight: .semibold)
-                        .foregroundStyle(Theme.accent)
-                }
-                .frame(width: 36, height: 36)
+            HStack(alignment: .center, spacing: 10) {
+                // 默认点击文档信息区域即可打开编辑；不再单独放置“打开编辑”按钮
+                Button {
+                    if record.exists { NSWorkspace.shared.open(record.currentURL) }
+                } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Theme.accent.opacity(0.12))
+                            Image(systemName: fileSymbol(record.fileName))
+                                .scaledFont(size: 15, weight: .semibold)
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .frame(width: 36, height: 36)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Button {
-                        if record.exists { NSWorkspace.shared.open(record.currentURL) }
-                    } label: {
-                        Text(record.fileName)
-                            .scaledFont(size: 13.5, weight: .semibold)
-                            .foregroundStyle(Theme.text)
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(.plain)
-                    .help(record.exists ? "点击打开当前文档编辑" : "当前文件不在工作目录中")
-                    Text(record.relativePath)
-                        .scaledMono(8.5)
-                        .foregroundStyle(Theme.muted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    HStack(spacing: 8) {
-                        Text("共 \(record.versions.count) 个版本")
-                            .scaledMono(9)
-                            .foregroundStyle(Theme.muted)
-                        if let latest = record.latestVersion {
-                            Text("最近保存 \(Self.timeFormatter.string(from: latest.timestamp))")
-                                .scaledMono(9)
-                                .foregroundStyle(Theme.secondary)
-                            Text(latest.sizeText)
-                                .scaledMono(9)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(record.fileName)
+                                .scaledFont(size: 13.5, weight: .semibold)
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(1)
+                            Text(record.relativePath)
+                                .scaledMono(8.5)
                                 .foregroundStyle(Theme.muted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            HStack(spacing: 8) {
+                                Text("共 \(record.versions.count) 个版本")
+                                    .scaledMono(9)
+                                    .foregroundStyle(Theme.muted)
+                                if let latest = record.latestVersion {
+                                    Text("最近保存 \(Self.timeFormatter.string(from: latest.timestamp))")
+                                        .scaledMono(9)
+                                        .foregroundStyle(Theme.secondary)
+                                    Text(latest.sizeText)
+                                        .scaledMono(9)
+                                        .foregroundStyle(Theme.muted)
+                                }
+                                if let clientName = assignedClientName(record) {
+                                    Text("客户：\(clientName)")
+                                        .scaledMono(9)
+                                        .foregroundStyle(Theme.green)
+                                }
+                                if !record.exists {
+                                    Text("当前文件已移出目录")
+                                        .scaledMono(9)
+                                        .foregroundStyle(Theme.amber)
+                                }
+                            }
                         }
-                        if let clientName = assignedClientName(record) {
-                            Text("客户：\(clientName)")
-                                .scaledMono(9)
-                                .foregroundStyle(Theme.green)
-                        }
-                        if !record.exists {
-                            Text("当前文件已移出目录")
-                                .scaledMono(9)
-                                .foregroundStyle(Theme.amber)
-                        }
+                        Spacer(minLength: 0)
                     }
+                    .contentShape(Rectangle())
                 }
-                Spacer(minLength: 8)
-                clientAssignMenu(record)
+                .buttonStyle(.plain)
+                .help(record.exists ? "点击用默认应用打开编辑，保存后会自动记录新版本" : "当前文件不在工作目录中")
+
                 if record.exists {
-                    Button("打开编辑") {
-                        NSWorkspace.shared.open(record.currentURL)
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .help("用默认应用（如 Word）打开当前文档，保存后会自动记录新版本")
                     Button {
                         NSWorkspace.shared.activateFileViewerSelecting([record.currentURL])
                     } label: {
@@ -868,6 +867,8 @@ struct WorkDocumentsHistoryView: View {
                     .buttonStyle(GhostButtonStyle())
                     .help("在 Finder 中显示当前文档")
                 }
+                // 指定客户的图标放到最右侧
+                clientAssignMenu(record)
             }
             Divider().overlay(Theme.border)
             VStack(spacing: 7) {

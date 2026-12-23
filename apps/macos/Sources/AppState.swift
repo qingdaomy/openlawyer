@@ -1306,6 +1306,8 @@ final class AppState: ObservableObject {
             }
         case "knowledge":
             openKnowledge(item.target)
+        case "practice":
+            openKnowledge(item.target)
         case "content":
             switch item.target {
             case "topics":

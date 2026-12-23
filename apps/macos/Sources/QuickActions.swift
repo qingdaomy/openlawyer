@@ -30,10 +30,10 @@ enum QuickActionsStore {
     private static let key = "openlawyer.quick_actions"
 
     static let defaults: [QuickActionItem] = [
-        QuickActionItem(id: "builtin:chat", title: "去对话", symbol: "bubble.left", category: "系统", kind: "builtin", target: "chat"),
-        QuickActionItem(id: "builtin:clients", title: "看客户", symbol: "person.2", category: "系统", kind: "builtin", target: "clients"),
-        QuickActionItem(id: "knowledge:recipes", title: "运行配方", symbol: "doc.text", category: "知识", kind: "knowledge", target: "recipes"),
-        QuickActionItem(id: "content:overview", title: "看资讯", symbol: "antenna.radiowaves.left.and.right", category: "内容", kind: "content", target: "overview")
+        QuickActionItem(id: "builtin:chat", title: "去对话", symbol: LegalSkillIcons.quickSymbol("builtin:chat"), category: "系统", kind: "builtin", target: "chat"),
+        QuickActionItem(id: "builtin:clients", title: "看客户", symbol: LegalSkillIcons.quickSymbol("builtin:clients"), category: "系统", kind: "builtin", target: "clients"),
+        QuickActionItem(id: "practice:recipes", title: "运行配方", symbol: LegalSkillIcons.quickSymbol("practice:recipes"), category: "办案", kind: "practice", target: "recipes"),
+        QuickActionItem(id: "content:overview", title: "看资讯", symbol: LegalSkillIcons.quickSymbol("content:overview"), category: "内容", kind: "content", target: "overview")
     ]
 
     static func load() -> [QuickActionItem] {
@@ -41,7 +41,21 @@ enum QuickActionsStore {
               let decoded = try? JSONDecoder().decode([QuickActionItem].self, from: data) else {
             return defaults
         }
-        return Array(decoded.prefix(maxCount))
+        // 已保存的快捷动作：兼容旧入口并刷新为最新的分类、名称与专属图标
+        var seen = Set<String>()
+        var migrated: [QuickActionItem] = []
+        for raw in decoded {
+            let normalizedID = QuickActionLibrary.legacyIDMap[raw.id] ?? raw.id
+            let candidate = QuickActionLibrary.allCandidates.first(where: { $0.item.id == normalizedID })
+            let updated = candidate?.item ?? {
+                var copy = raw
+                copy.symbol = LegalSkillIcons.quickSymbol(raw.id)
+                return copy
+            }()
+            guard seen.insert(updated.id).inserted else { continue }
+            migrated.append(updated)
+        }
+        return Array(migrated.prefix(maxCount))
     }
 
     static func save(_ items: [QuickActionItem]) {
@@ -64,38 +78,51 @@ enum QuickActionLibrary {
     }
 
     static let systemCandidates: [QuickActionCandidate] = [
-        candidate("builtin:chat", "去对话", "bubble.left", category: "系统", kind: "builtin", target: "chat", subtitle: "打开工作助理对话"),
-        candidate("builtin:dashboard", "工作台", "square.grid.2x2", category: "系统", kind: "builtin", target: "dashboard", subtitle: "查看日程、待办与概览"),
-        candidate("builtin:clients", "看客户", "person.2", category: "系统", kind: "builtin", target: "clients", subtitle: "客户档案与待维护队列"),
-        candidate("builtin:team", "看团队", "person.3", category: "系统", kind: "builtin", target: "team", subtitle: "查看 AI 助理团队"),
-        candidate("builtin:deliverables", "交付物", "square.stack.3d.up.fill", category: "系统", kind: "builtin", target: "deliverables", subtitle: "查看海报、PPT、H5 等交付物")
+        candidate("builtin:chat", "去对话", LegalSkillIcons.quickSymbol("builtin:chat"), category: "系统", kind: "builtin", target: "chat", subtitle: "打开工作助理对话"),
+        candidate("builtin:dashboard", "工作台", LegalSkillIcons.quickSymbol("builtin:dashboard"), category: "系统", kind: "builtin", target: "dashboard", subtitle: "查看日程、待办与概览"),
+        candidate("builtin:clients", "看客户", LegalSkillIcons.quickSymbol("builtin:clients"), category: "系统", kind: "builtin", target: "clients", subtitle: "客户档案与待维护队列"),
+        candidate("builtin:team", "看团队", LegalSkillIcons.quickSymbol("builtin:team"), category: "系统", kind: "builtin", target: "team", subtitle: "查看 AI 助理团队"),
+        candidate("builtin:deliverables", "交付与工作文档", LegalSkillIcons.quickSymbol("builtin:deliverables"), category: "系统", kind: "builtin", target: "deliverables", subtitle: "交付物、工作目录版本历史与可视化 Word/PDF")
     ]
 
     static let knowledgeCandidates: [QuickActionCandidate] = [
-        candidate("knowledge:skills", "技能库", "sparkles", category: "知识", kind: "knowledge", target: "skills", subtitle: "\(LegalSkillLibrary.skills.count) 项开源法律技能"),
-        candidate("knowledge:experts", "专家库", "person.crop.rectangle.stack.fill", category: "知识", kind: "knowledge", target: "experts", subtitle: "\(LegalSkillLibrary.experts.count) 套专家工作流"),
-        candidate("knowledge:cases", "案例检索", "building.columns.fill", category: "知识", kind: "knowledge", target: "cases", subtitle: "中国裁判文书网类案检索"),
-        candidate("knowledge:laws", "法规检索", "books.vertical.fill", category: "知识", kind: "knowledge", target: "laws", subtitle: "离线检索现行有效法条"),
-        candidate("knowledge:documents", "我的文档", "doc.text.fill", category: "知识", kind: "knowledge", target: "documents", subtitle: "范本、合同与个人文书"),
-        candidate("knowledge:contracts", "合同起草", "signature", category: "知识", kind: "knowledge", target: "contracts", subtitle: "合同模板、起草与审查"),
-        candidate("knowledge:recipes", "交付配方", "square.stack.3d.up.fill", category: "知识", kind: "knowledge", target: "recipes", subtitle: "可复用的常用交付流程"),
-        candidate("knowledge:runs", "出稿记录", "clock.arrow.circlepath", category: "知识", kind: "knowledge", target: "runs", subtitle: "历史成稿与执行记录"),
-        candidate("knowledge:evidence", "证据阅卷", "doc.text.viewfinder", category: "知识", kind: "knowledge", target: "evidence", subtitle: "上传证据材料，生成证据清单与时间轴")
+        candidate("knowledge:skills", "技能库", LegalSkillIcons.quickSymbol("knowledge:skills"), category: "知识", kind: "knowledge", target: "skills", subtitle: "\(LegalSkillLibrary.skills.count) 项开源法律技能"),
+        candidate("knowledge:experts", "专家库", LegalSkillIcons.quickSymbol("knowledge:experts"), category: "知识", kind: "knowledge", target: "experts", subtitle: "\(LegalSkillLibrary.experts.count) 套专家工作流"),
+        candidate("knowledge:cases", "案例检索", LegalSkillIcons.quickSymbol("knowledge:cases"), category: "知识", kind: "knowledge", target: "cases", subtitle: "中国裁判文书网类案检索"),
+        candidate("knowledge:laws", "法规检索", LegalSkillIcons.quickSymbol("knowledge:laws"), category: "知识", kind: "knowledge", target: "laws", subtitle: "离线检索现行有效法条"),
+        candidate("knowledge:documents", "我的文档", LegalSkillIcons.quickSymbol("knowledge:documents"), category: "知识", kind: "knowledge", target: "documents", subtitle: "范本、合同与个人文书")
+    ]
+
+    static let practiceCandidates: [QuickActionCandidate] = [
+        candidate("practice:evidence", "证据阅卷", LegalSkillIcons.quickSymbol("practice:evidence"), category: "办案", kind: "practice", target: "evidence", subtitle: "进入办案 → 证据阅卷：加密 PDF、OCR 与多子 Agent 深度阅卷"),
+        candidate("practice:visualization", "诉讼可视化", LegalSkillIcons.quickSymbol("practice:visualization"), category: "办案", kind: "practice", target: "visualization", subtitle: "进入办案 → 可视化：时间轴、案件看板、大事记、关系图、Word/PDF"),
+        candidate("practice:contracts", "合同", LegalSkillIcons.quickSymbol("practice:contracts"), category: "办案", kind: "practice", target: "contracts", subtitle: "进入办案 → 合同：模板、范本学习与起草审查"),
+        candidate("practice:recipes", "配方", LegalSkillIcons.quickSymbol("practice:recipes"), category: "办案", kind: "practice", target: "recipes", subtitle: "进入办案 → 配方：可复用的常用交付流程"),
+        candidate("practice:runs", "出稿", LegalSkillIcons.quickSymbol("practice:runs"), category: "办案", kind: "practice", target: "runs", subtitle: "进入办案 → 出稿：历史成稿与执行记录")
+    ]
+
+    /// 旧快捷动作 ID → 新入口 ID（知识/技能里的办案类入口统一迁到办案分类）。
+    static let legacyIDMap: [String: String] = [
+        "knowledge:evidence": "practice:evidence",
+        "knowledge:contracts": "practice:contracts",
+        "knowledge:recipes": "practice:recipes",
+        "knowledge:runs": "practice:runs",
+        "skill:legal-litigation-viz": "practice:visualization"
     ]
 
     static let contentCandidates: [QuickActionCandidate] = [
-        candidate("content:overview", "看资讯", "antenna.radiowaves.left.and.right", category: "内容", kind: "content", target: "overview", subtitle: "内容工作台概览"),
-        candidate("content:topics", "今日选题", "sparkles", category: "内容", kind: "content", target: "topics", subtitle: "让内容助理生成 3 个今日选题"),
-        candidate("content:production", "生成成片", "film", category: "内容", kind: "content", target: "production", subtitle: "用当前文案生成成片"),
-        candidate("content:multiPublish", "多平台发布", "arrow.up.right.square", category: "内容", kind: "content", target: "multiPublish", subtitle: "同一份成片分发到多个平台"),
-        candidate("content:video", "查看成片", "play.rectangle.fill", category: "内容", kind: "content", target: "video", subtitle: "预览最近生成的成片"),
-        candidate("content:image", "查看图文", "photo", category: "内容", kind: "content", target: "image", subtitle: "预览最近生成的图文封面"),
-        candidate("content:refreshMetrics", "刷新平台数据", "arrow.clockwise", category: "内容", kind: "content", target: "refreshMetrics", subtitle: "重新采集新媒体平台数据"),
-        candidate("content:refreshSessions", "检测发布账号", "antenna", category: "内容", kind: "content", target: "refreshSessions", subtitle: "检测各平台登录状态"),
-        candidate("content:bind:douyin", "绑定抖音", "music.note", category: "内容", kind: "content", target: "bind:douyin", subtitle: "抖音账号绑定与登录"),
-        candidate("content:bind:wechat", "绑定视频号", "play.rectangle", category: "内容", kind: "content", target: "bind:wechat", subtitle: "视频号账号绑定与登录"),
-        candidate("content:bind:xiaohongshu", "绑定小红书", "book.closed", category: "内容", kind: "content", target: "bind:xiaohongshu", subtitle: "小红书账号绑定与登录"),
-        candidate("content:bind:kuaishou", "绑定快手", "bolt", category: "内容", kind: "content", target: "bind:kuaishou", subtitle: "快手账号绑定与登录")
+        candidate("content:overview", "看资讯", LegalSkillIcons.quickSymbol("content:overview"), category: "内容", kind: "content", target: "overview", subtitle: "内容工作台概览"),
+        candidate("content:topics", "今日选题", LegalSkillIcons.quickSymbol("content:topics"), category: "内容", kind: "content", target: "topics", subtitle: "让内容助理生成 3 个今日选题"),
+        candidate("content:production", "生成成片", LegalSkillIcons.quickSymbol("content:production"), category: "内容", kind: "content", target: "production", subtitle: "用当前文案生成成片"),
+        candidate("content:multiPublish", "多平台发布", LegalSkillIcons.quickSymbol("content:multiPublish"), category: "内容", kind: "content", target: "multiPublish", subtitle: "同一份成片分发到多个平台"),
+        candidate("content:video", "查看成片", LegalSkillIcons.quickSymbol("content:video"), category: "内容", kind: "content", target: "video", subtitle: "预览最近生成的成片"),
+        candidate("content:image", "查看图文", LegalSkillIcons.quickSymbol("content:image"), category: "内容", kind: "content", target: "image", subtitle: "预览最近生成的图文封面"),
+        candidate("content:refreshMetrics", "刷新平台数据", LegalSkillIcons.quickSymbol("content:refreshMetrics"), category: "内容", kind: "content", target: "refreshMetrics", subtitle: "重新采集新媒体平台数据"),
+        candidate("content:refreshSessions", "检测发布账号", LegalSkillIcons.quickSymbol("content:refreshSessions"), category: "内容", kind: "content", target: "refreshSessions", subtitle: "检测各平台登录状态"),
+        candidate("content:bind:douyin", "绑定抖音", LegalSkillIcons.quickSymbol("content:bind:douyin"), category: "内容", kind: "content", target: "bind:douyin", subtitle: "抖音账号绑定与登录"),
+        candidate("content:bind:wechat", "绑定视频号", LegalSkillIcons.quickSymbol("content:bind:wechat"), category: "内容", kind: "content", target: "bind:wechat", subtitle: "视频号账号绑定与登录"),
+        candidate("content:bind:xiaohongshu", "绑定小红书", LegalSkillIcons.quickSymbol("content:bind:xiaohongshu"), category: "内容", kind: "content", target: "bind:xiaohongshu", subtitle: "小红书账号绑定与登录"),
+        candidate("content:bind:kuaishou", "绑定快手", LegalSkillIcons.quickSymbol("content:bind:kuaishou"), category: "内容", kind: "content", target: "bind:kuaishou", subtitle: "快手账号绑定与登录")
     ]
 
     static let skillCategories: [QuickActionCategory] = {
@@ -109,7 +136,7 @@ enum QuickActionLibrary {
         return order.map { category in
             let items = (grouped[category] ?? []).map { skill in
                 candidate(
-                    "skill:\(skill.id)", skill.name, "sparkles",
+                    "skill:\(skill.id)", skill.name, LegalSkillIcons.skillSymbol(skill),
                     category: "技能 · \(category)", kind: "skill", target: skill.id,
                     subtitle: skill.summary
                 )
@@ -129,7 +156,7 @@ enum QuickActionLibrary {
         return order.map { category in
             let items = (grouped[category] ?? []).map { expert in
                 candidate(
-                    "expert:\(expert.id)", expert.name, "person.crop.rectangle.stack.fill",
+                    "expert:\(expert.id)", expert.name, LegalSkillIcons.expertSymbol(expert),
                     category: "专家 · \(category)", kind: "expert", target: expert.id,
                     subtitle: expert.summary
                 )
@@ -140,6 +167,7 @@ enum QuickActionLibrary {
 
     static let categories: [QuickActionCategory] = [
         QuickActionCategory(id: "system", title: "系统", candidates: systemCandidates),
+        QuickActionCategory(id: "practice", title: "办案", candidates: practiceCandidates),
         QuickActionCategory(id: "knowledge", title: "知识", candidates: knowledgeCandidates),
         QuickActionCategory(id: "content", title: "内容", candidates: contentCandidates)
     ] + skillCategories + expertCategories
