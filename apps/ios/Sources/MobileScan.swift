@@ -651,6 +651,10 @@ struct MobileScanFlow: View {
     @State private var resultAlert: ScanResultAlert?
     @State private var savedURL: URL?
     @State private var showShare = false
+    @State private var activeTemplate: MobileScanTemplate?
+    @State private var templateSlotImages: [UIImage] = []
+    @State private var templateSlotIndex = 0
+    @State private var cameraSessionID = UUID()
 
     private static func defaultName() -> String {
         let formatter = DateFormatter()
@@ -667,11 +671,32 @@ struct MobileScanFlow: View {
                     landingView
                 case .camera:
                     DocumentCameraView(onFinish: { images in
-                        addPages(images)
+                        handleCameraFinish(images)
                     }, onCancel: {
+                        activeTemplate = nil
+                        templateSlotImages = []
+                        templateSlotIndex = 0
                         if pages.isEmpty { stage = .landing } else { stage = .review }
                     })
+                    .id(cameraSessionID)
                     .ignoresSafeArea()
+                    .overlay(alignment: .top) {
+                        if let tpl = activeTemplate {
+                            let slot = tpl.slots.indices.contains(templateSlotIndex) ? tpl.slots[templateSlotIndex] : nil
+                            HStack(spacing: 6) {
+                                Image(systemName: "doc.viewfinder")
+                                    .scaledFont(size: 11, weight: .semibold)
+                                Text("证件模板：\(tpl.title) · 请拍摄 \(slot?.label ?? "证件")（第 \(templateSlotIndex + 1)/\(tpl.slots.count) 张）")
+                                    .scaledFont(size: 11.5, weight: .semibold)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Color.black.opacity(0.62)))
+                            .padding(.top, 8)
+                            .allowsHitTesting(false)
+                        }
+                    }
                 case .review:
                     reviewView
                 }
@@ -758,9 +783,42 @@ struct MobileScanFlow: View {
     private var navigationTitle: String {
         switch stage {
         case .landing: return "扫描文档"
-        case .camera: return "拍摄文档"
+        case .camera:
+            if let tpl = activeTemplate {
+                let slot = tpl.slots.indices.contains(templateSlotIndex) ? tpl.slots[templateSlotIndex].label : "证件"
+                return "\(tpl.title) · \(slot)"
+            }
+            return "拍摄文档"
         case .review: return "扫描件预览"
         }
+    }
+
+    /// VisionKit 扫描完成回调：证件模板模式下逐面/逐页收集，集齐后自动拼成 A4。
+    private func handleCameraFinish(_ images: [UIImage]) {
+        guard let tpl = activeTemplate else {
+            addPages(images)
+            return
+        }
+        guard let first = images.first else { return }
+        templateSlotImages.append(first)
+        if templateSlotImages.count >= tpl.slots.count {
+            let composed = MobileScanTemplateComposer.compose(template: tpl, images: templateSlotImages)
+            activeTemplate = nil
+            templateSlotImages = []
+            templateSlotIndex = 0
+            addPages([composed])
+        } else {
+            templateSlotIndex = templateSlotImages.count
+            cameraSessionID = UUID()
+        }
+    }
+
+    private func startTemplate(_ template: MobileScanTemplate) {
+        activeTemplate = template
+        templateSlotImages = []
+        templateSlotIndex = 0
+        cameraSessionID = UUID()
+        stage = .camera
     }
 
     private func onDismissRequest() {
@@ -819,6 +877,61 @@ struct MobileScanFlow: View {
                         .padding(14)
                         .background(RoundedRectangle(cornerRadius: 14).fill(MTheme.panel))
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(MTheme.border, lineWidth: 1))
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "rectangle.stack.fill")
+                            .scaledFont(size: 12, weight: .semibold)
+                            .foregroundStyle(MTheme.teal)
+                        Text("证件模板扫描")
+                            .scaledFont(size: 13, weight: .semibold)
+                            .foregroundStyle(MTheme.text)
+                        Text("按引导拍各面/各页，自动拼成 A4")
+                            .scaledFont(size: 10)
+                            .foregroundStyle(MTheme.muted)
+                        Spacer()
+                    }
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(MobileScanTemplate.all) { template in
+                            Button {
+                                startTemplate(template)
+                            } label: {
+                                VStack(spacing: 7) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(Color.white)
+                                        GeometryReader { geo in
+                                            ForEach(Array(template.slots.enumerated()), id: \.offset) { _, slot in
+                                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                                    .fill(MTheme.teal.opacity(0.18))
+                                                    .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(MTheme.teal.opacity(0.55), lineWidth: 1))
+                                                    .frame(width: slot.w * geo.size.width, height: slot.h * geo.size.height)
+                                                    .position(x: (slot.x + slot.w / 2) * geo.size.width, y: (slot.y + slot.h / 2) * geo.size.height)
+                                            }
+                                        }
+                                        .padding(8)
+                                    }
+                                    .aspectRatio(1240.0 / 1754.0, contentMode: .fit)
+                                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(MTheme.border, lineWidth: 1))
+                                    VStack(spacing: 2) {
+                                        Text(template.title)
+                                            .scaledFont(size: 12, weight: .semibold)
+                                            .foregroundStyle(MTheme.text)
+                                        Text(template.subtitle)
+                                            .scaledFont(size: 9)
+                                            .foregroundStyle(MTheme.muted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .padding(9)
+                                .frame(maxWidth: .infinity)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(MTheme.panel))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(MTheme.border, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
 

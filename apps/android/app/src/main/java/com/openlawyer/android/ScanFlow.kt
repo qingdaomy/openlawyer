@@ -58,7 +58,9 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -242,6 +244,8 @@ fun DocumentScannerDialog(state: AndroidState, onDismiss: () -> Unit) {
     val pages = remember { mutableStateListOf<ScanPageData>() }
     var cropSource by remember { mutableStateOf<Bitmap?>(null) }
     var selectedIndex by remember { mutableStateOf(0) }
+    var activeTemplate by remember { mutableStateOf<ScanDocumentTemplate?>(null) }
+    val templateSlots = remember { mutableStateListOf<Bitmap>() }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.Default) { ScanProcessor.ensureLoaded() }
@@ -273,8 +277,31 @@ fun DocumentScannerDialog(state: AndroidState, onDismiss: () -> Unit) {
                                 stage = "review"
                             }
                         },
+                        activeTemplate = activeTemplate,
+                        templateSlotIndex = templateSlots.size,
+                        onSelectTemplate = { tpl ->
+                            activeTemplate = tpl
+                            templateSlots.clear()
+                        },
                         onCaptured = { bitmap, auto ->
-                            if (auto) {
+                            val tpl = activeTemplate
+                            if (tpl != null) {
+                                // 证件模版：依次收集各面/各页，集齐后自动拼成一张 A4
+                                if (templateSlots.size < tpl.slots.size) templateSlots.add(bitmap)
+                                if (templateSlots.size >= tpl.slots.size) {
+                                    val captured = templateSlots.toList()
+                                    templateSlots.clear()
+                                    activeTemplate = null
+                                    scope.launch {
+                                        val page = withContext(Dispatchers.Default) {
+                                            ScanTemplateComposer.compose(tpl, captured)
+                                        }
+                                        addPageAndProcess(pages, page, scope)
+                                        selectedIndex = pages.lastIndex.coerceAtLeast(0)
+                                        stage = "review"
+                                    }
+                                }
+                            } else if (auto) {
                                 // 自动连拍：自动矫正后直接追加一页，停留在相机继续拍下一页（对齐 iOS VisionKit 连续扫描体验）
                                 addPageAndProcess(pages, bitmap, scope)
                                 selectedIndex = pages.lastIndex.coerceAtLeast(0)
@@ -359,6 +386,9 @@ private fun addPageAndProcess(
 @Composable
 private fun ScanCaptureScreen(
     existingCount: Int,
+    activeTemplate: ScanDocumentTemplate? = null,
+    templateSlotIndex: Int = 0,
+    onSelectTemplate: (ScanDocumentTemplate?) -> Unit = {},
     onClose: () -> Unit,
     onDoneExisting: () -> Unit,
     onCaptured: (Bitmap, Boolean) -> Unit,
@@ -383,6 +413,8 @@ private fun ScanCaptureScreen(
     var capturing by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var autoCapture by remember { mutableStateOf(true) }
+    var showTemplatePicker by remember { mutableStateOf(false) }
+    val currentSlot = activeTemplate?.slots?.getOrNull(templateSlotIndex)
     var documentCoverage by remember { mutableStateOf(0f) }
     var documentPresent by remember { mutableStateOf(false) }
     var stableSince by remember { mutableStateOf(0L) }
@@ -427,14 +459,14 @@ private fun ScanCaptureScreen(
                         val processed = withContext(Dispatchers.Default) {
                             val rotated = ScanProcessor.rotateBitmap(decoded, rotation.toFloat())
                             var out = ScanProcessor.downscale(rotated, 2400)
-                            if (auto) {
+                            if (auto || activeTemplate != null) {
                                 val quad = ScanProcessor.detectQuad(out)
                                 if (quad != null) out = ScanProcessor.warp(out, quad)
                             }
                             out
                         }
                         capturing = false
-                        if (auto) {
+                        if (auto && activeTemplate == null) {
                             autoFlash = true
                             scope.launch {
                                 delay(220)
@@ -443,7 +475,8 @@ private fun ScanCaptureScreen(
                         }
                         stableSince = 0L
                         documentPresent = false
-                        onCaptured(processed, auto)
+                        if (activeTemplate != null) autoArmed = false
+                        onCaptured(processed, auto || activeTemplate != null)
                     }
                 }
 
@@ -522,12 +555,17 @@ private fun ScanCaptureScreen(
             Box(
                 Modifier
                     .align(Alignment.Center)
-                    .fillMaxWidth(0.86f)
-                    .aspectRatio(0.72f)
+                    .fillMaxWidth(if (activeTemplate != null) 0.86f else 0.86f)
+                    .aspectRatio(currentSlot?.aspect ?: 0.72f)
                     .border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
             )
             Text(
                 when {
+                    activeTemplate != null && currentSlot != null -> {
+                        val tpl = activeTemplate
+                        "证件模板「${tpl.title}」：请拍摄 ${currentSlot.label}（第 ${templateSlotIndex + 1}/${tpl.slots.size} 张）" +
+                            if (autoCapture) " · 对准后自动拍摄" else " · 按快门拍摄"
+                    }
                     !autoCapture -> "将文档放入框内，四角尽量对齐 · 手动按快门拍摄"
                     existingCount > 0 -> "已自动拍摄 $existingCount 页 · 翻到下一页，对准后会自动继续"
                     else -> if (documentCoverage >= 0.20f) "已识别文档，保持稳定将自动拍摄…" else "自动识别中 · 将文档对准取景框会自动拍摄"
@@ -581,23 +619,39 @@ private fun ScanCaptureScreen(
 
         if (hasPermission) {
             Row(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 58.dp)
-                    .clip(CircleShape)
-                    .background(if (autoCapture) MTheme.accent.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.55f))
-                    .clickable(enabled = !capturing) {
-                        autoCapture = !autoCapture
-                        autoArmed = true
-                        stableSince = 0L
-                        documentPresent = false
-                    }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                Modifier.align(Alignment.TopCenter).padding(top = 58.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                Text(if (autoCapture) "自动连拍：开" else "自动连拍：关", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(if (autoCapture) MTheme.accent.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.55f))
+                        .clickable(enabled = !capturing) {
+                            autoCapture = !autoCapture
+                            autoArmed = true
+                            stableSince = 0L
+                            documentPresent = false
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                    Text(if (autoCapture) "自动连拍：开" else "自动连拍：关", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                }
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(if (activeTemplate != null) MTheme.teal.copy(alpha = 0.90f) else Color.Black.copy(alpha = 0.55f))
+                        .clickable(enabled = !capturing) { showTemplatePicker = true }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                    Text(activeTemplate?.let { "模板：${it.title}" } ?: "证件模板", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                }
             }
         }
 
@@ -673,6 +727,17 @@ private fun ScanCaptureScreen(
                     Text("正在处理…", color = Color.White, fontSize = 12.sp)
                 }
             }
+        }
+
+        if (showTemplatePicker) {
+            ScanTemplatePickerDialog(
+                selected = activeTemplate,
+                onSelect = { tpl ->
+                    onSelectTemplate(tpl)
+                    showTemplatePicker = false
+                },
+                onDismiss = { showTemplatePicker = false }
+            )
         }
 
         errorText?.let { message ->
@@ -1340,5 +1405,96 @@ private fun ScanReviewScreen(
                 TextButton(onClick = { errorText = null }) { Text("知道了", color = MTheme.accent) }
             }
         )
+    }
+}
+
+
+// MARK: - 证件模版选择
+
+@Composable
+private fun ScanTemplatePickerDialog(
+    selected: ScanDocumentTemplate?,
+    onSelect: (ScanDocumentTemplate?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var choice by remember { mutableStateOf(selected ?: ScanDocumentTemplate.ID_CARD) }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp)
+                .clip(RoundedCornerShape(18.dp)).background(MTheme.bg).padding(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("扫描证件模板", color = MTheme.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("选择证件类型，按引导拍摄各面/各页，自动拼成一张标准 A4 页面", color = MTheme.secondary, fontSize = 10.5.sp, lineHeight = 14.sp)
+                }
+                Text("取消", color = MTheme.secondary, fontSize = 12.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onDismiss).padding(8.dp))
+            }
+            Spacer(Modifier.height(12.dp))
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ScanDocumentTemplate.values().toList().chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { tpl ->
+                            val isSelected = choice == tpl
+                            val previewTint = MTheme.teal
+                            Column(
+                                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                                    .background(if (isSelected) MTheme.accent.copy(alpha = 0.08f) else MTheme.panel)
+                                    .border(if (isSelected) 1.6.dp else 1.dp, if (isSelected) MTheme.accent.copy(alpha = 0.65f) else MTheme.border, RoundedCornerShape(12.dp))
+                                    .clickable { choice = tpl }
+                                    .padding(9.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                // A4 页面缩略示意
+                                Box(
+                                    Modifier.fillMaxWidth().aspectRatio(1240f / 1754f)
+                                        .clip(RoundedCornerShape(7.dp)).background(Color.White)
+                                        .border(1.dp, MTheme.border, RoundedCornerShape(7.dp))
+                                ) {
+                                    Canvas(Modifier.fillMaxSize()) {
+                                        tpl.slots.forEach { slot ->
+                                            val topLeft = Offset(slot.x * size.width, slot.y * size.height)
+                                            val sz = Size(slot.w * size.width, slot.h * size.height)
+                                            drawRoundRect(
+                                                color = previewTint.copy(alpha = 0.18f),
+                                                topLeft = topLeft,
+                                                size = sz,
+                                                cornerRadius = CornerRadius(3f, 3f)
+                                            )
+                                            drawRoundRect(
+                                                color = previewTint.copy(alpha = 0.55f),
+                                                topLeft = topLeft,
+                                                size = sz,
+                                                cornerRadius = CornerRadius(3f, 3f),
+                                                style = Stroke(width = 1.6f)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(tpl.title, color = if (isSelected) MTheme.accent else MTheme.text, fontSize = 11.5.sp, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                                Text(tpl.subtitle, color = MTheme.muted, fontSize = 8.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("普通文档扫描", color = MTheme.secondary, fontSize = 11.5.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onSelect(null) }.padding(horizontal = 6.dp, vertical = 8.dp))
+                Spacer(Modifier.weight(1f))
+                Text("使用此模板", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(CircleShape).background(MTheme.accent).clickable { onSelect(choice) }.padding(horizontal = 20.dp, vertical = 10.dp))
+            }
+        }
     }
 }
