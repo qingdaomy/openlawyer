@@ -399,6 +399,43 @@ struct DocumentCameraView: UIViewControllerRepresentable {
     }
 }
 
+/// 手动单张拍摄相机（UIImagePickerController 相机模式），拍完一张进入四角确认。
+struct ManualCameraView: UIViewControllerRepresentable {
+    let onFinish: (UIImage) -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.cameraCaptureMode = .photo
+        picker.allowsEditing = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        private let parent: ManualCameraView
+        init(_ parent: ManualCameraView) { self.parent = parent }
+
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let image = info[.originalImage] as? UIImage {
+                parent.onFinish(image)
+            } else {
+                parent.onCancel()
+            }
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.onCancel()
+        }
+    }
+}
+
 // MARK: - 手动四角修正（相册导入 / 回退模式）
 
 private struct CropRequest: Identifiable {
@@ -655,6 +692,14 @@ struct MobileScanFlow: View {
     @State private var templateSlotImages: [UIImage] = []
     @State private var templateSlotIndex = 0
     @State private var cameraSessionID = UUID()
+    @State private var captureMode: CaptureMode = .auto
+    @State private var showManualCamera = false
+
+    private enum CaptureMode: String, CaseIterable, Identifiable {
+        case auto = "自动连续拍摄"
+        case manual = "手动拍摄"
+        var id: String { rawValue }
+    }
 
     private static func defaultName() -> String {
         let formatter = DateFormatter()
@@ -763,6 +808,17 @@ struct MobileScanFlow: View {
                 ActivityView(items: [savedURL])
             }
         }
+        .fullScreenCover(isPresented: $showManualCamera) {
+            ManualCameraView(onFinish: { image in
+                showManualCamera = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    cropRequest = CropRequest(image: image)
+                }
+            }, onCancel: {
+                showManualCamera = false
+            })
+            .ignoresSafeArea()
+        }
         .alert(item: $resultAlert) { alert in
             if let savedURL {
                 return Alert(
@@ -858,8 +914,45 @@ struct MobileScanFlow: View {
 
                 VStack(spacing: 12) {
                     if VNDocumentCameraViewController.isSupported {
-                        primaryAction("拍摄文档", symbol: "camera.viewfinder") {
-                            stage = .camera
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text("拍摄方式")
+                                .scaledFont(size: 11, weight: .medium)
+                                .foregroundStyle(MTheme.secondary)
+                            HStack(spacing: 8) {
+                                ForEach(CaptureMode.allCases) { mode in
+                                    let selected = captureMode == mode
+                                    Button {
+                                        captureMode = mode
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: mode == .auto ? "camera.viewfinder" : "camera.fill")
+                                                .scaledFont(size: 11.5, weight: .semibold)
+                                            Text(mode.rawValue)
+                                                .scaledFont(size: 12, weight: selected ? .semibold : .medium)
+                                        }
+                                        .foregroundStyle(selected ? MTheme.accent : MTheme.secondary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 10)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(selected ? MTheme.accent.opacity(0.14) : MTheme.panel))
+                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? MTheme.accent.opacity(0.55) : MTheme.border, lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            Text(captureMode == .auto
+                                 ? "自动识别纸张边缘并连续拍摄，适合多页文档"
+                                 : "逐张手动按快门拍摄，拍完每张可手动调整四角再确认")
+                                .scaledFont(size: 9.5)
+                                .foregroundStyle(MTheme.muted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        primaryAction(captureMode == .auto ? "拍摄文档（自动连续）" : "拍摄文档（手动拍摄）",
+                                      symbol: "camera.viewfinder") {
+                            if captureMode == .auto {
+                                stage = .camera
+                            } else {
+                                showManualCamera = true
+                            }
                         }
                     }
                     PhotosPicker(selection: $photoItems, maxSelectionCount: 20, matching: .images) {
@@ -1201,8 +1294,9 @@ struct MobileScanFlow: View {
             .disabled(busy || pages.isEmpty || processingCount > 0)
             .opacity(busy || pages.isEmpty || processingCount > 0 ? 0.65 : 1)
             .padding(.horizontal, 14)
-            .padding(.bottom, 6)
+            .padding(.bottom, 10)
         }
+        .frame(maxWidth: .infinity)
         .background(MTheme.bg.ignoresSafeArea(edges: .bottom))
     }
 
