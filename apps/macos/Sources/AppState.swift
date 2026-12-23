@@ -2025,6 +2025,8 @@ final class AppState: ObservableObject {
         }
         var current = normalized
         var attempts: [(reason: String, request: CaseSearchRequest)] = []
+        // 主体检索（律所/律师）优先尝试律所写法变体与字号全文交叉检索，避免丢失律所限定只查律师姓名。
+        attempts.append(contentsOf: CaseSearchFallbackPlanner.entityAttempts(for: normalized))
         if let next = current.removingQuery() {
             current = next
             attempts.append(("去掉全文关键词", next))

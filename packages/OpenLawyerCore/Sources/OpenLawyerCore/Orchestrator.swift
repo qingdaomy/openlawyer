@@ -126,6 +126,8 @@ public final class Orchestrator {
 
         var current = request
         var attempts: [(reason: String, request: CaseSearchRequest)] = []
+        // 主体检索（律所/律师）优先尝试律所写法变体与字号全文交叉检索；不直接丢掉律所只按律师姓名放宽，避免命中大量同名无关案件。
+        attempts.append(contentsOf: CaseSearchFallbackPlanner.entityAttempts(for: request))
         if let next = derivedRequest(from: current, clearQuery: true) {
             current = next
             attempts.append(("去掉全文关键词，仅保留案由/地区/时间", next))
@@ -213,7 +215,7 @@ public final class Orchestrator {
         let maxNativeToolRounds = 3
         var totalSearches = 0
         var nativeToolRounds = 0
-        var autoFallbackBudget = 4
+        var autoFallbackBudget = 8
         var used = false
         var items: [CaseSearchItem] = []
         var seen = Set<String>()

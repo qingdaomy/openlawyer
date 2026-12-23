@@ -165,8 +165,26 @@ final class VisualizationTaskRunner: ObservableObject {
             progress.append("模型返回完成，正在解析案件底稿…")
             logs.append("模型原始返回（前 2000 字）：\n\(String(raw.prefix(2000)))")
 
-            guard let rawData = VizCaseDataParser.parse(raw) else {
-                throw VisualizationRunError.parseFailed("未能从返回内容中解析出案件底稿，请重试一次。返回片段：\(String(raw.prefix(240)))")
+            var parsedData = VizCaseDataParser.parse(raw)
+            if parsedData == nil {
+                // 自动修复：模型偶尔在 JSON 字符串里输出未转义引号/裸换行或尾随逗号，先让模型只做 JSON 修复再解析
+                progress.append("模型返回的底稿 JSON 格式有误，正在自动修复为严格 JSON…")
+                let fixerSystem = """
+                你是严格的 JSON 修复器。把用户提供的案件底稿内容修复为一个严格合法的 JSON 对象，只输出 JSON 本身，不要 Markdown 代码块、不要解释。
+                保留原有字段和内容，不要新增或编造事实；修复未转义的英文双引号（改用中文引号或转义）、裸换行、尾随逗号、缺失的闭合括号。
+                """
+                if let fixed = try? await LLMClient().complete(
+                    settings: settings,
+                    system: fixerSystem,
+                    user: String(raw.prefix(18_000)),
+                    temperature: 0
+                ), let repairedData = VizCaseDataParser.parse(fixed) {
+                    parsedData = repairedData
+                    logs.append("底稿 JSON 自动修复成功")
+                }
+            }
+            guard let rawData = parsedData else {
+                throw VisualizationRunError.parseFailed("模型返回的案件底稿不是合法 JSON，自动修复仍未成功，请重试一次。返回片段：\(String(raw.prefix(240)))")
             }
             let data = privacyMapping.isEmpty ? rawData : Self.restore(rawData, mapping: privacyMapping)
             logs.append("底稿解析成功：事件 \(data.events.count) / 主体 \(data.parties.count) / 关系 \(data.relations.count) / 事实 \(data.facts.count) / 争点 \(data.claims.count) / 统计 \(data.stats.items.count)")

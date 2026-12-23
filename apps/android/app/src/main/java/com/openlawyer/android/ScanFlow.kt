@@ -9,11 +9,13 @@ import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
@@ -82,13 +84,16 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 
 // MARK: - 数据模型
@@ -268,9 +273,15 @@ fun DocumentScannerDialog(state: AndroidState, onDismiss: () -> Unit) {
                                 stage = "review"
                             }
                         },
-                        onCaptured = { bitmap ->
-                            cropSource = bitmap
-                            stage = "crop"
+                        onCaptured = { bitmap, auto ->
+                            if (auto) {
+                                // 自动连拍：自动矫正后直接追加一页，停留在相机继续拍下一页（对齐 iOS VisionKit 连续扫描体验）
+                                addPageAndProcess(pages, bitmap, scope)
+                                selectedIndex = pages.lastIndex.coerceAtLeast(0)
+                            } else {
+                                cropSource = bitmap
+                                stage = "crop"
+                            }
                         },
                     )
                     "crop" -> {
@@ -350,7 +361,7 @@ private fun ScanCaptureScreen(
     existingCount: Int,
     onClose: () -> Unit,
     onDoneExisting: () -> Unit,
-    onCaptured: (Bitmap) -> Unit,
+    onCaptured: (Bitmap, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -371,6 +382,12 @@ private fun ScanCaptureScreen(
     var flashOn by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var autoCapture by remember { mutableStateOf(true) }
+    var documentCoverage by remember { mutableStateOf(0f) }
+    var documentPresent by remember { mutableStateOf(false) }
+    var stableSince by remember { mutableStateOf(0L) }
+    var autoArmed by remember { mutableStateOf(true) }
+    var autoFlash by remember { mutableStateOf(false) }
 
     val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -380,8 +397,80 @@ private fun ScanCaptureScreen(
                     ScanProcessor.loadBitmap(context, uri, 2400)
                 }
                 capturing = false
-                if (bitmap != null) onCaptured(bitmap) else errorText = "读取图片失败，请重试"
+                if (bitmap != null) onCaptured(bitmap, false) else errorText = "读取图片失败，请重试"
             }
+        }
+    }
+
+    val takePhoto: (Boolean) -> Unit = { auto ->
+        val capture = imageCapture
+        if (capturing) {
+            Unit
+        } else if (capture == null) {
+            errorText = "相机尚未就绪"
+            capturing = false
+        } else {
+            capturing = true
+            errorText = null
+            val executor = ContextCompat.getMainExecutor(context)
+            capture.takePicture(executor, object : ImageCapture.OnImageCapturedCallback() {
+                override fun onCaptureSuccess(image: ImageProxy) {
+                    val rotation = image.imageInfo.rotationDegrees
+                    val decoded = runCatching { image.toBitmap() }.getOrNull()
+                    image.close()
+                    if (decoded == null) {
+                        capturing = false
+                        errorText = "拍照失败，请重试"
+                        return
+                    }
+                    scope.launch {
+                        val processed = withContext(Dispatchers.Default) {
+                            val rotated = ScanProcessor.rotateBitmap(decoded, rotation.toFloat())
+                            var out = ScanProcessor.downscale(rotated, 2400)
+                            if (auto) {
+                                val quad = ScanProcessor.detectQuad(out)
+                                if (quad != null) out = ScanProcessor.warp(out, quad)
+                            }
+                            out
+                        }
+                        capturing = false
+                        if (auto) {
+                            autoFlash = true
+                            scope.launch {
+                                delay(220)
+                                autoFlash = false
+                            }
+                        }
+                        stableSince = 0L
+                        documentPresent = false
+                        onCaptured(processed, auto)
+                    }
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    capturing = false
+                    errorText = "拍照失败：${exception.message.orEmpty()}"
+                }
+            })
+        }
+    }
+
+    // 文档在取景框内稳定约 650ms 后自动拍摄；拍完需等文档移开再重新触发，避免同一页连拍多次
+    LaunchedEffect(autoCapture, documentPresent, capturing, imageCapture, existingCount) {
+        if (!autoCapture || !documentPresent || capturing || imageCapture == null || !autoArmed) return@LaunchedEffect
+        val elapsed = SystemClock.elapsedRealtime() - stableSince
+        val wait = (650L - elapsed).coerceAtLeast(0L)
+        if (wait > 0) delay(wait)
+        if (autoArmed && documentPresent && !capturing && autoCapture && imageCapture != null) {
+            autoArmed = false
+            takePhoto(true)
+        }
+    }
+
+    LaunchedEffect(documentPresent, autoCapture) {
+        if (!documentPresent && !autoArmed) {
+            delay(550)
+            if (!documentPresent) autoArmed = true
         }
     }
 
@@ -395,6 +484,19 @@ private fun ScanCaptureScreen(
                     if (capture == null) errorText = "相机初始化失败，可从相册导入照片"
                 },
                 onFlashAvailable = { available -> hasFlash = available },
+                onFrameCoverage = { coverage ->
+                    val now = SystemClock.elapsedRealtime()
+                    documentCoverage = coverage
+                    if (coverage >= 0.20f) {
+                        if (!documentPresent) {
+                            documentPresent = true
+                            stableSince = now
+                        }
+                    } else {
+                        if (documentPresent) documentPresent = false
+                        stableSince = 0L
+                    }
+                },
             )
         } else {
             Column(
@@ -425,7 +527,11 @@ private fun ScanCaptureScreen(
                     .border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
             )
             Text(
-                "将文档放入框内，四角尽量对齐 · 拍完可手动微调",
+                when {
+                    !autoCapture -> "将文档放入框内，四角尽量对齐 · 手动按快门拍摄"
+                    existingCount > 0 -> "已自动拍摄 $existingCount 页 · 翻到下一页，对准后会自动继续"
+                    else -> if (documentCoverage >= 0.20f) "已识别文档，保持稳定将自动拍摄…" else "自动识别中 · 将文档对准取景框会自动拍摄"
+                },
                 color = Color.White,
                 fontSize = 11.sp,
                 modifier = Modifier
@@ -473,6 +579,28 @@ private fun ScanCaptureScreen(
             }
         }
 
+        if (hasPermission) {
+            Row(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 58.dp)
+                    .clip(CircleShape)
+                    .background(if (autoCapture) MTheme.accent.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.55f))
+                    .clickable(enabled = !capturing) {
+                        autoCapture = !autoCapture
+                        autoArmed = true
+                        stableSince = 0L
+                        documentPresent = false
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                Text(if (autoCapture) "自动连拍：开" else "自动连拍：关", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+
         // 底部操作栏
         if (hasPermission) {
             Row(
@@ -506,38 +634,7 @@ private fun ScanCaptureScreen(
                         .clip(CircleShape)
                         .background(if (capturing) Color.White.copy(alpha = 0.6f) else Color.White)
                         .clickable(enabled = !capturing && imageCapture != null) {
-                            val capture = imageCapture
-                            if (capture == null) {
-                                errorText = "相机尚未就绪"
-                            } else {
-                                capturing = true
-                                val executor = ContextCompat.getMainExecutor(context)
-                                capture.takePicture(executor, object : ImageCapture.OnImageCapturedCallback() {
-                                    override fun onCaptureSuccess(image: ImageProxy) {
-                                        val rotation = image.imageInfo.rotationDegrees
-                                        val decoded = runCatching { image.toBitmap() }.getOrNull()
-                                        image.close()
-                                        if (decoded == null) {
-                                            capturing = false
-                                            errorText = "拍照失败，请重试"
-                                            return
-                                        }
-                                        scope.launch {
-                                            val processed = withContext(Dispatchers.Default) {
-                                                val rotated = ScanProcessor.rotateBitmap(decoded, rotation.toFloat())
-                                                ScanProcessor.downscale(rotated, 2400)
-                                            }
-                                            capturing = false
-                                            onCaptured(processed)
-                                        }
-                                    }
-
-                                    override fun onError(exception: ImageCaptureException) {
-                                        capturing = false
-                                        errorText = "拍照失败：${exception.message.orEmpty()}"
-                                    }
-                                })
-                            }
+                            takePhoto(false)
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -560,6 +657,10 @@ private fun ScanCaptureScreen(
                     }
                 }
             }
+        }
+
+        if (autoFlash) {
+            Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.20f)))
         }
 
         if (capturing) {
@@ -594,11 +695,15 @@ private fun CameraPreview(
     lifecycleOwner: androidx.lifecycle.LifecycleOwner,
     onImageCaptureReady: (ImageCapture?) -> Unit,
     onFlashAvailable: (Boolean) -> Unit,
+    onFrameCoverage: (Float) -> Unit,
 ) {
     val context = LocalContext.current
     val previewView = remember {
         PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
     }
+    val coverageCallback by rememberUpdatedState(onFrameCoverage)
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val lastAnalysis = remember { longArrayOf(0L) }
     DisposableEffect(lifecycleOwner) {
         val future = ProcessCameraProvider.getInstance(context)
         val executor = ContextCompat.getMainExecutor(context)
@@ -609,12 +714,26 @@ private fun CameraPreview(
                 val capture = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                     .build()
+                val analysis = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setTargetResolution(android.util.Size(960, 720))
+                    .build()
+                analysis.setAnalyzer(analysisExecutor) { image ->
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastAnalysis[0] >= 260L) {
+                        lastAnalysis[0] = now
+                        val coverage = ScanProcessor.detectDocumentCoverage(image)
+                        executor.execute { coverageCallback(coverage) }
+                    }
+                    image.close()
+                }
                 provider.unbindAll()
                 val camera = provider.bindToLifecycle(
                     lifecycleOwner,
                     androidx.camera.core.CameraSelector.DEFAULT_BACK_CAMERA,
                     preview,
-                    capture
+                    capture,
+                    analysis
                 )
                 onImageCaptureReady(capture)
                 onFlashAvailable(camera.cameraInfo.hasFlashUnit())
@@ -626,6 +745,7 @@ private fun CameraPreview(
         onDispose {
             onImageCaptureReady(null)
             runCatching { future.get().unbindAll() }
+            runCatching { analysisExecutor.shutdown() }
         }
     }
     androidx.compose.ui.viewinterop.AndroidView(

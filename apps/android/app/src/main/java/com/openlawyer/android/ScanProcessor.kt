@@ -15,6 +15,7 @@ import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Build
 import androidx.exifinterface.media.ExifInterface
+import androidx.camera.core.ImageProxy
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
@@ -22,6 +23,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import org.opencv.android.OpenCVLoader
 import org.opencv.android.Utils
 import org.opencv.core.Core
+import org.opencv.core.CvType
 import org.opencv.core.Mat
 import org.opencv.core.MatOfPoint
 import org.opencv.core.MatOfPoint2f
@@ -164,6 +166,67 @@ object ScanProcessor {
             val mapped = found.map { Point(it.x / scale, it.y / scale) }
             orderCorners(mapped)
         }.getOrNull()
+    }
+
+    /// 实时分析相机预览帧：检测文档四边形并返回其在画面中的覆盖比例（0f 表示未检测到）。
+    /// 供「自动连拍」判断文档已对准且稳定；只做轻量边缘检测，不阻塞预览。
+    fun detectDocumentCoverage(image: ImageProxy): Float {
+        if (!opencvReady) return 0f
+        return runCatching {
+            val plane = image.planes[0]
+            val width = image.width
+            val height = image.height
+            if (width < 2 || height < 2) return 0f
+            val buffer = plane.buffer
+            val rowStride = plane.rowStride
+            val pixelStride = plane.pixelStride
+            val limit = buffer.limit()
+            if (rowStride <= 0 || pixelStride <= 0) return 0f
+            val bytes = ByteArray(width * height)
+            var out = 0
+            for (row in 0 until height) {
+                var idx = row * rowStride
+                for (col in 0 until width) {
+                    bytes[out++] = if (idx < limit) buffer.get(idx) else 0
+                    idx += pixelStride
+                }
+            }
+            val src = Mat(height, width, CvType.CV_8UC1)
+            src.put(0, 0, bytes)
+            val maxDim = 640.0
+            val scale = min(1.0, maxDim / max(width, height))
+            val small = Mat()
+            if (scale < 1.0) {
+                Imgproc.resize(src, small, Size(width * scale, height * scale), 0.0, 0.0, Imgproc.INTER_AREA)
+            } else {
+                src.copyTo(small)
+            }
+            val blurred = Mat()
+            Imgproc.GaussianBlur(small, blurred, Size(5.0, 5.0), 0.0)
+            val edges = Mat()
+            Imgproc.Canny(blurred, edges, 50.0, 150.0)
+            val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0))
+            Imgproc.dilate(edges, edges, kernel)
+            val contours = ArrayList<MatOfPoint>()
+            Imgproc.findContours(edges, contours, Mat(), Imgproc.RETR_LIST, Imgproc.CHAIN_APPROX_SIMPLE)
+            val imageArea = small.cols().toDouble() * small.rows()
+            var bestArea = 0.0
+            for (contour in contours) {
+                val area = Imgproc.contourArea(contour)
+                if (area < imageArea * 0.16) continue
+                val curve = MatOfPoint2f(*contour.toArray())
+                val approx = MatOfPoint2f()
+                Imgproc.approxPolyDP(curve, approx, 0.02 * Imgproc.arcLength(curve, true), true)
+                val pts = approx.toArray()
+                if (pts.size == 4 && Imgproc.isContourConvex(MatOfPoint(*pts))) {
+                    bestArea = max(bestArea, area)
+                }
+            }
+            runCatching {
+                src.release(); small.release(); blurred.release(); edges.release(); kernel.release()
+            }
+            if (bestArea <= 0.0) 0f else (bestArea / imageArea).toFloat()
+        }.getOrDefault(0f)
     }
 
     /// 四点透视矫正；OpenCV 不可用时回退到 Android 原生 Matrix.setPolyToPoly

@@ -211,13 +211,104 @@ public enum VizCaseDataParser {
             }
             text = inside
         }
-        guard let first = text.firstIndex(of: "{"), let last = text.lastIndex(of: "}"), first <= last else { return nil }
+        guard let first = text.firstIndex(of: "{") else { return nil }
+        // 提取第一个完整的 JSON 对象（按字符串/转义/括号深度配对），避免末尾说明文字干扰
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var index = first
+        while index < text.endIndex {
+            let ch = text[index]
+            if inString {
+                if escaped { escaped = false }
+                else if ch == "\\" { escaped = true }
+                else if ch == "\"" { inString = false }
+            } else {
+                if ch == "\"" { inString = true }
+                else if ch == "{" { depth += 1 }
+                else if ch == "}" {
+                    depth -= 1
+                    if depth == 0 { return String(text[first...index]) }
+                }
+            }
+            index = text.index(after: index)
+        }
+        // 括号未闭合时退回最后 } 截取，交给修复/重试逻辑
+        guard let last = text.lastIndex(of: "}"), first <= last else { return nil }
         return String(text[first...last])
+    }
+
+    /// 修复模型 JSON 中常见的小问题：字符串内裸换行、未转义的英文引号、尾随逗号。
+    public static func repair(_ json: String) -> String {
+        var output = ""
+        var inString = false
+        var escaped = false
+        let chars = Array(json)
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if inString {
+                if escaped {
+                    output.append(ch)
+                    escaped = false
+                    i += 1
+                    continue
+                }
+                if ch == "\\" {
+                    output.append(ch)
+                    escaped = true
+                    i += 1
+                    continue
+                }
+                if ch == "\n" || ch == "\r" || ch == "\t" {
+                    output.append(" ")
+                    i += 1
+                    continue
+                }
+                if ch == "\"" {
+                    // 判断该引号是字符串结束还是正文里的未转义引号：向后看下一个有效字符
+                    var j = i + 1
+                    while j < chars.count && (chars[j] == " " || chars[j] == "\n" || chars[j] == "\r" || chars[j] == "\t") { j += 1 }
+                    let next: Character? = j < chars.count ? chars[j] : nil
+                    if let next, next == "," || next == "}" || next == "]" || next == ":" || next == " " || next == "\n" || next == "\r" || next == "\t" {
+                        output.append(ch)
+                        inString = false
+                    } else {
+                        output.append("\\\"")
+                    }
+                    i += 1
+                    continue
+                }
+                output.append(ch)
+                i += 1
+            } else {
+                if ch == "\"" {
+                    inString = true
+                    output.append(ch)
+                } else {
+                    output.append(ch)
+                }
+                i += 1
+            }
+        }
+        // 去除 } / ] 前的尾随逗号
+        var cleaned = output
+        if let regex = try? NSRegularExpression(pattern: #",\s*([}\]])"#, options: []) {
+            let ns = cleaned as NSString
+            cleaned = regex.stringByReplacingMatches(in: cleaned, range: NSRange(location: 0, length: ns.length), withTemplate: "$1")
+        }
+        return cleaned
     }
 
     public static func parse(_ raw: String) -> VizCaseData? {
         guard let json = extractJSON(from: raw), let data = json.data(using: .utf8) else { return nil }
-        guard var result = try? JSONDecoder().decode(VizCaseData.self, from: data) else { return nil }
+        if var result = try? JSONDecoder().decode(VizCaseData.self, from: data) {
+            result.normalizeIDs()
+            return result
+        }
+        let repaired = repair(json)
+        guard let repairedData = repaired.data(using: .utf8) else { return nil }
+        guard var result = try? JSONDecoder().decode(VizCaseData.self, from: repairedData) else { return nil }
         result.normalizeIDs()
         return result
     }
@@ -249,6 +340,7 @@ public enum NativeVisualizationPrompt {
         4. 日期尽量统一为 YYYY-MM-DD，原文只有年月日或表述不清时保留原文写法。
         5. 没有数据的数组输出 []，不要省略字段；数字字段必须是数字。
         6. 这份底稿会直接渲染给律师和法院使用，必须克制、准确、不写情绪化或代理立场评价。
+        7. 必须输出完整闭合的合法 JSON：字符串内不要出现未转义的英文双引号（需要引用时用中文引号“”或「」），不要输出尾随逗号或注释；内容较长也要保证所有方括号/花括号成对闭合。
         """
     }
 
