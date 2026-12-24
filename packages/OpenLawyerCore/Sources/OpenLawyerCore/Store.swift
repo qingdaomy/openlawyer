@@ -237,6 +237,7 @@ public final class Store {
             "ALTER TABLE messages ADD COLUMN task_id TEXT",
             "ALTER TABLE messages ADD COLUMN quick_replies TEXT",
             "ALTER TABLE messages ADD COLUMN case_items TEXT",
+            "ALTER TABLE messages ADD COLUMN context_text TEXT",
             "ALTER TABLE contacts ADD COLUMN stage TEXT NOT NULL DEFAULT '潜在客户'",
             "ALTER TABLE contacts ADD COLUMN followup_cycle_days INTEGER NOT NULL DEFAULT 30",
             "ALTER TABLE contacts ADD COLUMN last_contact_at REAL",
@@ -785,9 +786,9 @@ public final class Store {
         // 取最新 limit 条，再按时间升序返回；旧实现 LIMIT 从头截断，
         // 会话超过 200 条后会让新消息从界面、Hub 同步和任务回复中消失。
         let rows = try db.query("""
-        SELECT id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies, case_items
+        SELECT id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies, case_items, context_text
         FROM (
-            SELECT id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies, case_items,
+            SELECT id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies, case_items, context_text,
                    rowid AS rid
             FROM messages
             ORDER BY created_at DESC, rowid DESC
@@ -814,6 +815,7 @@ public final class Store {
                 role: row.string(1),
                 assistantId: row.optionalString(2),
                 text: row.string(3),
+                contextText: row.optionalString(11),
                 createdAt: row.date(4),
                 mediaPath: row.optionalString(5),
                 mediaKind: row.optionalString(6),
@@ -842,12 +844,12 @@ public final class Store {
             caseJSON = nil
         }
         try db.run("""
-        INSERT INTO messages (id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies, case_items)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO messages (id, role, assistant_id, text, created_at, media_path, media_kind, thread_id, task_id, quick_replies, case_items, context_text)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, [
             message.id, message.role, message.assistantId, message.text,
             message.createdAt, message.mediaPath, message.mediaKind, message.threadId,
-            message.taskId, quickJSON, caseJSON
+            message.taskId, quickJSON, caseJSON, message.contextText
         ])
     }
 

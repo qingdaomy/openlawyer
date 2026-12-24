@@ -1113,9 +1113,9 @@ struct ChatView: View {
         if let skill, let kind = skill.skillKind, let id = skill.skillId, let name = skill.skillName {
             // 专家/技能调用走结构化协议，气泡中展示友好的自然语言。
             let encoded = LegalSkillCodec.encode(kind: kind, id: id, name: name, task: outgoing)
-            app.send(encoded, imageData: image, visibleText: visible)
+            app.send(encoded, imageData: image, visibleText: visible, intentText: text)
         } else {
-            app.send(outgoing, imageData: image, visibleText: visible)
+            app.send(outgoing, imageData: image, visibleText: visible, intentText: text)
         }
     }
 

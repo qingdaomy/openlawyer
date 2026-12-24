@@ -1668,8 +1668,12 @@ final class AppState: ObservableObject {
         }
     }
 
-    func send(_ text: String, imageData: Data? = nil, taskId explicitTaskId: String? = nil, visibleText: String? = nil) {
-        send(text, imageData: imageData, thread: chatThread, echoUserMessage: true, taskId: explicitTaskId, visibleText: visibleText)
+    func send(_ text: String,
+              imageData: Data? = nil,
+              taskId explicitTaskId: String? = nil,
+              visibleText: String? = nil,
+              intentText: String? = nil) {
+        send(text, imageData: imageData, thread: chatThread, echoUserMessage: true, taskId: explicitTaskId, visibleText: visibleText, intentText: intentText)
     }
 
     func send(_ text: String,
@@ -1677,11 +1681,25 @@ final class AppState: ObservableObject {
               thread overrideThread: String,
               echoUserMessage: Bool,
               taskId explicitTaskId: String? = nil,
-              visibleText: String? = nil) {
+              visibleText: String? = nil,
+              intentText: String? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || imageData != nil else { return }
 
-        if handleCaseAnalysisQuickReply(trimmed, thread: overrideThread) {
+        // 上传文档时 trimmed 是包含整份 Excel/文档的模型上下文；
+        // 意图识别只能看律师自己输入的要求，避免文档内容里的“出片/确认文案/封面”等字眼误触发本地流程。
+        let intent: String = {
+            if let intentText {
+                return intentText.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let visibleText, visibleText.contains("📎 上传文档："),
+               let range = visibleText.range(of: "律师要求：") {
+                return String(visibleText[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return trimmed
+        }()
+
+        if handleCaseAnalysisQuickReply(intent, thread: overrideThread) {
             return
         }
 
@@ -1739,6 +1757,7 @@ final class AppState: ObservableObject {
             id: userMessageId,
             role: "user",
             text: display,
+            contextText: (display != prompt && display.hasPrefix("📎 上传文档：")) ? prompt : nil,
             threadId: thread,
             taskId: taskId
         )
@@ -1755,15 +1774,15 @@ final class AppState: ObservableObject {
             return
         }
 
-        if handleAPIConfigurationMessage(trimmed, thread: thread, taskId: taskId) {
+        if handleAPIConfigurationMessage(intent, thread: thread, taskId: taskId) {
             return
         }
 
-        if handleBrandingResponse(trimmed, thread: thread, taskId: taskId) {
+        if handleBrandingResponse(intent, thread: thread, taskId: taskId) {
             return
         }
 
-        if handleContentDecision(trimmed, thread: thread, taskId: taskId) {
+        if handleContentDecision(intent, thread: thread, taskId: taskId) {
             return
         }
 
@@ -1772,24 +1791,24 @@ final class AppState: ObservableObject {
             return
         }
 
-        if handleArtifactIntent(trimmed, thread: thread, taskId: taskId) {
+        if handleArtifactIntent(intent, thread: thread, taskId: taskId) {
             return
         }
 
-        if handleMediaIntent(trimmed, imageData: imageData, thread: thread, taskId: taskId) {
+        if handleMediaIntent(intent, imageData: imageData, thread: thread, taskId: taskId) {
             return
         }
 
-        if handleProductionIntent(trimmed, thread: thread, taskId: taskId) {
+        if handleProductionIntent(intent, thread: thread, taskId: taskId) {
             return
         }
 
-        if handleCaseSearchIntent(trimmed, thread: thread, taskId: taskId) {
+        if handleCaseSearchIntent(intent, thread: thread, taskId: taskId) {
             return
         }
 
         if let outcome = WorkbenchActions.handle(
-            text: trimmed,
+            text: intent,
             store: store,
             defaultContactId: thread == "client" ? selectedContactID : nil
         ) {

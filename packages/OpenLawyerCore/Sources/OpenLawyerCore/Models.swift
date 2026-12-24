@@ -423,6 +423,9 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     public var role: String
     public var assistantId: String?
     public var text: String
+    /// 仅用于模型上下文的完整内容（例如上传文档的完整文本）；为空时使用 text。
+    /// UI 和任务标题只展示 text 的简洁摘要，避免把整份 Excel/文档塞进聊天气泡。
+    public var contextText: String?
     public var createdAt: Date
     public var mediaPath: String?
     public var mediaKind: String?
@@ -439,6 +442,7 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         role: String,
         assistantId: String? = nil,
         text: String,
+        contextText: String? = nil,
         createdAt: Date = Date(),
         mediaPath: String? = nil,
         mediaKind: String? = nil,
@@ -451,6 +455,7 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         self.role = role
         self.assistantId = assistantId
         self.text = text
+        self.contextText = contextText
         self.createdAt = createdAt
         self.mediaPath = mediaPath
         self.mediaKind = mediaKind

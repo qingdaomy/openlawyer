@@ -169,6 +169,25 @@ final class ChatTaskResolverTests: XCTestCase {
         XCTAssertFalse(history.contains { $0.id == "a2" })
     }
 
+    func testStorePersistsAttachmentContextSeparatelyFromVisibleText() throws {
+        let store = try Store.inMemory()
+        let full = "请阅读以下律师上传的文档内容，并据此完成律师要求。\n\n【律师上传文档：文案总表.xlsx】\n第一条示例文案\n\n律师要求：学习风格后写一条短视频文案"
+        let message = ChatMessage(
+            id: "u-attach",
+            role: "user",
+            text: "📎 上传文档：文案总表.xlsx\n律师要求：学习风格后写一条短视频文案",
+            contextText: full,
+            threadId: "content",
+            taskId: "u-attach"
+        )
+        try store.appendMessage(message)
+        let stored = try XCTUnwrap(try store.messages().first { $0.id == "u-attach" })
+        XCTAssertEqual(stored.text, message.text)
+        XCTAssertEqual(stored.contextText, full)
+        let history = ChatTaskResolver.history(for: "u-attach", in: [stored, ChatMessage(id: "u-next", role: "user", text: "再改一版", threadId: "content", taskId: "u-attach")], excludingMessageId: "u-next")
+        XCTAssertEqual(history.first?.contextText, full, "后续追问的历史上下文应保留上传文档完整内容")
+    }
+
     func testStorePersistsTaskBindingAndQuickReplies() throws {
         let store = try Store.inMemory()
         let message = assistant(

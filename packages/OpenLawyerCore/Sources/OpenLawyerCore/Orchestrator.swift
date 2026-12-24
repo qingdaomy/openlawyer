@@ -375,7 +375,8 @@ public final class Orchestrator {
         let system = systemPrompt(for: assistant, snapshot: snapshot) + skillBlock
         let historyText = history.suffix(10).map { message in
             let prefix = message.role == "user" ? "律师" : "助理"
-            return "\(prefix): \(String(message.text.prefix(700)))"
+            let content = message.role == "user" ? (message.contextText ?? message.text) : message.text
+            return "\(prefix): \(String(content.prefix(700)))"
         }.joined(separator: "\n")
         let caseText: String = {
             guard !caseItems.isEmpty else { return "（无真实检索到并需要沿用的裁判文书）" }
@@ -531,9 +532,17 @@ public final class Orchestrator {
             }
         }
 
-        let context = history.suffix(12).map {
-            "\($0.role == "user" ? "律师" : "助理"): \($0.text)"
-        }.joined(separator: "\n")
+        // 从最近消息往前拼历史上下文，单条上传文档保留完整内容（上限 110k 字符），
+        // 确保律师上传 Excel/文档后继续追问时，小媒仍能读到原始材料与要求。
+        var remaining = 110_000
+        var contextLines: [String] = []
+        for message in history.suffix(12).reversed() where remaining > 0 {
+            let raw = message.role == "user" ? (message.contextText ?? message.text) : message.text
+            let clipped = raw.count > remaining ? String(raw.prefix(remaining)) + "…" : raw
+            remaining -= min(raw.count, remaining)
+            contextLines.append("\(message.role == "user" ? "律师" : "助理"): \(clipped)")
+        }
+        let context = contextLines.reversed().joined(separator: "\n")
 
         let webContext = await webSearchContext(for: text)
         let snapshot = workspaceSnapshot(settings: settings)
