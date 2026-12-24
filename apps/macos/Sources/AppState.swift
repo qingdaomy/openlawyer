@@ -907,7 +907,15 @@ final class AppState: ObservableObject {
         deliverables = (try? store.deliverables()) ?? deliverables
         reloadSocialMetrics()
         runs = (try? store.runs()) ?? []
-        let loadedMessages = (try? store.messages()) ?? []
+        var loadedMessages = (try? store.messages()) ?? []
+        // 兼容旧版本：早期上传 Excel/文档时把整份文档写进了用户消息，重新进入对话会卡死。
+        // 这里一次性迁移成简洁摘要并写回数据库，后续渲染和任务列表都不再处理超大文本。
+        for index in loadedMessages.indices where loadedMessages[index].role == "user" {
+            if let compact = Self.compactedAttachmentText(loadedMessages[index].text) {
+                loadedMessages[index].text = compact
+                try? store.updateMessageText(id: loadedMessages[index].id, text: compact)
+            }
+        }
         if didLoadMessages {
             for message in loadedMessages
             where !knownMessageIDs.contains(message.id) && message.role == "assistant" {
@@ -1259,6 +1267,48 @@ final class AppState: ObservableObject {
             chatTaskSelection[threadId] = ""
         }
         showToast("任务已删除")
+    }
+
+    nonisolated static func compactedAttachmentText(_ text: String) -> String? {
+        guard text.count > 3000,
+              text.contains("【律师上传文档：") || text.contains("【律师上传文档】") || text.contains("请阅读以下律师上传的文档内容") else {
+            return nil
+        }
+        var names: [String] = []
+        if let regex = try? NSRegularExpression(pattern: #"【律师上传文档：([^】\n]+)】"#) {
+            let ns = text as NSString
+            for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                let name = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty, !names.contains(name) { names.append(name) }
+            }
+        }
+        var requirement = ""
+        if let range = text.range(of: "律师要求：", options: .backwards) {
+            requirement = String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if requirement.isEmpty { requirement = "按当前风格整理文案" }
+        if requirement.count > 600 { requirement = String(requirement.prefix(600)) + "…" }
+        let nameText = names.isEmpty ? "文档" : names.joined(separator: "、")
+        return "📎 上传文档：\(nameText)\n律师要求：\(requirement)"
+    }
+
+    func deleteChatMessage(id: String) {
+        guard let target = messages.first(where: { $0.id == id }) else { return }
+        do {
+            try store.deleteMessages(ids: [id])
+        } catch {
+            showToast("删除失败：\(error.localizedDescription)")
+            return
+        }
+        try? store.deleteThoughtMap(messageId: id)
+        try? store.deleteThoughtMapVersions(messageId: id)
+        messages.removeAll { $0.id == id }
+        let threadAll = allThreadMessages(target.threadId)
+        if chatTaskSelection[target.threadId] == target.taskId,
+           ChatTaskResolver.task(taskId: target.taskId ?? "", in: threadAll) == nil {
+            chatTaskSelection[target.threadId] = ""
+        }
+        showToast("已删除消息")
     }
 
     func restoreChatTask(threadId: String, taskId: String) {
@@ -3345,13 +3395,44 @@ final class AppState: ObservableObject {
         let areas = PracticeAreaStore.load().sorted().prefix(3).joined(separator: " · ")
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            DispatchQueue.main.async {
+                self.production?.stage = "准备配音与渲染环境（首次会自动安装依赖）"
+                self.production?.progress = 0.2
+            }
+            // 使用默认神经网络音色时先确保 edge-tts 可用；失败则由 make_video.py 用经过校验的系统中文语音兜底。
+            if options.voice.hasPrefix("edge:") {
+                _ = Toolbox.ensureTTSRuntime()
+            }
+            let runtime: VideoRuntime
+            switch Toolbox.ensureVideoRuntime() {
+            case .success(let value):
+                runtime = value
+            case .failure(let error):
+                let detail = error.localizedDescription
+                DispatchQueue.main.async {
+                    self.production = nil
+                    self.updateContentTask("成片生成失败")
+                    self.finishWorkflow(id: "production", result: "生成失败", announce: false)
+                    self.appendAssistantMessage(ChatMessage(
+                        role: "assistant",
+                        assistantId: "content",
+                        text: "成片生成失败：\(detail)",
+                        threadId: replyThread,
+                        taskId: taskId,
+                        quickReplies: ["重试制作", "先不做"]
+                    ))
+                    self.showToast("成片生成失败：\(detail.prefix(50))")
+                }
+                return
+            }
+            DispatchQueue.main.async {
+                self.production?.stage = "按律师要求合成画面与配音"
+                self.production?.progress = 0.35
+            }
             let videoScript = Toolbox.path("video/make_video.py")
                 ?? FileManager.default.homeDirectoryForCurrentUser
-                    .appendingPathComponent("Library/Application Support/OpenLawyer/tools/make_video.py").path
+                    .appendingPathComponent("Library/Application Support/OpenLawyer/tools/video/make_video.py").path
             var arguments = [
-                videoScript,
                 "--title", title,
                 "--script", script,
                 "--out", out.path,
@@ -3369,18 +3450,21 @@ final class AppState: ObservableObject {
             ]
             if options.skipTitle { arguments.append("--skip-title") }
             if options.skipOutro { arguments.append("--skip-outro") }
-            process.arguments = arguments
-            process.standardOutput = Pipe()
-            process.standardError = Pipe()
-
-            var ok = false
-            do {
-                try process.run()
-                process.waitUntilExit()
-                ok = process.terminationStatus == 0 && FileManager.default.fileExists(atPath: out.path)
-            } catch {
-                ok = false
-            }
+            let result = Toolbox.runVideoScript(
+                python: runtime.python,
+                script: videoScript,
+                arguments: arguments,
+                environment: runtime.environment,
+                timeout: 1800
+            )
+            let ok = result.status == 0 && FileManager.default.fileExists(atPath: out.path)
+            let detail = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            let shortDetail: String = {
+                guard !detail.isEmpty else { return "退出码 \(result.status)" }
+                let tail = String(detail.suffix(400))
+                let lines = tail.split(separator: "\n").suffix(4).joined(separator: "\n")
+                return lines.count > 400 ? String(lines.suffix(400)) : lines
+            }()
 
             DispatchQueue.main.async {
                 self.production = nil
@@ -3414,12 +3498,12 @@ final class AppState: ObservableObject {
                     self.appendAssistantMessage(ChatMessage(
                         role: "assistant",
                         assistantId: "content",
-                        text: "成片生成失败，请重试或检查配音与渲染环境。",
+                        text: "成片生成失败，请重试或检查配音与渲染环境。\n\n错误信息：\(shortDetail)",
                         threadId: replyThread,
                         taskId: taskId,
                         quickReplies: ["重试制作", "先不做"]
                     ))
-                    self.showToast("成片生成失败")
+                    self.showToast("成片生成失败：\(shortDetail.prefix(60))")
                 }
             }
         }

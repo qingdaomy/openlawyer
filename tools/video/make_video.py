@@ -28,7 +28,7 @@ except Exception:  # noqa: BLE001
     HAS_PIL = False
     np = None
 
-VOICE = "Tingting (中文（中国大陆）)"
+VOICE = "com.apple.voice.compact.zh-CN.Tingting"
 W, H = 1080, 1920
 FPS = 30
 FADE = 0.35
@@ -1006,6 +1006,90 @@ def load_comfy():
     return None
 
 
+_SYSTEM_VOICE_CACHE = {}
+
+
+def _system_voice_candidates(preferred=""):
+    candidates = []
+    base = ""
+    if preferred and not preferred.startswith("edge:"):
+        base = preferred.split(" (")[0].strip()
+        if preferred.startswith("com.apple."):
+            candidates.append(preferred)
+    mapping = {
+        "Tingting": [
+            "com.apple.voice.compact.zh-CN.Tingting",
+            "Tingting (Chinese (China mainland))",
+        ],
+        "Meijia": [
+            "com.apple.voice.compact.zh-TW.Meijia",
+            "Meijia (Chinese (Taiwan))",
+        ],
+        "Sinji": [
+            "com.apple.voice.compact.zh-HK.Sinji",
+            "Sinji (Chinese (Hong Kong))",
+        ],
+        "Flo": [
+            "com.apple.eloquence.zh-CN.Flo",
+            "Flo (Chinese (China mainland))",
+        ],
+        "Eddy": [
+            "com.apple.eloquence.zh-CN.Eddy",
+            "Eddy (Chinese (China mainland))",
+        ],
+    }
+    if base:
+        candidates.extend(mapping.get(base, []))
+        candidates.extend([base, f"{base} (Chinese (China mainland))"])
+    candidates.extend([
+        "com.apple.voice.compact.zh-CN.Tingting",
+        "com.apple.voice.compact.zh-TW.Meijia",
+        "com.apple.voice.compact.zh-HK.Sinji",
+        "com.apple.eloquence.zh-CN.Eddy",
+        "com.apple.eloquence.zh-CN.Flo",
+        "Tingting (Chinese (China mainland))",
+        "Meijia (Chinese (Taiwan))",
+        "Eddy (Chinese (China mainland))",
+    ])
+    seen = set()
+    return [c for c in candidates if c and not (c in seen or seen.add(c))]
+
+
+def resolve_system_voice(preferred=""):
+    """Pick a macOS system voice that actually renders audio.
+
+    Localized display names (e.g. "Eddy (中文（中国大陆）)") can make `say`
+    exit 0 while writing only ~10KB of silence, so we verify a probe file size.
+    """
+    cache_key = (preferred or "").split(" (")[0]
+    if cache_key in _SYSTEM_VOICE_CACHE:
+        return _SYSTEM_VOICE_CACHE[cache_key]
+    probe = os.path.join(tempfile.gettempdir(), f"openlawyer-voice-probe-{os.getpid()}.aiff")
+    chosen = None
+    for candidate in _system_voice_candidates(preferred):
+        ok = False
+        try:
+            subprocess.run(
+                ["say", "-v", candidate, "-r", "130", "-o", probe, "这是配音测试。"],
+                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            ok = os.path.isfile(probe) and os.path.getsize(probe) > 30000
+        except Exception:  # noqa: BLE001
+            ok = False
+        finally:
+            try:
+                os.remove(probe)
+            except OSError:
+                pass
+        if ok:
+            chosen = candidate
+            break
+    if not chosen:
+        chosen = "com.apple.voice.compact.zh-CN.Tingting"
+    _SYSTEM_VOICE_CACHE[cache_key] = chosen
+    return chosen
+
+
 def tts(text, path, rate=55, voice=VOICE):
     aiff = path + ".aiff"
     wav = path + ".wav"
@@ -1018,14 +1102,25 @@ def tts(text, path, rate=55, voice=VOICE):
             try:
                 run([venv, "--voice", voice[5:], f"--rate={rate_arg}",
                      "--text", text, "--write-media", mp3])
+                if not (os.path.isfile(mp3) and os.path.getsize(mp3) > 1000):
+                    raise RuntimeError("edge-tts produced empty audio")
                 run(["ffmpeg", "-y", "-v", "error", "-i", mp3,
                      "-ar", "22050", "-ac", "1", wav])
                 with wave.open(wav) as f:
-                    return wav, f.getnframes() / f.getframerate()
+                    duration = f.getnframes() / f.getframerate()
+                if duration > 0.1:
+                    return wav, duration
             except Exception:  # noqa: BLE001
                 pass
-        voice = VOICE
+        voice = resolve_system_voice()
+    else:
+        voice = resolve_system_voice(voice)
     run(["say", "-v", voice, "-r", str(rate), "-o", aiff, text])
+    if not os.path.isfile(aiff) or os.path.getsize(aiff) < 1200:
+        fallback = resolve_system_voice()
+        if fallback != voice:
+            voice = fallback
+            run(["say", "-v", voice, "-r", str(rate), "-o", aiff, text])
     run(["ffmpeg", "-y", "-v", "error", "-i", aiff, "-ar", "22050", "-ac", "1", wav])
     with wave.open(wav) as f:
         duration = f.getnframes() / f.getframerate()

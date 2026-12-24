@@ -1070,6 +1070,10 @@ public final class Store {
         try db.run("DELETE FROM messages WHERE id IN (\(placeholders))", ids)
     }
 
+    public func updateMessageText(id: String, text: String) throws {
+        try db.run("UPDATE messages SET text = ? WHERE id = ?", [text, id])
+    }
+
     public func deleteArchivedTask(threadId: String, taskId: String) throws {
         try db.run("DELETE FROM archived_tasks WHERE thread_id = ? AND task_id = ?", [threadId, taskId])
     }

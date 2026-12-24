@@ -15,6 +15,7 @@ struct ChatView: View {
     @State private var showTaskHistory = false
     @State private var showAssistantSettings = false
     @State private var taskDeleteTarget: ChatTaskSummary?
+    @State private var messageDeleteTarget: ChatMessage?
     @State private var articleSheet: CaseArticleSheetData?
     @State private var articleLoadingID: String?
     @State private var documentAttachments: [ChatAttachment] = []
@@ -92,6 +93,20 @@ struct ChatView: View {
             }
         } message: {
             Text("确认删除任务「\(taskDeleteTarget?.title ?? "")」？删除后无法恢复。")
+        }
+        .alert("删除消息", isPresented: Binding(
+            get: { messageDeleteTarget != nil },
+            set: { if !$0 { messageDeleteTarget = nil } }
+        )) {
+            Button("取消", role: .cancel) { messageDeleteTarget = nil }
+            Button("删除", role: .destructive) {
+                if let target = messageDeleteTarget {
+                    app.deleteChatMessage(id: target.id)
+                }
+                messageDeleteTarget = nil
+            }
+        } message: {
+            Text("确认删除这条消息？删除后无法恢复。")
         }
     }
 
@@ -268,7 +283,7 @@ struct ChatView: View {
         if message.role == "user" {
             HStack(spacing: 8) {
                 Spacer(minLength: 80)
-                Text(message.text)
+                Text(displayText(for: message))
                     .scaledFont(size: 12.5)
                     .foregroundStyle(Theme.text)
                     .lineSpacing(4)
@@ -286,7 +301,7 @@ struct ChatView: View {
                     .contextMenu {
                         Button {
                             NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(message.text, forType: .string)
+                            NSPasteboard.general.setString(displayText(for: message), forType: .string)
                             app.showToast("已复制")
                         } label: {
                             Label("复制", systemImage: "doc.on.doc")
@@ -301,6 +316,11 @@ struct ChatView: View {
                             taskDeleteTarget = taskSummary(containing: message)
                         } label: {
                             Label("删除此任务", systemImage: "trash")
+                        }
+                        Button(role: .destructive) {
+                            messageDeleteTarget = message
+                        } label: {
+                            Label("删除消息", systemImage: "trash")
                         }
                     }
                     .onLongPressGesture(minimumDuration: 0.65, maximumDistance: 8) {
@@ -390,6 +410,11 @@ struct ChatView: View {
                                 taskDeleteTarget = taskSummary(containing: message)
                             } label: {
                                 Label("删除此任务", systemImage: "trash")
+                            }
+                            Button(role: .destructive) {
+                                messageDeleteTarget = message
+                            } label: {
+                                Label("删除消息", systemImage: "trash")
                             }
                         }
                         .onLongPressGesture(minimumDuration: 0.65, maximumDistance: 8) {
@@ -725,6 +750,12 @@ struct ChatView: View {
             return
         }
         app.archiveChatTask(threadId: message.threadId, taskId: taskId)
+    }
+
+    private func displayText(for message: ChatMessage) -> String {
+        guard message.role == "user", message.text.count > 4000 else { return message.text }
+        if let compact = AppState.compactedAttachmentText(message.text) { return compact }
+        return String(message.text.prefix(3000)) + "\n…（内容过长，仅显示前部分）"
     }
 
     private func requestContext(for message: ChatMessage) -> String? {

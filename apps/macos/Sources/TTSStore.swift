@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Foundation
 import OpenLawyerCore
 
@@ -116,47 +117,59 @@ enum TTSVoiceStore {
 
     static func preview(voice: String, rate: Int, completion: @escaping (String, Bool) -> Void) {
         if voice.hasPrefix("edge:") {
-            if let edgePath = edgeTTSPath {
-                Task.detached(priority: .userInitiated) {
-                    let voiceID = String(voice.dropFirst(5))
-                    let output = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("openlawyer-preview-\(UUID().uuidString).mp3")
-                    let process = Process()
-                    process.executableURL = URL(fileURLWithPath: edgePath)
-                    process.arguments = [
-                        "--voice", voiceID,
-                        "--rate=\(edgeRate(rate))",
-                        "--text", "这是配音试听，律师可以选择更自然的声音。",
-                        "--write-media", output.path
-                    ]
-                    let pipe = Pipe()
-                    process.standardOutput = pipe
-                    process.standardError = pipe
-                    do {
-                        try process.run()
-                        process.waitUntilExit()
-                    } catch {
-                        completion("神经网络语音启动失败，已回退系统语音试听。", false)
-                        return
-                    }
-                    let size = (try? FileManager.default.attributesOfItem(atPath: output.path)[.size] as? NSNumber)?.intValue ?? 0
-                    if process.terminationStatus == 0, size > 0 {
-                        let ok = playAudioFile(output.path)
-                        try? FileManager.default.removeItem(at: output)
-                        if ok {
-                            completion("已用神经网络音色「\(label(for: voice))」试听。", true)
-                            return
-                        }
-                    }
-                    try? FileManager.default.removeItem(at: output)
-                    DispatchQueue.main.async {
-                        playSystemVoiceFallback(rate: rate, prefix: "神经网络语音生成失败，已回退系统语音试听：") { message, ok in
+            Task.detached(priority: .userInitiated) {
+                let edgePath: String
+                if let existing = edgeTTSPath {
+                    edgePath = existing
+                } else {
+                    // 首次点击试听自动安装神经网络语音；失败时用经过校验的系统中文语音回退。
+                    switch Toolbox.ensureTTSRuntime() {
+                    case .success(let installed):
+                        edgePath = installed
+                    case .failure(let error):
+                        let detail = error.localizedDescription
+                        let short = detail.count > 60 ? String(detail.prefix(60)) + "…" : detail
+                        playSystemVoice(nil, rate: rate, prefix: "神经网络语音未安装（\(short)），已回退系统语音试听：") { message, ok in
                             completion(message, ok)
                         }
+                        return
                     }
                 }
-            } else {
-                playSystemVoiceFallback(rate: rate, prefix: "尚未安装神经网络语音，已回退系统语音试听：") { message, ok in
+                let voiceID = String(voice.dropFirst(5))
+                let output = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("openlawyer-preview-\(UUID().uuidString).mp3")
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: edgePath)
+                process.arguments = [
+                    "--voice", voiceID,
+                    "--rate=\(edgeRate(rate))",
+                    "--text", "这是配音试听，律师可以选择更自然的声音。",
+                    "--write-media", output.path
+                ]
+                process.standardOutput = Pipe()
+                process.standardError = Pipe()
+                var generated = false
+                do {
+                    try process.run()
+                    process.waitUntilExit()
+                    let size = ((try? FileManager.default.attributesOfItem(atPath: output.path))?[.size] as? NSNumber)?.intValue ?? 0
+                    generated = process.terminationStatus == 0 && size > 1500
+                } catch {
+                    generated = false
+                }
+                if generated {
+                    let ok = playAudioFile(output.path)
+                    try? FileManager.default.removeItem(at: output)
+                    if ok {
+                        DispatchQueue.main.async {
+                            completion("已用神经网络音色「\(label(for: voice))」试听。", true)
+                        }
+                        return
+                    }
+                } else {
+                    try? FileManager.default.removeItem(at: output)
+                }
+                playSystemVoice(nil, rate: rate, prefix: "神经网络语音生成失败，已回退系统语音试听：") { message, ok in
                     completion(message, ok)
                 }
             }
@@ -167,51 +180,101 @@ enum TTSVoiceStore {
         }
     }
 
-    private static func playSystemVoiceFallback(rate: Int, prefix: String, completion: @escaping (String, Bool) -> Void) {
-        let chosen = resolveSystemVoice(nil) ?? "Tingting"
-        playSystemVoice(chosen, rate: rate, prefix: prefix) { message, ok in
-            completion(message, ok)
+    private static func systemVoiceCandidates(preferred: String?) -> [String] {
+        var candidates: [String] = []
+        let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("zh") }
+        if let preferred, !preferred.isEmpty {
+            let base = preferred.components(separatedBy: " (").first ?? preferred
+            if preferred.hasPrefix("com.apple.") { candidates.append(preferred) }
+            if base == "Tingting" { candidates.append("com.apple.voice.compact.zh-CN.Tingting") }
+            if base == "Meijia" { candidates.append("com.apple.voice.compact.zh-TW.Meijia") }
+            if base == "Flo" { candidates.append("com.apple.eloquence.zh-CN.Flo") }
+            let matching = voices.filter {
+                $0.name == preferred || $0.name == base || $0.name.hasPrefix(base + " (") || $0.identifier.hasSuffix("." + base)
+            }
+            candidates += matching.map(\.identifier)
         }
+        candidates += [
+            "com.apple.voice.compact.zh-CN.Tingting",
+            "com.apple.voice.compact.zh-TW.Meijia",
+            "com.apple.voice.compact.zh-HK.Sinji"
+        ]
+        let ordered = voices.sorted { lhs, rhs in
+            let lhsCN = lhs.language.hasPrefix("zh-CN") ? 0 : 1
+            let rhsCN = rhs.language.hasPrefix("zh-CN") ? 0 : 1
+            if lhsCN != rhsCN { return lhsCN < rhsCN }
+            return lhs.identifier < rhs.identifier
+        }
+        candidates += ordered.map(\.identifier)
+        candidates += [
+            "Tingting (Chinese (China mainland))",
+            "Meijia (Chinese (Taiwan))",
+            "Eddy (Chinese (China mainland))"
+        ]
+        var seen = Set<String>()
+        return candidates.filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
-    private static func playSystemVoice(_ voice: String, rate: Int, prefix: String, completion: @escaping (String, Bool) -> Void) {
-        let resolved = resolveSystemVoice(voice) ?? voice
+    private static func friendlyVoiceLabel(_ voice: String) -> String {
+        let lower = voice.lowercased()
+        if lower.contains("tingting") { return "Tingting · 系统女声" }
+        if lower.contains("meijia") { return "Meijia · 系统女声" }
+        if lower.contains("sinji") { return "Sinji · 系统粤语女声" }
+        if lower.contains("eddy") { return "Eddy · 系统语音" }
+        if lower.contains("flo") { return "Flo · 系统语音" }
+        let base = voice.components(separatedBy: " (").first ?? voice
+        let last = base.split(separator: ".").last.map(String.init) ?? base
+        return "\(last) · 系统语音"
+    }
+
+    private static func playSystemVoice(
+        _ preferred: String?,
+        rate: Int,
+        prefix: String,
+        completion: @escaping (String, Bool) -> Void
+    ) {
         Task.detached(priority: .userInitiated) {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-            process.arguments = ["-v", resolved, "-r", "\(rate)", "这是配音试听，律师可以选择更自然的声音。"]
-            process.standardOutput = Pipe()
-            process.standardError = Pipe()
-            var ok = false
-            do {
-                try process.run()
-                process.waitUntilExit()
-                ok = process.terminationStatus == 0
-            } catch {
-                ok = false
-            }
-            if !ok {
-                // 某些 macOS 上 voice 名称带本地化后缀，直接再以无 -v 方式尝试一次。
-                let fallback = Process()
-                fallback.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-                fallback.arguments = ["-r", "\(rate)", "这是配音试听，律师可以选择更自然的声音。"]
-                fallback.standardOutput = Pipe()
-                fallback.standardError = Pipe()
+            let candidates = systemVoiceCandidates(preferred: preferred)
+            let tmp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("openlawyer-say-\(UUID().uuidString).aiff")
+            var playedVoice: String?
+            for candidate in candidates {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+                process.arguments = ["-v", candidate, "-r", "\(rate)", "-o", tmp.path, "这是配音试听，律师可以选择更自然的声音。"]
+                process.standardOutput = Pipe()
+                process.standardError = Pipe()
+                var valid = false
                 do {
-                    try fallback.run()
-                    fallback.waitUntilExit()
-                    ok = fallback.terminationStatus == 0
+                    try process.run()
+                    process.waitUntilExit()
+                    let size = ((try? FileManager.default.attributesOfItem(atPath: tmp.path))?[.size] as? NSNumber)?.intValue ?? 0
+                    // 无效/本地化 voice 名称会让 say 以 0 退出但只生成约 10KB 静音；必须校验文件大小。
+                    valid = process.terminationStatus == 0 && size > 30_000
                 } catch {
-                    ok = false
+                    valid = false
                 }
-            }
-            DispatchQueue.main.async {
-                if ok {
-                    completion("\(prefix)\(resolved)", true)
+                if valid {
+                    let audioOK = playAudioFile(tmp.path)
+                    try? FileManager.default.removeItem(at: tmp)
+                    if audioOK {
+                        playedVoice = candidate
+                        break
+                    }
                 } else {
-                    completion("系统语音试听失败，请在「系统设置 → 辅助功能 → 朗读内容」中下载中文语音。", false)
+                    try? FileManager.default.removeItem(at: tmp)
                 }
             }
+            let message: String
+            let ok: Bool
+            if let playedVoice {
+                ok = true
+                message = "\(prefix)\(friendlyVoiceLabel(playedVoice))"
+            } else {
+                ok = false
+                message = "系统语音试听失败，请在「系统设置 → 辅助功能 → 朗读内容」中下载中文语音后重试。"
+            }
+            DispatchQueue.main.async { completion(message, ok) }
         }
     }
 
@@ -230,44 +293,6 @@ enum TTSVoiceStore {
         }
     }
 
-    /// 从 macOS 实际安装的语音里匹配最接近的选项，避免 voice 名称随系统语言变化导致 say 失败。
-    private static func resolveSystemVoice(_ preferred: String?) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        process.arguments = ["-v", "?"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = Pipe()
-        do {
-            try process.run()
-            process.waitUntilExit()
-        } catch {
-            return preferred
-        }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        let output = String(data: data, encoding: .utf8) ?? ""
-        let lines = output.split(separator: "\n").map(String.init)
-        struct VoiceLine { let name: String; let locale: String }
-        let voices: [VoiceLine] = lines.compactMap { line in
-            guard let range = line.range(of: #"\s+[a-z]{2}_[A-Z]{2}\b"#, options: .regularExpression) else { return nil }
-            let name = String(line[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
-            let locale = String(line[range]).trimmingCharacters(in: .whitespaces)
-            return VoiceLine(name: name, locale: locale)
-        }
-        if let preferred, !preferred.isEmpty {
-            let base = preferred.components(separatedBy: " (").first ?? preferred
-            if voices.contains(where: { $0.name == preferred || $0.name == base }) {
-                return preferred
-            }
-            if let match = voices.first(where: { $0.name.hasPrefix(base + " (") && $0.locale.hasPrefix("zh") }) {
-                return match.name
-            }
-        }
-        if let zhCN = voices.first(where: { $0.locale == "zh_CN" }) { return zhCN.name }
-        if let zh = voices.first(where: { $0.locale.hasPrefix("zh") }) { return zh.name }
-        return preferred
-    }
-
     /// 一键安装 edge-tts 到本机应用支持目录，供神经网络音色试听与成片配音使用。
     static func installEdgeTTS(completion: @escaping (String, Bool) -> Void) {
         if hasEdgeTTS {
@@ -275,60 +300,14 @@ enum TTSVoiceStore {
             return
         }
         Task.detached(priority: .userInitiated) {
-            let pythonCandidates = [
-                "/opt/homebrew/bin/python3",
-                "/usr/local/bin/python3",
-                "/usr/bin/python3"
-            ]
-            guard let python = pythonCandidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-                DispatchQueue.main.async {
-                    completion("未找到 python3，无法自动安装；可继续使用系统语音，或手动安装 edge-tts。", false)
-                }
-                return
-            }
-            let support = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support/OpenLawyer", isDirectory: true)
-            let venv = support.appendingPathComponent("tts-venv", isDirectory: true)
-            try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-
-            func run(_ executable: String, _ arguments: [String]) -> (Int32, String) {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: executable)
-                process.arguments = arguments
-                let pipe = Pipe()
-                process.standardOutput = pipe
-                process.standardError = pipe
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                } catch {
-                    return (-1, error.localizedDescription)
-                }
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                return (process.terminationStatus, String(data: data, encoding: .utf8) ?? "")
-            }
-
-            if !FileManager.default.isExecutableFile(atPath: venv.appendingPathComponent("bin/edge-tts").path) {
-                let (code, out) = run(python, ["-m", "venv", venv.path])
-                guard code == 0 else {
-                    DispatchQueue.main.async {
-                        completion("创建语音环境失败：\(out.trimmingCharacters(in: .whitespacesAndNewlines).suffix(160))", false)
-                    }
-                    return
-                }
-                let pip = venv.appendingPathComponent("bin/pip").path
-                let install = run(pip, ["install", "--disable-pip-version-check", "--quiet", "--upgrade", "edge-tts"])
-                guard install.0 == 0 else {
-                    DispatchQueue.main.async {
-                        completion("安装 edge-tts 失败（请检查网络）：\(install.1.trimmingCharacters(in: .whitespacesAndNewlines).suffix(160))", false)
-                    }
-                    return
-                }
-            }
-            let binary = venv.appendingPathComponent("bin/edge-tts").path
-            let ok = FileManager.default.isExecutableFile(atPath: binary)
+            let result = Toolbox.ensureTTSRuntime()
             DispatchQueue.main.async {
-                completion(ok ? "神经网络语音已安装，可再次点击试听。" : "安装未完成，请检查网络后重试。", ok)
+                switch result {
+                case .success:
+                    completion("神经网络语音已安装，可再次点击试听。", true)
+                case .failure(let error):
+                    completion("安装神经网络语音失败：\(error.localizedDescription)", false)
+                }
             }
         }
     }

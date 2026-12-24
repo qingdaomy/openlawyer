@@ -672,7 +672,9 @@ struct SettingsView: View {
                     Button(ttsPreviewing ? "试听中…" : "试听") {
                         guard !ttsPreviewing else { return }
                         ttsPreviewing = true
-                        ttsPreviewStatus = ""
+                        ttsPreviewStatus = (ttsVoice.hasPrefix("edge:") && !TTSVoiceStore.hasEdgeTTS)
+                            ? "首次试听会自动安装神经网络语音，请稍候…"
+                            : "正在准备试听…"
                         TTSVoiceStore.preview(voice: ttsVoice, rate: ttsRate) { message, ok in
                             ttsPreviewing = false
                             ttsHasEdge = TTSVoiceStore.hasEdgeTTS
@@ -688,7 +690,7 @@ struct SettingsView: View {
                 }
 
                 HStack(spacing: 8) {
-                    Text("神经网络音色需要联网；失败或未安装时自动回退系统语音。当前默认「晓晓」。")
+                    Text("神经网络音色需要联网；首次试听会自动安装，失败时回退系统中文语音。当前默认「晓晓」。")
                         .scaledFont(size: 9.5)
                         .foregroundStyle(Theme.muted)
                     if !ttsHasEdge {

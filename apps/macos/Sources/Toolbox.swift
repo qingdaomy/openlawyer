@@ -10,6 +10,12 @@ enum ToolboxError: LocalizedError {
     }
 }
 
+struct VideoRuntime {
+    let python: String
+    let environment: [String: String]
+    let ffmpeg: String
+}
+
 enum Toolbox {
     static let requiredFolders = [
         "publisher",
@@ -466,6 +472,216 @@ enum Toolbox {
             return .failure(.message("自动安装浏览器采集依赖失败（请检查网络）：\(detail)"))
         }
         return .success((node, publisher))
+    }
+
+    // MARK: - Python / TTS / video runtime bootstrap
+
+    private static let ttsRuntimeLock = NSLock()
+    private static let videoRuntimeLock = NSLock()
+
+    private static func python3Candidates() -> [String] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        var candidates = [
+            "/usr/bin/python3",
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            home.appendingPathComponent(".local/bin/python3").path
+        ]
+        if let envPath = ProcessInfo.processInfo.environment["PATH"] {
+            candidates += envPath.split(separator: ":").map { "\($0)/python3" }
+        }
+        var seen = Set<String>()
+        return candidates.filter { seen.insert($0).inserted }
+    }
+
+    private static func existingEdgeTTS() -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        var candidates = [
+            appSupport("tts-venv/bin/edge-tts").path,
+            home.appendingPathComponent(".local/bin/edge-tts").path,
+            "/opt/homebrew/bin/edge-tts",
+            "/usr/local/bin/edge-tts"
+        ]
+        if let envPath = ProcessInfo.processInfo.environment["PATH"] {
+            candidates += envPath.split(separator: ":").map { "\($0)/edge-tts" }
+        }
+        var seen = Set<String>()
+        return candidates.first { seen.insert($0).inserted && FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// Ensures edge-tts exists in Application Support/OpenLawyer/tts-venv.
+    static func ensureTTSRuntime() -> Result<String, ToolboxError> {
+        ttsRuntimeLock.lock()
+        defer { ttsRuntimeLock.unlock() }
+
+        if let edge = existingEdgeTTS() {
+            if runCommand(edge, ["--help"], timeout: 20).status == 0 {
+                return .success(edge)
+            }
+            // 旧环境损坏时重建（例如旧 python 路径已不存在）。
+            let venv = appSupport("tts-venv")
+            if edge.hasPrefix(venv.path) {
+                try? FileManager.default.removeItem(at: venv)
+            }
+        }
+
+        guard let python = python3Candidates().first(where: {
+            FileManager.default.isExecutableFile(atPath: $0)
+                && runCommand($0, ["--version"], timeout: 15).status == 0
+        }) else {
+            return .failure(.message("未找到可用 python3，无法安装神经网络语音"))
+        }
+        let venv = appSupport("tts-venv")
+        let venvPython = venv.appendingPathComponent("bin/python3").path
+        let venvPip = venv.appendingPathComponent("bin/pip").path
+        try? FileManager.default.createDirectory(at: applicationSupportRoot, withIntermediateDirectories: true)
+        if !FileManager.default.isExecutableFile(atPath: venvPython) {
+            let create = runCommand(python, ["-m", "venv", venv.path], timeout: 120)
+            guard create.status == 0 else {
+                return .failure(.message("创建语音环境失败：\(create.output.trimmingCharacters(in: .whitespacesAndNewlines).suffix(180))"))
+            }
+        }
+        let edge = venv.appendingPathComponent("bin/edge-tts").path
+        if !FileManager.default.isExecutableFile(atPath: edge) || runCommand(edge, ["--help"], timeout: 20).status != 0 {
+            guard FileManager.default.isExecutableFile(atPath: venvPip) else {
+                return .failure(.message("语音环境缺少 pip，无法安装 edge-tts"))
+            }
+            let install = runCommand(venvPip, [
+                "install", "--disable-pip-version-check", "--quiet", "--upgrade", "edge-tts"
+            ], timeout: 240)
+            guard install.status == 0 else {
+                return .failure(.message("安装神经网络语音失败（请检查网络）：\(install.output.trimmingCharacters(in: .whitespacesAndNewlines).suffix(180))"))
+            }
+        }
+        guard FileManager.default.isExecutableFile(atPath: edge),
+              runCommand(edge, ["--help"], timeout: 20).status == 0 else {
+            return .failure(.message("神经网络语音安装后无法运行"))
+        }
+        return .success(edge)
+    }
+
+    private static func findFFmpeg() -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        var candidates = [
+            appSupport("video-venv/bin/ffmpeg").path,
+            "/opt/homebrew/bin/ffmpeg",
+            "/usr/local/bin/ffmpeg",
+            "/usr/bin/ffmpeg",
+            home.appendingPathComponent(".local/bin/ffmpeg").path
+        ]
+        if let envPath = ProcessInfo.processInfo.environment["PATH"] {
+            candidates += envPath.split(separator: ":").map { "\($0)/ffmpeg" }
+        }
+        var seen = Set<String>()
+        return candidates.first {
+            seen.insert($0).inserted
+                && FileManager.default.isExecutableFile(atPath: $0)
+                && runCommand($0, ["-version"], timeout: 15).status == 0
+        }
+    }
+
+    private static func pythonImportsOK(_ python: String) -> Bool {
+        runCommand(python, ["-c", "import PIL, numpy"], timeout: 30).status == 0
+    }
+
+    private static func mediaEnvironment(python: String, ffmpeg: String) -> [String: String] {
+        var env = baseEnvironment()
+        var paths = [
+            URL(fileURLWithPath: python).deletingLastPathComponent().path,
+            URL(fileURLWithPath: ffmpeg).deletingLastPathComponent().path,
+            appSupport("tts-venv/bin").path
+        ]
+        if let current = env["PATH"], !current.isEmpty { paths.append(current) }
+        var seen = Set<String>()
+        env["PATH"] = paths.filter { seen.insert($0).inserted }.joined(separator: ":")
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+        return env
+    }
+
+    /// Ensures Python (Pillow + numpy) and ffmpeg are available for make_video.py.
+    /// Missing packages are installed once into Application Support/OpenLawyer/video-venv.
+    static func ensureVideoRuntime() -> Result<VideoRuntime, ToolboxError> {
+        videoRuntimeLock.lock()
+        defer { videoRuntimeLock.unlock() }
+
+        let manager = FileManager.default
+        let venv = appSupport("video-venv")
+        let venvPython = venv.appendingPathComponent("bin/python3").path
+        let venvPip = venv.appendingPathComponent("bin/pip").path
+
+        var python: String?
+        for candidate in [venvPython] + python3Candidates()
+        where manager.isExecutableFile(atPath: candidate) && pythonImportsOK(candidate) {
+            python = candidate
+            break
+        }
+        var ffmpeg = findFFmpeg()
+
+        if python == nil || ffmpeg == nil {
+            guard let basePython = python3Candidates().first(where: {
+                manager.isExecutableFile(atPath: $0)
+                    && runCommand($0, ["--version"], timeout: 15).status == 0
+            }) else {
+                return .failure(.message("未找到可用 python3，无法准备视频渲染环境"))
+            }
+            try? manager.createDirectory(at: applicationSupportRoot, withIntermediateDirectories: true)
+            if !manager.isExecutableFile(atPath: venvPython) {
+                let create = runCommand(basePython, ["-m", "venv", venv.path], timeout: 120)
+                guard create.status == 0 else {
+                    return .failure(.message("创建视频渲染环境失败：\(create.output.trimmingCharacters(in: .whitespacesAndNewlines).suffix(180))"))
+                }
+            }
+            guard manager.isExecutableFile(atPath: venvPip) else {
+                return .failure(.message("视频渲染环境缺少 pip，无法安装依赖"))
+            }
+            var packages: [String] = []
+            if !pythonImportsOK(venvPython) { packages += ["pillow", "numpy"] }
+            if ffmpeg == nil { packages.append("imageio-ffmpeg") }
+            if !packages.isEmpty {
+                let install = runCommand(venvPip, [
+                    "install", "--disable-pip-version-check", "--quiet"
+                ] + packages, timeout: 420)
+                guard install.status == 0 else {
+                    return .failure(.message("自动安装视频渲染依赖失败（请检查网络）：\(install.output.trimmingCharacters(in: .whitespacesAndNewlines).suffix(200))"))
+                }
+            }
+            guard pythonImportsOK(venvPython) else {
+                return .failure(.message("视频渲染依赖 Pillow / numpy 安装后仍无法导入"))
+            }
+            python = venvPython
+            if ffmpeg == nil {
+                let resolve = runCommand(venvPython, ["-c", "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"], timeout: 30)
+                if resolve.status == 0,
+                   let binary = resolve.output.split(separator: "\n")
+                    .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+                    .last(where: { $0.hasPrefix("/") && manager.isExecutableFile(atPath: $0) }) {
+                    let link = venv.appendingPathComponent("bin/ffmpeg")
+                    try? manager.removeItem(at: link)
+                    try? manager.createSymbolicLink(at: link, withDestinationURL: URL(fileURLWithPath: binary))
+                    if manager.isExecutableFile(atPath: link.path) { ffmpeg = link.path }
+                }
+            }
+        }
+
+        guard let python, let ffmpeg else {
+            return .failure(.message("视频渲染环境准备失败：缺少 Python 图像库或 ffmpeg"))
+        }
+        return .success(VideoRuntime(
+            python: python,
+            environment: mediaEnvironment(python: python, ffmpeg: ffmpeg),
+            ffmpeg: ffmpeg
+        ))
+    }
+
+    static func runVideoScript(
+        python: String,
+        script: String,
+        arguments: [String],
+        environment: [String: String],
+        timeout: TimeInterval = 1800
+    ) -> (status: Int32, output: String) {
+        runCommand(python, [script] + arguments, environment: environment, timeout: timeout)
     }
 
     /// Run a publisher Node script with the resolved runtime and environment.
