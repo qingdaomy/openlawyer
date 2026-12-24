@@ -184,7 +184,8 @@ struct WorkbenchMediaDataPanel: View {
                         .scaledFont(size: 11, weight: .medium)
                 }
                 .buttonStyle(GhostButtonStyle())
-                .help("刷新新媒体数据")
+                .disabled(app.socialCollecting)
+                .help("刷新新媒体数据（通过浏览器会话采集）")
 
                 Button("内容中心") { app.section = .content }
                     .buttonStyle(GhostButtonStyle())
@@ -192,6 +193,14 @@ struct WorkbenchMediaDataPanel: View {
 
             platformSelector
             metricRow
+
+            if !app.socialMetricsStatus.isEmpty {
+                Text(app.socialMetricsStatus)
+                    .scaledFont(size: 9.5)
+                    .foregroundStyle(Theme.muted)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             HStack(spacing: 7) {
                 Text("\(dataPlatform.name)数据")
@@ -260,9 +269,11 @@ struct WorkbenchMediaDataPanel: View {
     private func platformStatus(_ platform: PlatformTarget) -> (text: String, tint: Color) {
         if let session = app.platformSessions[platform.rawValue] {
             if session.loggedIn { return ("已登录", Theme.green) }
-            if session.reason == "browser_unavailable" { return ("浏览器未启动", Theme.muted) }
+            if session.reason == "browser_unavailable" || session.reason == "browser_not_running" { return ("浏览器未启动", Theme.muted) }
+            if session.reason == "browser_not_installed" { return ("未检测到浏览器", Theme.muted) }
+            if session.reason == "environment_not_ready" { return ("采集环境未就绪", Theme.amber) }
             if session.reason == "creator_ui_not_ready" { return ("页面未就绪", Theme.amber) }
-            return ("登录失效", Theme.amber)
+            return ("需要登录", Theme.amber)
         }
         if bindings[platform.rawValue] != nil {
             return ("已绑定", platform.tint)

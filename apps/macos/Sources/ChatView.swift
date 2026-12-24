@@ -1067,20 +1067,24 @@ struct ChatView: View {
         documentAttachments = []
         attachmentError = nil
         var outgoing = text
+        var visible = text
         if !attachments.isEmpty {
-            let docs = attachments.map { "【律师上传文档：\($0.name)】\n\($0.text)" }.joined(separator: "\n\n")
+            var docs = attachments.map { "【律师上传文档：\($0.name)】\n\($0.text)" }.joined(separator: "\n\n")
+            if docs.count > 120_000 {
+                docs = String(docs.prefix(120_000)) + "\n（文档总内容较长，已截取前部分）"
+            }
             let ask = text.isEmpty ? "请阅读上面的文档内容，按当前风格整理成可直接拍摄的 60 秒口播文案。需要引用文档事实时不得编造，缺失处标注【待补充】。" : text
             outgoing = "请阅读以下律师上传的文档内容，并据此完成律师要求。\n\n\(docs)\n\n律师要求：\(ask)"
-            if skill == nil && (app.chatThread == "content" || app.chatThread == contentAssistantID) == false {
-                // 其他助理也支持读取文档，沿用当前线程
-            }
+            let names = attachments.map(\.name).joined(separator: "、")
+            let requirement = text.isEmpty ? "按当前风格整理成 60 秒口播文案" : text
+            visible = "📎 上传文档：\(names)\n律师要求：\(requirement)"
         }
         if let skill, let kind = skill.skillKind, let id = skill.skillId, let name = skill.skillName {
             // 专家/技能调用走结构化协议，气泡中展示友好的自然语言。
             let encoded = LegalSkillCodec.encode(kind: kind, id: id, name: name, task: outgoing)
-            app.send(encoded, imageData: image)
+            app.send(encoded, imageData: image, visibleText: visible)
         } else {
-            app.send(outgoing, imageData: image)
+            app.send(outgoing, imageData: image, visibleText: visible)
         }
     }
 

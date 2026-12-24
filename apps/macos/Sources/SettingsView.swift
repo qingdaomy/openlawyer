@@ -20,6 +20,10 @@ struct SettingsView: View {
     @State private var ttsVoice = TTSVoiceStore.voice
     @State private var ttsRate = TTSVoiceStore.rate
     @State private var ttsVoices = TTSVoiceStore.options
+    @State private var ttsPreviewing = false
+    @State private var ttsInstalling = false
+    @State private var ttsPreviewStatus = ""
+    @State private var ttsHasEdge = TTSVoiceStore.hasEdgeTTS
     @State private var showCustomTTS = false
     @State private var customVoiceID = TTSVoiceStore.customVoiceID
     @State private var customProvider = TTSVoiceStore.customProvider
@@ -607,6 +611,28 @@ struct SettingsView: View {
                     .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
                     .lineSpacing(3)
+
+                HStack(spacing: 10) {
+                    Text("采集浏览器")
+                        .scaledFont(size: 11.5, weight: .medium)
+                        .foregroundStyle(Theme.secondary)
+                    Picker("", selection: Binding(
+                        get: { app.platformBrowser },
+                        set: { app.setPlatformBrowser($0) }
+                    )) {
+                        ForEach(PlatformBrowserSettings.options, id: \.0) { option in
+                            Text(option.1).tag(option.0)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 220)
+                    Spacer()
+                }
+                Text("检测登录、采集数据与打开创作者中心统一使用 OpenLawyer 专用浏览器会话：首次点击「打开创作者中心」自动启动并打开登录页，登录态保存在本机独立配置目录，不保存账号密码；后台自动刷新不会主动弹出窗口。")
+                    .scaledFont(size: 9.5)
+                    .foregroundStyle(Theme.muted)
+                    .lineSpacing(3)
             }
         }
     }
@@ -643,17 +669,52 @@ struct SettingsView: View {
                         .frame(width: 200)
                     }
 
-                    Button("试听") {
-                        TTSVoiceStore.preview(voice: ttsVoice, rate: ttsRate)
+                    Button(ttsPreviewing ? "试听中…" : "试听") {
+                        guard !ttsPreviewing else { return }
+                        ttsPreviewing = true
+                        ttsPreviewStatus = ""
+                        TTSVoiceStore.preview(voice: ttsVoice, rate: ttsRate) { message, ok in
+                            ttsPreviewing = false
+                            ttsHasEdge = TTSVoiceStore.hasEdgeTTS
+                            ttsPreviewStatus = message
+                            app.showToast(message)
+                            _ = ok
+                        }
                     }
                     .buttonStyle(GhostButtonStyle())
+                    .disabled(ttsPreviewing)
 
                     Spacer()
                 }
 
-                Text("神经网络音色需要联网；失败时自动回退系统语音。当前默认「晓晓」。")
-                    .scaledFont(size: 9.5)
-                    .foregroundStyle(Theme.muted)
+                HStack(spacing: 8) {
+                    Text("神经网络音色需要联网；失败或未安装时自动回退系统语音。当前默认「晓晓」。")
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.muted)
+                    if !ttsHasEdge {
+                        Button(ttsInstalling ? "安装中…" : "一键安装神经音色") {
+                            guard !ttsInstalling else { return }
+                            ttsInstalling = true
+                            ttsPreviewStatus = "正在下载并安装 edge-tts…"
+                            TTSVoiceStore.installEdgeTTS { message, ok in
+                                ttsInstalling = false
+                                ttsHasEdge = TTSVoiceStore.hasEdgeTTS
+                                ttsPreviewStatus = message
+                                app.showToast(message)
+                                _ = ok
+                            }
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                        .disabled(ttsInstalling)
+                    }
+                }
+
+                if !ttsPreviewStatus.isEmpty {
+                    Text(ttsPreviewStatus)
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 Divider().overlay(Theme.border)
                 Text("成片风格与声音")

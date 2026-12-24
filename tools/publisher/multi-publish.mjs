@@ -6,8 +6,8 @@
 //   node multi-publish.mjs --platform wechat --check
 //   node multi-publish.mjs --platform kuaishou --video /path/a.mp4 --title "标题" --desc "描述"
 //   加 --confirm 才会点击最终发布；默认只填写并截图，等待律师确认。
-import { chromium } from 'playwright-core';
 import fs from 'fs';
+import { connectPlatformBrowser } from './platform-browser.mjs';
 
 const configs = {
   douyin: {
@@ -66,14 +66,18 @@ const configs = {
 };
 
 function parseArgs(argv) {
-  const out = { confirm: false, dryRun: false, check: false };
+  const out = { confirm: false, dryRun: false, check: false, noLaunch: false };
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
     if (key === '--confirm') out.confirm = true;
     else if (key === '--publish-only') out.publishOnly = true;
     else if (key === '--dry-run') out.dryRun = true;
     else if (key === '--check') out.check = true;
-    else if (key.startsWith('--')) {
+    else if (key === '--no-launch') out.noLaunch = true;
+    else if (key === '--browser') {
+      out.browser = argv[i + 1];
+      i++;
+    } else if (key.startsWith('--')) {
       out[key.slice(2)] = argv[i + 1];
       i++;
     }
@@ -105,18 +109,33 @@ if (args.video && !fs.existsSync(args.video)) {
   process.exit(2);
 }
 
-let browser;
+let session;
 try {
-  browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
+  session = await connectPlatformBrowser({
+    browser: args.browser,
+    launch: !args.noLaunch,
+    url: platform.creator,
+  });
 } catch (error) {
-  console.error(JSON.stringify({ ok: false, error: 'CDP unavailable', detail: String(error) }));
+  const code = error.code || 'BROWSER_UNAVAILABLE';
+  const errorName = code === 'BROWSER_NOT_RUNNING'
+    ? 'browser_not_running'
+    : (code === 'BROWSER_NOT_INSTALLED' ? 'browser_not_installed' : 'CDP unavailable');
+  console.error(JSON.stringify({
+    ok: false,
+    error: errorName,
+    reason: code === 'BROWSER_NOT_RUNNING' ? 'browser_not_running' : (code === 'BROWSER_NOT_INSTALLED' ? 'browser_not_installed' : 'browser_unavailable'),
+    message: error.message || '无法连接浏览器会话',
+    detail: String(error),
+  }));
   process.exit(3);
 }
 
+const browser = session.browser;
 const contexts = browser.contexts();
 const context = contexts[0];
 if (!context) {
-  console.error(JSON.stringify({ ok: false, error: 'no browser context' }));
+  console.error(JSON.stringify({ ok: false, error: 'no browser context', message: '无法读取浏览器会话' }));
   process.exit(3);
 }
 
@@ -155,6 +174,8 @@ if (args.check) {
     ok: true,
     platform: args.platform,
     name: platform.name,
+    browser: session.key,
+    browserName: session.cfg.name,
     url,
     title: await page.title().catch(() => ''),
     pageFound: true,

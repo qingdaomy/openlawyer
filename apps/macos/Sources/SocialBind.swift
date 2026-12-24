@@ -84,15 +84,17 @@ struct DouyinBindSheet: View {
     @State private var cookie = ""
     @State private var showCookie = false
     @State private var bridgeStatus = ""
+    @State private var opening = false
 
     var body: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(existing == nil ? "绑定抖音" : "抖音已绑定")
                         .scaledFont(size: 16, weight: .semibold)
                         .foregroundStyle(Theme.text)
-                    Text("新媒体发布 · 独立账号 · 本地 CLI")
+                    Text("浏览器会话 · 独立账号 · 本地优先")
                         .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 }
@@ -101,21 +103,13 @@ struct DouyinBindSheet: View {
                     .buttonStyle(GhostButtonStyle())
             }
 
-            VStack(alignment: .leading, spacing: 9) {
-                Text("推荐：浏览器接管登录")
-                    .scaledFont(size: 12, weight: .semibold)
-                    .foregroundStyle(Theme.text)
-                Text("1. 打开创作者中心，在 Edge 里完成扫码/登录。\n2. 回到这里点「检测登录」，成功后自动接管。")
-                    .scaledFont(size: 10)
-                    .foregroundStyle(Theme.secondary)
-                    .lineSpacing(3)
+            PlatformTutorialCard(platform: .douyin) {
                 HStack(spacing: 8) {
-                    Button("打开创作者中心") {
-                        if let url = URL(string: "https://creator.douyin.com/creator-micro/content/upload") {
-                            NSWorkspace.shared.open(url)
-                        }
+                    Button(opening ? "正在打开…" : "打开创作者中心") {
+                        openCreator()
                     }
                     .buttonStyle(GhostButtonStyle())
+                    .disabled(opening)
 
                     Button("检测登录") {
                         detectBridge()
@@ -125,19 +119,16 @@ struct DouyinBindSheet: View {
                     if !bridgeStatus.isEmpty {
                         Text(bridgeStatus)
                             .scaledFont(size: 10)
-                            .foregroundStyle(bridgeStatus.contains("已接管") ? Theme.green : Theme.amber)
+                            .foregroundStyle(
+                                bridgeStatus.contains("已接管") || bridgeStatus.contains("已检测到")
+                                    ? Theme.green
+                                    : Theme.amber
+                            )
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
-            .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Theme.accent.opacity(0.06))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Theme.accent.opacity(0.2), lineWidth: 1)
-            )
 
             HStack(spacing: 14) {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -164,7 +155,7 @@ struct DouyinBindSheet: View {
                             .scaledFont(size: 11)
                             .foregroundStyle(Theme.green)
                     } else {
-                        Text("扫码登录后即可用于发布与评论管理")
+                        Text("浏览器会话登录后即可用于发布、评论管理与平台数据采集")
                             .scaledFont(size: 11)
                             .foregroundStyle(Theme.secondary)
                     }
@@ -184,9 +175,7 @@ struct DouyinBindSheet: View {
 
                 HStack {
                     Button("重新登录") {
-                        SocialBindingStore.remove("douyin")
-                        onChange()
-                        start()
+                        openCreator()
                     }
                     .buttonStyle(GhostButtonStyle())
 
@@ -199,6 +188,31 @@ struct DouyinBindSheet: View {
                     }
                     .buttonStyle(DangerButtonStyle())
                 }
+            } else if DouyinCLI.rootURL() == nil {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("使用上方「打开创作者中心 → 检测登录」完成浏览器会话登录即可。")
+                        .scaledFont(size: 11)
+                        .foregroundStyle(Theme.secondary)
+                        .lineSpacing(3)
+                    Text("发布视频与平台数据采集都使用同一浏览器会话，不需要额外安装本地 CLI 或扫码登录。登录态保存在本机独立配置目录，关闭窗口后下次自动恢复。")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.muted)
+                        .lineSpacing(3)
+                    Button("检测浏览器登录") { detectBridge() }
+                        .buttonStyle(PrimaryButtonStyle())
+                    if !bridgeStatus.isEmpty {
+                        Text(bridgeStatus)
+                            .scaledFont(size: 10)
+                            .foregroundStyle(bridgeStatus.contains("已检测到") ? Theme.green : Theme.amber)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Theme.panelAlt)
+                )
             } else {
                 if let qrImage {
                     HStack {
@@ -291,14 +305,16 @@ struct DouyinBindSheet: View {
                 .scaledFont(size: 11)
                 .foregroundStyle(Theme.secondary)
 
-                Text("CLI：\(DouyinCLI.rootURL()?.path ?? "未安装")")
+                Text("CLI（扫码可选）：\(DouyinCLI.rootURL()?.path ?? "未安装")")
                     .scaledMono(8)
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
             }
         }
         .padding(22)
-        .frame(width: 520)
+        }
+        .frame(width: 560)
+        .frame(maxHeight: 780)
         .background(Theme.bg)
         .onDisappear { statusTask?.cancel() }
     }
@@ -308,15 +324,28 @@ struct DouyinBindSheet: View {
             return "等待扫码确认… \(elapsed)s / 240s\n请在抖音 App 中点击「确认登录」。"
         }
         if status.isEmpty {
-            return "用抖音 App 扫描二维码。登录成功后会自动保存会话，并把抖音标记为已绑定。"
+            return "点上方「打开创作者中心」使用专用浏览器会话登录，或直接用抖音 App 扫描二维码。"
         }
         return status
+    }
+
+    private func openCreator() {
+        guard !opening else { return }
+        opening = true
+        bridgeStatus = "正在打开专用浏览器会话…"
+        Task {
+            let result = await PlatformAdapter.open(.douyin)
+            await MainActor.run {
+                opening = false
+                bridgeStatus = result.ok ? "已打开浏览器窗口，请完成抖音登录后点「检测登录」" : result.message
+            }
+        }
     }
 
     private func detectBridge() {
         bridgeStatus = "正在检测…"
         Task {
-            let session = await PlatformSessionChecker.check(.douyin)
+            let session = await PlatformSessionChecker.check(.douyin, interactive: true)
             if session.loggedIn {
                 if SocialBindingStore.all()["douyin"] == nil {
                     SocialBindingStore.set(SocialBinding(
@@ -337,10 +366,17 @@ struct DouyinBindSheet: View {
                 onChange()
                 return
             }
-            if session.reason == "browser_unavailable" {
-                bridgeStatus = "未检测到浏览器。请先启动 Edge 并打开抖音创作者中心。"
-            } else {
-                bridgeStatus = "未检测到登录。请在 Edge 的抖音创作者中心完成登录后重试。"
+            switch session.reason {
+            case "browser_unavailable", "browser_not_running":
+                bridgeStatus = "浏览器会话未启动，请先点「打开创作者中心」"
+            case "browser_not_installed":
+                bridgeStatus = "未检测到可用浏览器，请先安装 Edge 或 Chrome"
+            case "environment_not_ready":
+                bridgeStatus = "采集环境准备失败，请稍后重试"
+            case "login_required":
+                bridgeStatus = "未检测到登录，请在打开的浏览器窗口完成抖音登录后重试"
+            default:
+                bridgeStatus = "未检测到登录，请在浏览器窗口完成抖音登录后重试"
             }
         }
     }

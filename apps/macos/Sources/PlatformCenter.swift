@@ -82,42 +82,104 @@ struct PlatformLogo: View {
     }
 }
 
+enum PlatformBrowserSettings {
+    static let options: [(String, String)] = [
+        ("system", "跟随系统默认浏览器"),
+        ("edge", "Microsoft Edge"),
+        ("chrome", "Google Chrome"),
+        ("brave", "Brave"),
+        ("arc", "Arc"),
+        ("chromium", "Chromium"),
+        ("vivaldi", "Vivaldi"),
+        ("opera", "Opera")
+    ]
+
+    static var browserKey: String {
+        let value = UserDefaults.standard.string(forKey: "openlawyer.platform_browser") ?? "system"
+        return value.isEmpty ? "system" : value
+    }
+
+    static func set(_ value: String) {
+        UserDefaults.standard.set(value, forKey: "openlawyer.platform_browser")
+    }
+
+    static var label: String {
+        options.first { $0.0 == browserKey }?.1 ?? "浏览器会话"
+    }
+}
+
 enum PlatformAdapter {
-    static func scriptURL() -> URL {
-        Toolbox.url("publisher/multi-publish.mjs")
-            ?? URL(fileURLWithPath: "/Users/Apple/Desktop/OpenLawyer/tools/publisher/multi-publish.mjs")
-    }
-
-    static func run(arguments: [String]) -> (code: Int32, output: String) {
-        guard let key = arguments.first else { return (1, "缺少平台参数") }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["node", scriptURL().path] + arguments
-        process.currentDirectoryURL = scriptURL().deletingLastPathComponent()
-        var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (environment["PATH"] ?? "/usr/bin:/bin")
-        process.environment = environment
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        do {
-            try process.run()
-            process.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            return (process.terminationStatus, String(data: data, encoding: .utf8) ?? "")
-        } catch {
-            return (1, error.localizedDescription)
+    static func lastJSON(_ output: String) -> [String: Any]? {
+        for line in output.components(separatedBy: .newlines).reversed() {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("{"),
+                  let data = trimmed.data(using: .utf8),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            return json
         }
+        return nil
     }
 
-    static func check(_ target: PlatformTarget) async -> String {
-        guard let key = target.adapterKey else { return "抖音请使用官方授权或浏览器接管登录" }
-        return await withCheckedContinuation { continuation in
+    static func run(arguments: [String], noLaunch: Bool = false, timeout: TimeInterval = 180) -> (code: Int32, output: String) {
+        var args = arguments
+        if !args.contains("--browser") {
+            args += ["--browser", PlatformBrowserSettings.browserKey]
+        }
+        if noLaunch, !args.contains("--no-launch") {
+            args.append("--no-launch")
+        }
+        let result = Toolbox.runPublisherScript("multi-publish.mjs", arguments: args, timeout: timeout)
+        return (result.status, result.output)
+    }
+
+    static func open(_ target: PlatformTarget) async -> (ok: Bool, message: String) {
+        await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let result = run(arguments: ["--platform", key, "--check"])
-                continuation.resume(returning: result.output)
+                let result = Toolbox.runPublisherScript(
+                    "open-platform.mjs",
+                    arguments: ["--platform", target.rawValue, "--browser", PlatformBrowserSettings.browserKey],
+                    timeout: 120
+                )
+                let line = result.output.components(separatedBy: .newlines)
+                    .last { $0.trimmingCharacters(in: .whitespaces).hasPrefix("{") }
+                let json = line.flatMap { $0.data(using: .utf8) }
+                    .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                let ok = result.status == 0 && (json?["ok"] as? Bool ?? false)
+                let message = (json?["message"] as? String)
+                    ?? (ok ? "已打开浏览器会话" : result.output.trimmingCharacters(in: .whitespacesAndNewlines))
+                continuation.resume(returning: (ok, message.isEmpty ? "打开浏览器会话失败" : message))
             }
         }
+    }
+
+    static func check(_ target: PlatformTarget, interactive: Bool = true) async -> String {
+        guard let key = target.adapterKey else { return "抖音请使用官方授权或浏览器接管登录" }
+        let result = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: run(arguments: ["--platform", key, "--check"], noLaunch: !interactive, timeout: 150))
+            }
+        }
+        if let json = lastJSON(result.output) {
+            if let loggedIn = json["loggedIn"] as? Bool {
+                if loggedIn { return "已登录：\(target.name) 浏览器会话可用" }
+                switch json["reason"] as? String ?? "" {
+                case "login_required": return "未登录：请在打开的 \(target.name) 浏览器窗口完成登录后重试"
+                case "creator_ui_not_ready": return "\(target.name)后台尚未加载完成，请在该浏览器窗口刷新页面后重试"
+                case "browser_unavailable", "browser_not_running":
+                    return "浏览器会话未启动，请先点「打开创作者中心」完成登录"
+                case "browser_not_installed":
+                    return json["message"] as? String ?? "未检测到可用浏览器，请先安装 Edge 或 Chrome"
+                default:
+                    return (json["message"] as? String) ?? "未检测到登录，请在浏览器窗口完成登录后重试"
+                }
+            }
+            if let message = json["message"] as? String, !message.isEmpty { return message }
+        }
+        let text = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        if result.code != 0 || text.isEmpty {
+            return text.isEmpty ? "检测浏览器会话失败" : String(text.prefix(220))
+        }
+        return "未检测到登录，请在浏览器窗口完成登录后重试"
     }
 
     static func publishOnly(_ target: PlatformTarget) async -> (ok: Bool, message: String) {
@@ -126,7 +188,7 @@ enum PlatformAdapter {
         }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let result = run(arguments: ["--platform", key, "--publish-only"])
+                let result = run(arguments: ["--platform", key, "--publish-only"], timeout: 180)
                 continuation.resume(returning: (result.code == 0, result.output))
             }
         }
@@ -149,7 +211,7 @@ enum PlatformAdapter {
         if confirm { args.append("--confirm") }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let result = run(arguments: args)
+                let result = run(arguments: args, timeout: 300)
                 let ok = result.code == 0
                 continuation.resume(returning: (ok, result.output))
             }
@@ -163,10 +225,12 @@ struct PlatformBindSheet: View {
 
     @State private var status = ""
     @State private var checking = false
+    @State private var opening = false
     @State private var manualHandle = ""
     @State private var bound = false
 
     var body: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
@@ -182,49 +246,59 @@ struct PlatformBindSheet: View {
                     .buttonStyle(GhostButtonStyle())
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("步骤")
-                    .scaledFont(size: 12, weight: .semibold)
-                    .foregroundStyle(Theme.text)
-                Text("1. 打开\(target.name)创作者中心，在 Edge 里完成扫码登录。\n2. 回到这里点「检测浏览器」，确认已进入创作者后台。\n3. 标记绑定后即可用于多平台发布草稿。")
-                    .scaledFont(size: 10.5)
-                    .foregroundStyle(Theme.secondary)
-                    .lineSpacing(4)
-
+            PlatformTutorialCard(platform: target) {
                 HStack(spacing: 8) {
-                    Button("打开创作者中心") {
-                        if let url = URL(string: target.creatorURL) {
-                            NSWorkspace.shared.open(url)
+                    Button(opening ? "正在打开…" : "打开创作者中心") {
+                        opening = true
+                        status = "正在打开专用浏览器会话…"
+                        Task {
+                            let result = await PlatformAdapter.open(target)
+                            await MainActor.run {
+                                opening = false
+                                status = result.ok
+                                    ? "已打开浏览器窗口，请完成\(target.name)登录后点「检测浏览器」"
+                                    : result.message
+                            }
                         }
                     }
                     .buttonStyle(GhostButtonStyle())
+                    .disabled(opening)
 
                     Button(checking ? "检测中…" : "检测浏览器") {
                         checking = true
                         Task {
-                            status = await PlatformAdapter.check(target)
+                            let message = await PlatformAdapter.check(target, interactive: true)
+                            status = message
+                            if message.hasPrefix("已登录") {
+                                bound = true
+                                if SocialBindingStore.all()[target.rawValue] == nil {
+                                    SocialBindingStore.set(SocialBinding(
+                                        platform: target.rawValue,
+                                        handle: "\(target.name)账号"
+                                    ))
+                                }
+                            }
                             checking = false
                         }
                     }
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(checking)
                 }
-
-                if !status.isEmpty {
-                    ScrollView {
-                        Text(status)
-                            .scaledMono(9)
-                            .foregroundStyle(status.contains("login_required") ? Theme.amber : Theme.secondary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: 100)
-                    .padding(8)
-                    .background(Theme.panelAlt)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
             }
-            .panel(padding: 13)
+
+            if !status.isEmpty {
+                ScrollView {
+                    Text(status)
+                        .scaledMono(9)
+                        .foregroundStyle(status.contains("已登录") ? Theme.green : (status.contains("未登录") || status.contains("未启动") || status.contains("失败") ? Theme.amber : Theme.secondary))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 100)
+                .padding(8)
+                .background(Theme.panelAlt)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
 
             if bound {
                 HStack(spacing: 6) {
@@ -260,7 +334,9 @@ struct PlatformBindSheet: View {
                 .foregroundStyle(Theme.muted)
         }
         .padding(20)
+        }
         .frame(width: 640)
+        .frame(maxHeight: 780)
         .background(Theme.bg)
         .onAppear {
             bound = SocialBindingStore.all()[target.rawValue] != nil
@@ -423,7 +499,7 @@ struct MultiPlatformPublishSheet: View {
                     continue
                 }
                 status[target] = "正在检查登录…"
-                let session = await PlatformSessionChecker.check(target)
+                let session = await PlatformSessionChecker.check(target, interactive: true)
                 guard session.loggedIn else {
                     status[target] = "登录失效：请在浏览器重新登录\(target.name)（\(session.reason)）"
                     continue

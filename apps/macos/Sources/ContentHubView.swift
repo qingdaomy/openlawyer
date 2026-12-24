@@ -341,11 +341,12 @@ struct ContentHubViewContent: View {
                         .foregroundStyle(Theme.muted)
                 }
                 Spacer()
-                Button(app.platformChecking ? "检测中…" : "检测登录") { app.refreshPlatformSessions() }
+                Button(app.platformChecking ? "检测中…" : "检测登录") { app.refreshPlatformSessions(interactive: true) }
                     .buttonStyle(GhostButtonStyle())
                     .disabled(app.platformChecking)
-                Button("采集数据") { app.collectSocialMetrics() }
+                Button(app.socialCollecting ? "采集中…" : "采集数据") { app.collectSocialMetrics() }
                     .buttonStyle(GhostButtonStyle())
+                    .disabled(app.socialCollecting)
             }
 
             HStack(spacing: 6) {
@@ -388,6 +389,20 @@ struct ContentHubViewContent: View {
                 dataMetric("分享", share.map(String.init) ?? "--", tint: Theme.green)
             }
 
+            if !app.socialMetricsStatus.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: app.socialCollecting ? "arrow.triangle.2.circlepath" : "info.circle")
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.muted)
+                        .padding(.top, 1)
+                    Text(app.socialMetricsStatus)
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.muted)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             if snapshot == nil {
                 HStack(spacing: 6) {
                     Image(systemName: "info.circle")
@@ -398,8 +413,9 @@ struct ContentHubViewContent: View {
                         .foregroundStyle(Theme.muted)
                     Spacer()
                     if bindings.count > 0 || loggedInCount > 0 {
-                        Button("去采集") { app.collectSocialMetrics() }
+                        Button(app.socialCollecting ? "采集中…" : "去采集") { app.collectSocialMetrics() }
                             .buttonStyle(GhostButtonStyle())
+                            .disabled(app.socialCollecting)
                     }
                 }
             }

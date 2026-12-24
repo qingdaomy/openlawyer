@@ -97,6 +97,9 @@ final class AppState: ObservableObject {
     @Published var matters: [Matter] = []
     @Published var douyinMetrics: DouyinMetricsSummary?
     @Published var platformMetrics: [String: HubMetricSnapshot] = [:]
+    @Published var socialCollecting = false
+    @Published var socialMetricsStatus = ""
+    @Published var platformBrowser: String = UserDefaults.standard.string(forKey: "openlawyer.platform_browser") ?? "system"
     @Published var production: ProductionState?
     private var productionTimer: Timer?
     @Published var runs: [GenerationRun] = []
@@ -197,6 +200,7 @@ final class AppState: ObservableObject {
     private let webServer = LocalWebServer()
     private var mcpClient: MCPClient?
     @Published var unreadThreads: Set<String> = []
+    private var socialCollectInFlight = false
     private var knownMessageIDs: Set<String> = []
     private var didLoadMessages = false
     /// taskId -> "kind:id:name"，用于同一任务内的后续追问继续沿用技能/专家规范。
@@ -270,10 +274,10 @@ final class AppState: ObservableObject {
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-            self?.collectSocialMetrics()
+            self?.collectSocialMetrics(interactive: false)
         }
         Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.collectSocialMetrics() }
+            Task { @MainActor in self?.collectSocialMetrics(interactive: false) }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             self?.startMCP()
@@ -384,14 +388,36 @@ final class AppState: ObservableObject {
         platformMetrics = metrics
     }
 
-    func collectSocialMetrics() {
+    func setPlatformBrowser(_ value: String) {
+        platformBrowser = value
+        PlatformBrowserSettings.set(value)
+    }
+
+    func collectSocialMetrics(interactive: Bool = true) {
+        guard !socialCollectInFlight else {
+            if interactive { showToast("正在采集平台数据，请稍候…") }
+            return
+        }
+        socialCollectInFlight = true
+        if interactive {
+            socialCollecting = true
+            socialMetricsStatus = "正在准备浏览器会话并采集数据（首次会自动安装依赖）…"
+        }
         Task {
-            let ok = await Task.detached(priority: .utility) {
-                SocialMetricsCollector.collect()
+            let result = await Task.detached(priority: .utility) {
+                SocialMetricsCollector.collect(interactive: interactive)
             }.value
             await MainActor.run {
-                self.reloadSocialMetrics()
-                if ok { self.showToast("新媒体数据已更新") }
+                self.socialCollectInFlight = false
+                if interactive {
+                    self.socialCollecting = false
+                    self.socialMetricsStatus = result.message
+                    self.reloadSocialMetrics()
+                    self.showToast(result.message)
+                } else if result.ok {
+                    self.socialMetricsStatus = result.message
+                    self.reloadSocialMetrics()
+                }
             }
         }
     }
@@ -421,11 +447,11 @@ final class AppState: ObservableObject {
         }
     }
 
-    func refreshPlatformSessions() {
+    func refreshPlatformSessions(interactive: Bool = false) {
         guard !platformChecking else { return }
         platformChecking = true
         Task {
-            let result = await PlatformSessionChecker.checkAll()
+            let result = await PlatformSessionChecker.checkAll(interactive: interactive)
             await MainActor.run {
                 self.platformSessions = result
                 self.platformChecking = false
@@ -1442,7 +1468,7 @@ final class AppState: ObservableObject {
                 collectSocialMetrics()
             case "refreshSessions":
                 openContent(nil)
-                refreshPlatformSessions()
+                refreshPlatformSessions(interactive: true)
             case "overview":
                 openContent(nil)
             default:
@@ -1592,15 +1618,16 @@ final class AppState: ObservableObject {
         }
     }
 
-    func send(_ text: String, imageData: Data? = nil, taskId explicitTaskId: String? = nil) {
-        send(text, imageData: imageData, thread: chatThread, echoUserMessage: true, taskId: explicitTaskId)
+    func send(_ text: String, imageData: Data? = nil, taskId explicitTaskId: String? = nil, visibleText: String? = nil) {
+        send(text, imageData: imageData, thread: chatThread, echoUserMessage: true, taskId: explicitTaskId, visibleText: visibleText)
     }
 
     func send(_ text: String,
               imageData: Data?,
               thread overrideThread: String,
               echoUserMessage: Bool,
-              taskId explicitTaskId: String? = nil) {
+              taskId explicitTaskId: String? = nil,
+              visibleText: String? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || imageData != nil else { return }
 
@@ -1617,6 +1644,8 @@ final class AppState: ObservableObject {
         } else if let recipe {
             let note = recipe.instruction.isEmpty ? "" : " · \(recipe.instruction.prefix(80))"
             display = "【合同配方】\(recipe.template.name)\(note)"
+        } else if let visibleText, !visibleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            display = visibleText
         } else {
             display = imageData == nil ? prompt : "\(prompt) [图片]"
         }
@@ -3141,7 +3170,7 @@ final class AppState: ObservableObject {
         Task {
             var lines: [String] = []
             for target in (platforms ?? PlatformTarget.allCases) {
-                let session = await PlatformSessionChecker.check(target)
+                let session = await PlatformSessionChecker.check(target, interactive: true)
                 guard session.loggedIn else {
                     lines.append("\(target.name)：登录失效，未发布")
                     continue

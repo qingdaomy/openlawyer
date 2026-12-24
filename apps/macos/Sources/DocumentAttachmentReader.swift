@@ -29,7 +29,7 @@ enum DocumentAttachmentReader {
         guard let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return .failure(.message("未能从「\(url.lastPathComponent)」读取到可用文字"))
         }
-        let limit = 200_000
+        let limit = 80_000
         let truncated = text.count > limit
         return .success((String(text.prefix(limit)), truncated))
     }
@@ -59,7 +59,26 @@ enum DocumentAttachmentReader {
     }
 
     private static func decodeXML(_ raw: String) -> String {
-        raw.replacingOccurrences(of: "&lt;", with: "<")
+        var text = raw
+        // 解码 &#65307; / &#xFF1B; 等数字字符引用（Excel 常把中文全角标点编码成数字实体）
+        if let regex = try? NSRegularExpression(pattern: #"&#(x?[0-9A-Fa-f]+);"#, options: []) {
+            let ns = text as NSString
+            let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            for match in matches.reversed() {
+                let token = ns.substring(with: match.range(at: 1))
+                let value: UInt32?
+                if token.lowercased().hasPrefix("x") {
+                    value = UInt32(token.dropFirst(), radix: 16)
+                } else {
+                    value = UInt32(token)
+                }
+                guard let value, let scalar = Unicode.Scalar(value) else { continue }
+                if let range = Range(match.range, in: text) {
+                    text.replaceSubrange(range, with: String(Character(scalar)))
+                }
+            }
+        }
+        return text.replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
             .replacingOccurrences(of: "&quot;", with: "\"")
             .replacingOccurrences(of: "&apos;", with: "'")
