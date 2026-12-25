@@ -8,7 +8,6 @@ struct LegalDocumentsSection: View {
     @EnvironmentObject var app: AppState
     @State private var query = ""
     @State private var selectedCategory = "全部"
-    @State private var showPublicLibrary = false
     @State private var detailTemplate: LegalDocumentTemplate?
     @State private var draftingTemplate: LegalDocumentTemplate?
     @State private var importing = false
@@ -22,8 +21,16 @@ struct LegalDocumentsSection: View {
         LegalDocumentTemplateLibrary.search(query, category: selectedCategory, in: app.documentTemplates)
     }
 
-    private var importedPublicCount: Int {
-        app.documentTemplates.filter { $0.isPublicStandard && !$0.builtin }.count
+    private var spc2025Count: Int {
+        app.documentTemplates.filter { $0.source.contains("最高法 2025") }.count
+    }
+
+    private var commonPublicCount: Int {
+        app.documentTemplates.filter { $0.isPublicStandard && !$0.source.contains("最高法 2025") }.count
+    }
+
+    private var customTemplateCount: Int {
+        app.documentTemplates.filter { !$0.builtin }.count
     }
 
     var body: some View {
@@ -31,10 +38,6 @@ struct LegalDocumentsSection: View {
             headerPanel
             searchPanel
             gridPanel
-        }
-        .sheet(isPresented: $showPublicLibrary) {
-            PublicDocumentTemplateLibrarySheet()
-                .environmentObject(app)
         }
         .sheet(item: $detailTemplate) { template in
             LegalDocumentTemplateDetailSheet(template: template)
@@ -53,7 +56,7 @@ struct LegalDocumentsSection: View {
                     Text("文书模板与起草")
                         .scaledFont(size: 12.5, weight: .medium)
                         .foregroundStyle(Theme.text)
-                    Text("导入律师自有文书模板、检索模板，或把国内公开标准文书模板导入系统；阅卷分析完成后可直接选择模板起草文书。")
+                    Text("已直接内置国内公开标准文书模板，含最高人民法院 2025 年 113 份要素式示范文本，无需手动导入；支持导入律师自有模板文件、查询模板，并在阅卷分析后直接选择模板起草文书。")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -69,21 +72,13 @@ struct LegalDocumentsSection: View {
                 .disabled(importing)
                 .help("支持 PDF、Word、RTF、TXT、Markdown 文书模板，本地解析，不上传原文件")
 
-                Button {
-                    showPublicLibrary = true
-                } label: {
-                    Label("公开标准模板库", systemImage: "building.columns")
-                        .scaledFont(size: 11.5, weight: .medium)
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .help("浏览并导入国内公开常用标准文书模板：起诉状、答辩状、上诉状、保全申请、执行申请、仲裁、律师函、法律意见书等")
             }
 
             HStack(spacing: 10) {
                 statChip("模板总数", value: "\(app.documentTemplates.count)", tint: Theme.accent)
-                statChip("内置常用", value: "\(app.documentTemplates.filter(\.builtin).count)", tint: Theme.teal)
-                statChip("公开标准已导入", value: "\(importedPublicCount) / \(LegalDocumentTemplateLibrary.publicCatalog.count)", tint: Theme.purple)
-                statChip("我的/导入模板", value: "\(app.documentTemplates.filter { !$0.builtin }.count)", tint: Theme.amber)
+                statChip("最高法 2025 示范文本", value: "\(spc2025Count)", tint: Theme.purple)
+                statChip("常用公开标准模板", value: "\(commonPublicCount)", tint: Theme.teal)
+                statChip("我的/导入模板", value: "\(customTemplateCount)", tint: Theme.amber)
                 Spacer()
                 if importing {
                     HStack(spacing: 6) {
@@ -120,7 +115,7 @@ struct LegalDocumentsSection: View {
                 Image(systemName: "magnifyingglass")
                     .scaledFont(size: 11.5)
                     .foregroundStyle(Theme.muted)
-                TextField("查询文书模板：输入名称、案由、类别或关键词，例如：起诉状、答辩、保全、劳动仲裁、律师函…", text: $query)
+                TextField("查询文书模板：输入名称、案由、类别或关键词，例如：买卖合同起诉状、劳动争议、知识产权、保全执行、律师函、最高法2025…", text: $query)
                     .textFieldStyle(.plain)
                     .scaledFont(size: 12)
                     .foregroundStyle(Theme.text)
@@ -187,8 +182,8 @@ struct LegalDocumentsSection: View {
                         .scaledFont(size: 13, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text(app.documentTemplates.isEmpty
-                         ? "点击「导入模板文件」导入律师自有模板，或从「公开标准模板库」导入国内公开常用标准文书格式。"
-                         : "可以更换关键词或清空类别筛选，也可以从「公开标准模板库」继续导入标准模板。")
+                         ? "点击「导入模板文件」导入律师自有模板文件。"
+                         : "可以更换关键词或清空类别筛选；公开标准模板与最高法 2025 要素式示范文本已直接内置。")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.muted)
                         .multilineTextAlignment(.center)
@@ -198,12 +193,8 @@ struct LegalDocumentsSection: View {
                                 query = ""
                                 selectedCategory = "全部"
                             }
-                            .buttonStyle(GhostButtonStyle())
+                            .buttonStyle(PrimaryButtonStyle())
                         }
-                        Button("从公开标准模板库导入") {
-                            showPublicLibrary = true
-                        }
-                        .buttonStyle(PrimaryButtonStyle())
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -303,14 +294,14 @@ private struct LegalDocumentTemplateCard: View {
     let onDraft: () -> Void
 
     private var badgeText: String {
-        if template.builtin { return "内置" }
         if template.isPublicStandard { return "公开标准" }
+        if template.builtin { return "内置" }
         return "我的/导入"
     }
 
     private var badgeTint: Color {
-        if template.builtin { return Theme.teal }
         if template.isPublicStandard { return Theme.purple }
+        if template.builtin { return Theme.teal }
         return Theme.amber
     }
 
@@ -423,7 +414,7 @@ struct LegalDocumentTemplateDetailSheet: View {
                             .padding(.vertical, 3)
                             .background(Capsule().fill(Theme.accent.opacity(0.12)))
                             .foregroundStyle(Theme.accent)
-                        Text(liveTemplate.builtin ? "内置模板" : (liveTemplate.isPublicStandard ? "公开标准模板" : "我的/导入模板"))
+                        Text(liveTemplate.isPublicStandard ? "公开标准模板" : (liveTemplate.builtin ? "内置模板" : "我的/导入模板"))
                             .scaledMono(8.5)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
@@ -548,200 +539,6 @@ struct LegalDocumentTemplateDetailSheet: View {
     }
 }
 
-// MARK: - 国内公开标准文书模板库
-
-struct PublicDocumentTemplateLibrarySheet: View {
-    @EnvironmentObject var app: AppState
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var query = ""
-    @State private var selectedIDs: Set<String> = []
-
-    private var importedIDs: Set<String> {
-        Set(app.documentTemplates.map(\.id))
-    }
-
-    private var catalog: [LegalDocumentTemplate] {
-        let tokens = query.lowercased().split(whereSeparator: { $0.isWhitespace || $0 == "，" || $0 == "," }).map(String.init)
-        guard !tokens.isEmpty else { return LegalDocumentTemplateLibrary.publicCatalog }
-        return LegalDocumentTemplateLibrary.publicCatalog.filter { item in
-            tokens.allSatisfy { item.searchText.contains($0) }
-        }
-    }
-
-    private var pendingImportable: [LegalDocumentTemplate] {
-        catalog.filter { !importedIDs.contains($0.id) }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("国内公开标准文书模板库")
-                        .scaledFont(size: 16, weight: .semibold)
-                        .foregroundStyle(Theme.text)
-                    Text("按现行法律文书通行格式整理的常用标准模板；勾选后导入系统，导入后即可在「办案 → 文书」查询、预览和起草。")
-                        .scaledFont(size: 10.5)
-                        .foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
-                Button("关闭") { dismiss() }
-                    .buttonStyle(GhostButtonStyle())
-            }
-
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .scaledFont(size: 11)
-                    .foregroundStyle(Theme.muted)
-                TextField("查询公开标准模板，例如：上诉状、保全、执行、劳动仲裁、取保候审、律师函…", text: $query)
-                    .textFieldStyle(.plain)
-                    .scaledFont(size: 11.5)
-                    .foregroundStyle(Theme.text)
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .scaledFont(size: 11)
-                            .foregroundStyle(Theme.muted)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panel))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border, lineWidth: 1))
-
-            HStack(spacing: 8) {
-                Button {
-                    let selectable = Set(pendingImportable.map(\.id))
-                    if selectable.isSubset(of: selectedIDs) {
-                        selectedIDs.subtract(selectable)
-                    } else {
-                        selectedIDs.formUnion(selectable)
-                    }
-                } label: {
-                    Label("选择全部未导入（\(pendingImportable.count)）", systemImage: "checklist")
-                        .scaledFont(size: 11, weight: .medium)
-                }
-                .buttonStyle(GhostButtonStyle())
-                .disabled(pendingImportable.isEmpty)
-
-                Spacer()
-                Text("公开标准库 \(catalog.count) 项 · 已导入 \(app.documentTemplates.filter { $0.isPublicStandard && !$0.builtin }.count) 项 · 已选 \(selectedIDs.count) 项")
-                    .scaledFont(size: 9.5)
-                    .foregroundStyle(Theme.muted)
-                Button {
-                    let ids = Array(selectedIDs)
-                    let added = app.importPublicDocumentTemplates(ids: ids)
-                    if added > 0 { selectedIDs.removeAll() }
-                } label: {
-                    Label("导入所选（\(selectedIDs.count)）", systemImage: "tray.and.arrow.down")
-                        .scaledFont(size: 11.5, weight: .semibold)
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(selectedIDs.isEmpty)
-            }
-
-            Divider().overlay(Theme.border)
-
-            ScrollView {
-                LazyVStack(spacing: 8) {
-                    ForEach(catalog) { item in
-                        publicRow(item)
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-            .frame(maxHeight: .infinity)
-
-            Text("说明：模板为公开通行文书格式整理，具体案件应结合证据、管辖法院及现行法律核验后使用；导入后保存在本机，可随时删除。")
-                .scaledFont(size: 9.5)
-                .foregroundStyle(Theme.muted)
-        }
-        .padding(18)
-        .frame(width: 760, height: 640)
-        .background(Theme.bg)
-    }
-
-    private func publicRow(_ item: LegalDocumentTemplate) -> some View {
-        let isImported = importedIDs.contains(item.id)
-        let isSelected = selectedIDs.contains(item.id)
-        return HStack(alignment: .top, spacing: 10) {
-            Button {
-                guard !isImported else { return }
-                if isSelected {
-                    selectedIDs.remove(item.id)
-                } else {
-                    selectedIDs.insert(item.id)
-                }
-            } label: {
-                Image(systemName: isImported ? "checkmark.seal.fill" : (isSelected ? "checkmark.square.fill" : "square"))
-                    .scaledFont(size: 15, weight: .medium)
-                    .foregroundStyle(isImported ? Theme.green : (isSelected ? Theme.accent : Theme.muted))
-                    .padding(.top, 1)
-            }
-            .buttonStyle(.plain)
-            .disabled(isImported)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(item.name)
-                        .scaledFont(size: 12.5, weight: .semibold)
-                        .foregroundStyle(Theme.text)
-                    Text(item.category)
-                        .scaledMono(8)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Theme.purple.opacity(0.12)))
-                        .foregroundStyle(Theme.purple)
-                    if isImported {
-                        Text("已导入")
-                            .scaledMono(8)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Theme.green.opacity(0.12)))
-                            .foregroundStyle(Theme.green)
-                    }
-                }
-                Text(item.summary)
-                    .scaledFont(size: 10.5)
-                    .foregroundStyle(Theme.secondary)
-                    .lineSpacing(2)
-                    .lineLimit(2)
-                HStack(spacing: 8) {
-                    Text("\(item.charCount) 字")
-                        .scaledMono(8.5)
-                        .foregroundStyle(Theme.muted)
-                    Text(item.source)
-                        .scaledFont(size: 9)
-                        .foregroundStyle(Theme.muted)
-                    Spacer()
-                    if !isImported {
-                        Button("仅导入此项") {
-                            _ = app.importPublicDocumentTemplates(ids: [item.id])
-                            selectedIDs.remove(item.id)
-                        }
-                        .buttonStyle(GhostButtonStyle())
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isSelected ? Theme.accent.opacity(0.07) : Theme.panel)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(isSelected ? Theme.accent.opacity(0.4) : Theme.border, lineWidth: 1)
-        )
-    }
-}
-
 // MARK: - 文书起草流程（选择模板 → 补充要求 → 起草 → 编辑保存）
 
 struct DocumentDraftingSheet: View {
@@ -772,7 +569,6 @@ struct DocumentDraftingSheet: View {
     @State private var draftReloadToken = UUID().uuidString
     @State private var draftBridge = EvidenceEditorBridge()
     @State private var draftTask: Task<Void, Never>?
-    @State private var showPublicLibrary = false
     @State private var importing = false
     @State private var importMessage = ""
     @State private var savedURL: URL?
@@ -818,10 +614,6 @@ struct DocumentDraftingSheet: View {
         .onDisappear {
             draftTask?.cancel()
         }
-        .sheet(isPresented: $showPublicLibrary) {
-            PublicDocumentTemplateLibrarySheet()
-                .environmentObject(app)
-        }
     }
 
     private var currentTemplate: LegalDocumentTemplate? {
@@ -861,13 +653,6 @@ struct DocumentDraftingSheet: View {
             Spacer()
             if phase == .pick, !generating {
                 Button {
-                    showPublicLibrary = true
-                } label: {
-                    Label("公开标准模板库", systemImage: "building.columns")
-                        .scaledFont(size: 11, weight: .medium)
-                }
-                .buttonStyle(GhostButtonStyle())
-                Button {
                     pickTemplateFiles()
                 } label: {
                     Label("导入模板文件", systemImage: "square.and.arrow.down")
@@ -898,7 +683,7 @@ struct DocumentDraftingSheet: View {
         if let reviewRecord {
             return "基于本次阅卷分析（\(reviewRecord.caseTypeTitle) · \(reviewRecord.materialTitles.joined(separator: " · ")) · 阅卷报告 \(reviewRecord.result.count) 字）起草"
         }
-        return "选择模板并填写案情材料，起草完成后可直接编辑并保存到工作文档"
+        return "已内置公开标准模板与最高法 2025 要素式示范文本；选择模板并填写案情材料，起草完成后可直接编辑并保存到工作文档"
     }
 
     // MARK: 选择模板
@@ -990,21 +775,18 @@ struct DocumentDraftingSheet: View {
                     Text("没有找到匹配的文书模板")
                         .scaledFont(size: 12.5, weight: .semibold)
                         .foregroundStyle(Theme.text)
-                    Text("可以换个关键词，或从公开标准模板库导入更多模板，也可以导入自己的模板文件。")
+                    Text("可以换个关键词或清空类别筛选；公开标准模板与最高法 2025 要素式示范文本已直接内置，也可以导入自己的模板文件。")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.muted)
+                        .multilineTextAlignment(.center)
                     HStack(spacing: 8) {
                         if !query.isEmpty || category != "全部" {
                             Button("清空筛选") {
                                 query = ""
                                 category = "全部"
                             }
-                            .buttonStyle(GhostButtonStyle())
+                            .buttonStyle(PrimaryButtonStyle())
                         }
-                        Button("从公开标准模板库导入") {
-                            showPublicLibrary = true
-                        }
-                        .buttonStyle(PrimaryButtonStyle())
                         Button("导入模板文件") {
                             pickTemplateFiles()
                         }
@@ -1112,7 +894,7 @@ struct DocumentDraftingSheet: View {
                                     .padding(.vertical, 2)
                                     .background(Capsule().fill(Theme.accent.opacity(0.12)))
                                     .foregroundStyle(Theme.accent)
-                                Text(template.builtin ? "内置模板" : (template.isPublicStandard ? "公开标准模板" : "我的/导入模板"))
+                                Text(template.isPublicStandard ? "公开标准模板" : (template.builtin ? "内置模板" : "我的/导入模板"))
                                     .scaledMono(8.5)
                                     .foregroundStyle(Theme.muted)
                             }

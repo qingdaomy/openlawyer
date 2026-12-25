@@ -135,3 +135,21 @@ mentioned in skill bodies are not bundled or executed automatically by the app.
   due-diligence management/capital-markets checks, M&A, private equity/VC,
   ABS/REITs and bankruptcy claims, AI algorithm filing, SOE/FDI compliance,
   marketing/trademark/medical compliance, general-counsel work and report proofreading.
+
+## 文书模板数据
+
+### qwertyzhu/cn-lawyer-ai-toolbox（最高法 2025 要素式示范文本结构化数据）
+
+- Project: https://github.com/qwertyzhu/cn-lawyer-ai-toolbox
+- License: Apache-2.0 (`tools/legal-skills/third_party/qwertyzhu-cn-lawyer-ai-toolbox-LICENSE`)
+- NOTICE preserved at `tools/legal-skills/third_party/qwertyzhu-cn-lawyer-ai-toolbox-NOTICE`
+- Usage: `apps/macos/Sources/Resources/spc-2025-templates.json` — 113 份最高人民法院
+  2025 年部分案件起诉状答辩状要素式示范文本（法〔2025〕82号）的结构化整理数据，
+  转换为本应用文书模板格式随应用本地内置；来源为公开示范文本。
+
+### liujunchao-nju/legal-writing-samples（文书要素与结构参考）
+
+- Project: https://github.com/liujunchao-nju/legal-writing-samples
+- License: MIT (`tools/legal-skills/third_party/liujunchao-nju-legal-writing-samples-LICENSE`)
+- Usage: reference for element/structure wording of 民事反诉状、支付令申请书、
+  刑事辩护词等通用标准文书模板。

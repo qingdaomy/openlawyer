@@ -37,7 +37,7 @@ struct LegalDocumentTemplate: Codable, Hashable, Identifiable {
     var charCount: Int { body.count }
 
     var isPublicStandard: Bool {
-        source.contains("公开") || tags.contains("公开标准")
+        source.contains("公开") || source.contains("示范文本") || tags.contains("公开标准")
     }
 }
 
@@ -70,11 +70,51 @@ enum LegalDocumentTemplateLibrary {
         }
     }
 
-    static func all() -> [LegalDocumentTemplate] {
-        let custom = loadCustom().filter { item in
-            !builtins.contains { $0.id == item.id }
+    private struct SPCSeed: Decodable {
+        let id: String
+        let name: String
+        let category: String
+        let summary: String
+        let body: String
+        let fields: [LegalDocumentField]
+        let tags: [String]
+    }
+
+    /// 最高人民法院 2025 年部分案件起诉状答辩状要素式示范文本（法〔2025〕82号，113 份）。
+    /// 数据来源：qwertyzhu/cn-lawyer-ai-toolbox（Apache-2.0）整理的公开示范文本结构化数据。
+    static let spc2025Templates: [LegalDocumentTemplate] = {
+        guard let url = Bundle.main.url(forResource: "spc-2025-templates", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let seeds = try? JSONDecoder().decode([SPCSeed].self, from: data) else {
+            return []
         }
-        return builtins + custom
+        return seeds.map { seed in
+            LegalDocumentTemplate(
+                id: seed.id,
+                name: seed.name,
+                category: seed.category,
+                summary: seed.summary,
+                body: seed.body,
+                fields: seed.fields,
+                tags: seed.tags,
+                source: "最高法 2025 要素式示范文本（法〔2025〕82号）",
+                builtin: true
+            )
+        }
+    }()
+
+    static let publicTemplates: [LegalDocumentTemplate] = publicCatalog.map { item in
+        var copy = item
+        copy.builtin = true
+        return copy
+    }
+
+    static let bundledTemplates: [LegalDocumentTemplate] = builtins + publicTemplates + spc2025Templates
+
+    static func all() -> [LegalDocumentTemplate] {
+        let builtinIDs = Set(bundledTemplates.map(\.id))
+        let custom = loadCustom().filter { !builtinIDs.contains($0.id) }
+        return bundledTemplates + custom
     }
 
     static func search(_ query: String, category: String = "全部", in templates: [LegalDocumentTemplate]) -> [LegalDocumentTemplate] {
@@ -95,9 +135,14 @@ enum LegalDocumentTemplateLibrary {
     }
 
     static func categories(in templates: [LegalDocumentTemplate]) -> [String] {
-        var seen = Set<String>()
-        var result: [String] = []
-        for template in templates where seen.insert(template.category).inserted {
+        let present = Set(templates.map(\.category))
+        let preferred = [
+            "民商事", "知识产权", "行政争议", "刑事辩护", "保全执行",
+            "海事海商", "国家赔偿", "环境资源", "仲裁劳动", "诉讼文书",
+            "律师函件", "合同协议", "其他"
+        ]
+        var result = preferred.filter { present.contains($0) }
+        for template in templates where !result.contains(template.category) {
             result.append(template.category)
         }
         return result
@@ -938,6 +983,459 @@ enum LegalDocumentTemplateLibrary {
             """,
             fields: standardFields,
             tags: ["行政复议", "行政", "复议申请", "公开标准"],
+            source: "国内公开常用标准格式",
+            builtin: false
+        ),
+        LegalDocumentTemplate(
+            id: "doc-public-counterclaim",
+            name: "民事反诉状",
+            category: "诉讼文书",
+            summary: "本诉被告在法庭辩论结束前针对本诉原告提出独立反请求的标准格式，强调反诉牵连性与请求可执行性。",
+            body: """
+            民事反诉状
+
+            反诉人（本诉被告）：××（姓名/名称、住所、联系方式）
+            被反诉人（本诉原告）：××（姓名/名称、住所、联系方式）
+
+            案号：××
+            案由：××纠纷
+
+            反诉请求：
+            1. 请求判令被反诉人向反诉人支付××款人民币××元及利息/违约金；
+            2. 请求判令被反诉人承担本案本诉及反诉诉讼费用。
+
+            事实与理由：
+            一、本诉与反诉的牵连关系（基于同一合同/同一事实或同一法律关系）。
+            二、反诉请求所依据的事实经过（按时间顺序写明履行、违约、损失等）。
+            三、反诉请求的计算方式与法律依据（写明请求权基础及具体法条）。
+            四、证据与事实的对应关系。
+
+            此致
+            受理本诉的××人民法院
+
+            反诉人：××
+            ××××年××月××日
+            """,
+            fields: standardFields,
+            tags: ["反诉状", "反诉", "民事", "公开标准"],
+            source: "国内公开常用标准格式",
+            builtin: false
+        ),
+        LegalDocumentTemplate(
+            id: "doc-public-payment-order",
+            name: "支付令申请书",
+            category: "保全执行",
+            summary: "债权债务关系明确、无对待给付义务且支付令可送达时，向基层法院申请支付令的标准格式。",
+            body: """
+            支付令申请书
+
+            申请人（债权人）：××（姓名/名称、住所、联系方式）
+            被申请人（债务人）：××（姓名/名称、住所、联系方式）
+
+            请求事项：
+            请求依法向被申请人发出支付令，督促被申请人自收到支付令之日起十五日内向申请人支付××款人民币××元（或交付有价证券××）。
+
+            事实与理由：
+            申请人与被申请人之间的债权债务关系明确、合法、已到期且数额确定（写明合同、借条、结算单等基础事实）。被申请人对申请人不存在对待给付义务，支付令能够送达被申请人。依据《中华人民共和国民事诉讼法》关于督促程序的规定，特提出申请。
+
+            此致
+            ××基层人民法院
+
+            申请人：××
+            ××××年××月××日
+
+            附：债权凭证、送达地址及其他证据材料。
+            """,
+            fields: standardFields,
+            tags: ["支付令", "督促程序", "债权", "公开标准"],
+            source: "国内公开常用标准格式",
+            builtin: false
+        ),
+        LegalDocumentTemplate(
+            id: "doc-public-criminal-defense-speech",
+            name: "刑事辩护词",
+            category: "刑事辩护",
+            summary: "刑事法庭辩论阶段发表的辩护词标准格式，围绕事实证据、定性、共同犯罪地位、从宽情节与量刑建议展开。",
+            body: """
+            辩护词
+
+            审判长、审判员（人民陪审员）：
+
+            ××律师事务所接受××的委托/人民法院指定，指派××律师担任被告人××涉嫌××罪一案的辩护人。庭前辩护人已查阅案卷、会见被告人并参加庭审，现依据事实与法律发表如下辩护意见：
+
+            一、对指控的总体意见
+            明确作无罪辩护或罪轻辩护，概括核心观点。
+
+            二、事实与证据方面的意见
+            围绕证据合法性、真实性、关联性及证明标准，指出证据链缺口、矛盾及非法证据排除线索。
+
+            三、罪名与定性方面的意见
+            围绕犯罪构成要件、主观故意、客观行为、因果关系及此罪与彼罪发表意见。
+
+            四、共同犯罪中的地位与作用
+            如被告人系从犯、胁从犯，结合分工、参与程度、获利情况论证其地位作用。
+
+            五、从轻、减轻、免除处罚情节
+            逐项列明自首、坦白、立功、认罪认罚、退赃退赔、取得谅解、初犯偶犯、法益修复等情节及证据依据。
+
+            六、量刑建议
+            结合法定及酌定量刑情节，提出明确、具体的量刑意见或适用缓刑建议。
+
+            综上，请求人民法院依法查明事实，作出公正裁判。
+
+            辩护人：××律师
+            ××律师事务所
+            ××××年××月××日
+            """,
+            fields: standardFields,
+            tags: ["辩护词", "刑事", "庭审辩论", "公开标准"],
+            source: "国内公开常用标准格式",
+            builtin: false
+        ),
+        LegalDocumentTemplate(
+            id: "doc-public-criminal-complaint",
+            name: "刑事控告书",
+            category: "刑事辩护",
+            summary: "被害人或其法定代理人、近亲属向公安机关、人民检察院控告犯罪事实、请求依法立案追究刑事责任的文书。",
+            body: """
+            刑事控告书
+
+            控告人：××（姓名、性别、出生日期、身份证号、住址、联系电话；单位控告写明名称、住所、法定代表人）
+            被控告人：××（姓名、身份信息、住址、联系方式，已知情况下填写）
+
+            控告请求：
+            1. 请求依法对被控告人××涉嫌××罪一案立案侦查/受理审查；
+            2. 请求依法追究被控告人的刑事责任；
+            3. 请求依法追缴违法所得、责令退赔并赔偿控告人损失。
+
+            事实与理由：
+            一、控告人与被控告人的关系及案件背景。
+            二、被控告人涉嫌犯罪的事实经过（时间、地点、行为、手段、金额、后果，按时间顺序列明）。
+            三、涉嫌罪名及法律依据（对应《中华人民共和国刑法》相关条文及构成要件）。
+            四、证据线索及证据材料清单（列明证据名称、来源及证明内容）。
+
+            此致
+            ××公安局/××人民检察院
+
+            控告人：××
+            ××××年××月××日
+            """,
+            fields: standardFields,
+            tags: ["刑事控告", "报案", "刑事", "公开标准"],
+            source: "国内公开常用标准格式",
+            builtin: false
+        ),
+        LegalDocumentTemplate(
+            id: "doc-public-criminal-incidental-civil",
+            name: "刑事附带民事起诉状",
+            category: "刑事辩护",
+            summary: "被害人因被告人的犯罪行为遭受物质损失，在刑事诉讼过程中提起附带民事诉讼的标准格式。",
+            body: """
+            刑事附带民事起诉状
+
+            附带民事诉讼原告人：××（姓名/名称、住所、联系方式）
+            附带民事诉讼被告人：××（姓名/名称、住所、联系方式）
+
+            刑事案号/阶段：××
+
+            附带民事诉讼请求：
+            1. 请求判令被告人赔偿原告人医疗费、误工费、护理费、交通费、住院伙食补助费、残疾赔偿金/死亡赔偿金、丧葬费等物质损失共计人民币××元；
+            2. 请求判令被告人赔偿财产损失/精神损害抚慰金（依法可主张的范围内）人民币××元；
+            3. 本案诉讼费用由被告人承担。
+
+            事实与理由：
+            一、被告人的犯罪行为及造成的损害后果（时间、地点、行为、伤情/财产损失）。
+            二、原告人的损失明细及计算依据（逐项列明医疗票据、鉴定意见、收入证明等）。
+            三、被告人的犯罪行为与原告人损失之间具有因果关系。
+            四、法律依据及证据清单。
+
+            此致
+            ××人民法院
+
+            附民原告人：××
+            ××××年××月××日
+            """,
+            fields: standardFields,
+            tags: ["附带民事", "刑事", "赔偿", "公开标准"],
+            source: "国内公开常用标准格式",
+            builtin: false
+        ),
+        LegalDocumentTemplate(
+            id: "doc-public-protection-order",
+            name: "人身安全保护令申请书",
+            category: "诉讼文书",
+            summary: "遭受家庭暴力或面临家庭暴力现实危险的当事人向法院申请人身安全保护令的标准格式。",
+            body: """
+            人身安全保护令申请书
+
+            申请人：××（姓名、性别、出生日期、身份证号、住址、联系电话）
+            被申请人：××（姓名、性别、出生日期、身份证号、住址、联系电话）
+
+            请求事项：
+            1. 禁止被申请人实施家庭暴力；
+            2. 禁止被申请人骚扰、跟踪、接触申请人及其相关近亲属；
+            3. 责令被申请人迁出申请人住所（如有必要）；
+            4. 禁止被申请人靠近申请人住所、工作单位、学校等经常出入场所（依法可申请的措施）。
+
+            事实与理由：
+            申请人与被申请人系××关系。被申请人于××年××月××日实施××家庭暴力行为（写明殴打、威胁、跟踪、骚扰等具体事实及报警、就医、伤情情况）。申请人面临家庭暴力现实危险，依据《中华人民共和国反家庭暴力法》相关规定，请求人民法院依法签发人身安全保护令。
+
+            此致
+            ××人民法院
+
+            申请人：××
+            ××××年××月××日
+
+            附：报警记录、伤情照片、病历、告诫书、证人证言等证据。
+            """,
+            fields: standardFields,
+            tags: ["人身安全保护令", "反家暴", "人格权", "公开标准"],
+            source: "国内公开常用标准格式",
+            builtin: false
+        ),
+        LegalDocumentTemplate(
+            id: "doc-public-personality-injunction",
+            name: "人格权侵害禁令申请书",
+            category: "诉讼文书",
+            summary: "民事主体的人格权正在或即将受到侵害时，依法向法院申请责令行为人停止有关行为的禁令申请书。",
+            body: """
+            人格权侵害禁令申请书
+
+            申请人：××（姓名/名称、住所、联系方式）
+            被申请人：××（姓名/名称、住所、联系方式）
+
+            请求事项：
+            请求依法责令被申请人立即停止××侵害申请人××权（如名誉权、肖像权、隐私权、个人信息权益等）的行为，包括删除相关信息、停止传播、停止使用等。
+
+            事实与理由：
+            一、申请人享有的民事权益及人格权基础。
+            二、被申请人正在实施或即将实施侵害行为的具体事实（平台、账号、链接、时间、内容、传播范围等）。
+            三、不及时制止将使申请人的合法权益受到难以弥补的损害或造成紧迫危险。
+            四、申请人愿意依法提供担保（如法院要求）。
+            五、依据《中华人民共和国民法典》第九百九十七条等规定提出申请。
+
+            此致
+            ××人民法院
+
+            申请人：××
+            ××××年××月××日
+
+            附：侵权内容截图、公证/时间戳、通知删除记录、主体信息等证据。
+            """,
+            fields: standardFields,
+            tags: ["人格权禁令", "禁令", "人格权", "公开标准"],
+            source: "国内公开常用标准格式",
+            builtin: false
+        ),
+        LegalDocumentTemplate(
+            id: "doc-public-behavior-preservation",
+            name: "行为保全申请书",
+            category: "保全执行",
+            summary: "在诉讼前或诉讼中申请责令对方作出一定行为或禁止其作出一定行为的保全申请书标准格式。",
+            body: """
+            行为保全申请书
+
+            申请人：××（姓名/名称、住所、联系方式）
+            被申请人：××（姓名/名称、住所、联系方式）
+
+            请求事项：
+            1. 请求依法责令被申请人立即停止××行为/不得实施××行为（写明具体行为内容、范围与期限）；
+            2. 请求依法责令被申请人立即履行××行为（如交付、协助等，依法可采取行为保全的情形）。
+
+            事实与理由：
+            一、申请人与被申请人之间的基础法律关系及争议。
+            二、被申请人的行为将导致申请人合法权益受到难以弥补的损害或造成其他紧迫危险（写明具体事实）。
+            三、请求事项具体、明确、具有可执行性，且不损害社会公共利益。
+            四、申请人愿以××方式提供担保。
+            五、依据《中华人民共和国民事诉讼法》关于行为保全的规定提出申请。
+
+            此致
+            ××人民法院
+
+            申请人：××
+            ××××年××月××日
+            """,
+            fields: standardFields,
+            tags: ["行为保全", "保全", "禁令", "公开标准"],
+            source: "国内公开常用标准格式",
+            builtin: false
+        ),
+        LegalDocumentTemplate(
+            id: "doc-public-investigation-order",
+            name: "律师调查令申请书",
+            category: "诉讼文书",
+            summary: "诉讼中代理律师因客观原因无法自行调查收集证据，申请法院签发律师调查令的标准格式。",
+            body: """
+            律师调查令申请书
+
+            申请人：××律师，××律师事务所
+            代理案件：××诉××××纠纷一案（案号：××）
+            被调查人/单位：××（名称、地址、联系方式）
+
+            请求事项：
+            请求人民法院签发律师调查令，准许申请人持令向被调查人调查收集以下证据：
+            1. ××（如不动产登记信息、银行账户流水、工商内档、婚姻登记信息等）；
+            2. 调查期间：××××年××月××日至××××年××月××日；
+            3. 证据形式及提供方式：××。
+
+            事实与理由：
+            上述证据系证明本案××事实的关键证据。申请人及当事人因客观原因无法自行收集（写明具体原因），该证据由被调查单位保存。依据相关规定，特申请贵院签发律师调查令，并附授权委托书、律师执业证复印件、所函及案件受理通知书等材料。
+
+            此致
+            ××人民法院
+
+            申请人：××律师
+            ××律师事务所
+            ××××年××月××日
+            """,
+            fields: standardFields,
+            tags: ["律师调查令", "调查取证", "律师", "公开标准"],
+            source: "国内公开常用标准格式",
+            builtin: false
+        ),
+        LegalDocumentTemplate(
+            id: "doc-public-public-summons",
+            name: "公示催告申请书",
+            category: "保全执行",
+            summary: "可以背书转让的票据、提单等丧失后，丧失票据权利的人向票据支付地法院申请公示催告的标准格式。",
+            body: """
+            公示催告申请书
+
+            申请人：××（姓名/名称、住所、联系方式）
+
+            请求事项：
+            1. 请求依法对遗失/被盗/灭失的××（票据种类、号码、出票日期、到期日、票面金额、出票人、付款人、收款人、背书人等）进行公示催告；
+            2. 请求依法宣告上述票据无效。
+
+            事实与理由：
+            申请人系上述票据的最后合法持有人。该票据于××××年××月××日因××原因丧失。依据《中华人民共和国民事诉讼法》关于公示催告程序的规定，申请贵院依法向支付人发出停止支付通知并发布公告，催告利害关系人申报权利。
+
+            此致
+            ××人民法院
+
+            申请人：××
+            ××××年××月××日
+
+            附：票据复印件、背书连续证明、挂失止付通知书、申请人主体资格材料等。
+            """,
+            fields: standardFields,
+            tags: ["公示催告", "票据", "特别程序", "公开标准"],
+            source: "国内公开常用标准格式",
+            builtin: false
+        ),
+        LegalDocumentTemplate(
+            id: "doc-public-bankruptcy-claim",
+            name: "破产债权申报书",
+            category: "保全执行",
+            summary: "债权人向管理人申报破产债权的标准格式，列明债权金额、构成、担保及事实依据。",
+            body: """
+            债权申报书
+
+            申报人（债权人）：××（姓名/名称、住所、联系方式）
+            债务人：××公司（破产管理人：××）
+
+            申报债权情况：
+            1. 债权总额：人民币××元（其中本金××元，利息××元，违约金××元，其他××元）；
+            2. 债权性质：普通债权/有财产担保债权/税款债权/职工债权等；
+            3. 债权到期日及是否已到期；
+            4. 是否已经诉讼/仲裁/执行及生效法律文书情况。
+
+            事实与理由：
+            一、债权形成原因及基础法律关系（合同签订、履行、借款、货款、担保等）。
+            二、债权金额计算明细（逐项列明本金、利息计算期间及利率、违约金依据）。
+            三、有无财产担保及担保物情况。
+            四、依据《中华人民共和国企业破产法》相关规定申报债权，请求管理人依法审查确认。
+
+            此致
+            ××公司管理人
+
+            申报人：××
+            ××××年××月××日
+
+            附：合同、对账单、转账凭证、催款记录、生效法律文书、主体资格材料等。
+            """,
+            fields: standardFields,
+            tags: ["破产债权申报", "破产", "债权", "公开标准"],
+            source: "国内公开常用标准格式",
+            builtin: false
+        ),
+        LegalDocumentTemplate(
+            id: "doc-public-dd-report",
+            name: "法律尽职调查报告",
+            category: "律师函件",
+            summary: "并购、投融资项目法律尽职调查报告标准结构，列明调查范围、方法、目标公司情况及风险与建议。",
+            body: """
+            法律尽职调查报告
+
+            致：××（委托方）
+            项目：××公司股权收购/投资项目
+            报告日期：××××年××月××日
+
+            一、引言与声明
+            受委托方委托，××律师事务所对目标公司开展法律尽职调查。本报告基于目标公司提供的文件及公开查询资料出具，报告使用范围、前提假设及责任限制见本部分。
+
+            二、调查范围与工作方法
+            列明核查文件清单、访谈、工商内档、诉讼执行、知识产权、不动产、劳动人事等核查方式及截止基准日。
+
+            三、目标公司基本情况
+            主体资格、股权结构、历史沿革、实际控制人、组织架构、分支机构。
+
+            四、重大法律问题与风险
+            按重大性分级列明：股权清晰性、出资实缴、资产权属、重大合同、劳动用工、税务、环保、知识产权、诉讼仲裁执行、行政处罚等，并写明事实、证据及法律依据。
+
+            五、结论与交易建议
+            归纳核心风险、交割前提条件、陈述保证与赔偿安排、整改建议及未决事项清单。
+
+            六、附件清单
+            文件清单、核查底稿、重要证照及资质。
+
+            ××律师事务所
+            经办律师：××
+            ××××年××月××日
+            """,
+            fields: standardFields,
+            tags: ["尽职调查", "尽调报告", "非诉", "公开标准"],
+            source: "国内公开常用标准格式",
+            builtin: false
+        ),
+        LegalDocumentTemplate(
+            id: "doc-public-divorce-agreement",
+            name: "离婚协议书",
+            category: "合同协议",
+            summary: "协议离婚双方就自愿离婚、子女抚养、财产及债务处理达成一致的协议书标准格式。",
+            body: """
+            离婚协议书
+
+            男方：××（姓名、身份证号、住址、联系电话）
+            女方：××（姓名、身份证号、住址、联系电话）
+
+            双方于××××年××月××日在××民政局登记结婚，现因感情破裂且无和好可能，自愿达成如下协议：
+
+            一、自愿离婚
+            双方自愿解除婚姻关系，并共同到婚姻登记机关办理离婚登记。
+
+            二、子女抚养、教育及探望
+            婚生子女××由××直接抚养，另一方每月支付抚养费人民币××元，支付方式及期限；教育、医疗等大额费用分担；探望时间与方式安排。
+
+            三、夫妻共同财产处理
+            房产、车辆、存款、股票、公积金、股权等逐项列明归属、过户与补偿安排；动产及个人物品处理。
+
+            四、夫妻共同债务处理
+            列明共同债务范围及偿还责任，约定一方对外债务由该方自行承担并及时告知债权人。
+
+            五、经济帮助与损害赔偿
+            如适用，约定一次性经济帮助、家务劳动补偿或损害赔偿。
+
+            六、违约责任与其他
+            逾期履行、隐瞒财产等违约责任；协议生效条件及争议解决。
+
+            本协议一式三份，双方各执一份，婚姻登记机关存档一份。
+
+            男方（签名）：××        女方（签名）：××
+            ××××年××月××日
+            """,
+            fields: standardFields,
+            tags: ["离婚协议", "婚姻家事", "协议", "公开标准"],
             source: "国内公开常用标准格式",
             builtin: false
         )

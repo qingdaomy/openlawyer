@@ -3982,30 +3982,6 @@ final class AppState: ObservableObject {
         return added
     }
 
-    @discardableResult
-    func importPublicDocumentTemplates(ids: [String]) -> Int {
-        let existingIDs = Set(documentTemplates.map(\.id))
-        let targetIDs = Set(ids)
-        let targets = LegalDocumentTemplateLibrary.publicCatalog.filter { targetIDs.contains($0.id) && !existingIDs.contains($0.id) }
-        var added = 0
-        for var template in targets {
-            template.builtin = false
-            template.source = "国内公开常用标准格式（已导入）"
-            template.tags = Array(Set(template.tags + ["公开标准", "已导入"]))
-            template.createdAt = Date()
-            template.updatedAt = Date()
-            documentTemplates.append(template)
-            added += 1
-        }
-        if added > 0 {
-            LegalDocumentTemplateLibrary.saveCustom(documentTemplates)
-            showToast("已导入 \(added) 个国内公开标准文书模板")
-        } else {
-            showToast("所选公开标准模板已在模板库中")
-        }
-        return added
-    }
-
     func saveContractTemplate(_ template: ContractTemplate) {
         if let index = contractTemplates.firstIndex(where: { $0.id == template.id }) {
             contractTemplates[index] = template
