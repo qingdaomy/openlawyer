@@ -1206,6 +1206,7 @@ struct EvidenceReadingView: View {
     @State private var loadTokens: [UUID: EvidenceLoadToken] = [:]
     @State private var reviewTask: Task<Void, Never>?
     @State private var reviewRunID = UUID()
+    @State private var selectedFileIDs: Set<UUID> = []
     @State private var showWorkDirectoryPicker = false
     @State private var result = ""
     @State private var errorMessage = ""
@@ -1271,6 +1272,7 @@ struct EvidenceReadingView: View {
                     passwordField
                     if !files.isEmpty {
                         VStack(spacing: 6) {
+                            fileSelectionBar
                             ForEach(files) { file in
                                 fileRow(file)
                             }
@@ -1473,26 +1475,14 @@ struct EvidenceReadingView: View {
             return "当前正在阅卷分析，且还有 \(loadingCount) 个文件正在本地解析/OCR。确认取消本次阅卷及内容加载？已读取完成的文件会保留。"
         }
         if generating {
-            return "当前正在加载大量证据内容进行阅卷分析，确认取消本次阅卷？已读取完成的文件会保留。"
+            return "当前正在阅卷分析，确认取消本次阅卷？已读取完成的文件会保留。"
         }
         return "当前有 \(loadingCount) 个文件正在本地解析/OCR，确认取消本次阅卷内容加载？已读取完成的文件会保留。"
     }
 
-    /// 默认不显示；只有正在大量加载文件内容，或正在对大量材料进行阅卷分析时才出现“取消阅卷”。
+    /// 默认空闲时不显示；只要有一个文件正在解析/OCR，或正在阅卷分析，就可以取消。
     private var shouldShowCancelReview: Bool {
-        let loading = readingFiles
-        let loadingBytes = loading.reduce(Int64(0)) { $0 + $1.size }
-        if generating {
-            let readyChars = files.reduce(0) { total, file in
-                if case .ready(let count, _) = file.status { return total + count }
-                return total
-            }
-            if !deepStatus.isEmpty || loading.count >= 2 || files.count >= 2 || readyChars >= 20_000 {
-                return true
-            }
-        }
-        guard !loading.isEmpty else { return false }
-        return loading.count >= 2 || loadingBytes >= 1_000_000 || (files.count >= 3 && !loading.isEmpty)
+        !readingFiles.isEmpty || generating
     }
 
     private func cancelContentLoading() {
@@ -1520,6 +1510,7 @@ struct EvidenceReadingView: View {
             if case .reading = file.status { return true }
             return false
         }
+        selectedFileIDs.formIntersection(Set(files.map(\.id)))
         switch (wasGenerating, hadLoading) {
         case (true, true):
             errorMessage = "已取消本次阅卷及内容加载，已读取完成的文件已保留。"
@@ -1781,8 +1772,86 @@ struct EvidenceReadingView: View {
         return true
     }
 
+    private var fileSelectionBar: some View {
+        HStack(spacing: 8) {
+            let allSelected = !files.isEmpty && files.allSatisfy { selectedFileIDs.contains($0.id) }
+            Button(allSelected ? "取消全选" : "全选") {
+                if allSelected {
+                    selectedFileIDs.removeAll()
+                } else {
+                    selectedFileIDs = Set(files.map(\.id))
+                }
+            }
+            .buttonStyle(GhostButtonStyle())
+            .help("选择列表中的全部文件，可批量取消或更换")
+
+            if !selectedFileIDs.isEmpty {
+                Text("已选 \(selectedFileIDs.count) 个")
+                    .scaledFont(size: 10.5, weight: .medium)
+                    .foregroundStyle(Theme.accent)
+                Button("取消所选") {
+                    removeFiles(selectedFileIDs)
+                }
+                .buttonStyle(GhostButtonStyle())
+                .help("取消并移除选中的文件")
+                Button("更换所选") {
+                    replaceFiles(selectedFileIDs)
+                }
+                .buttonStyle(GhostButtonStyle())
+                .help("移除选中的文件，并重新选择新文件替换")
+            }
+            Spacer(minLength: 0)
+            Text(files.count > 1 ? "可勾选多个文件批量取消/更换；右键任意文件也可取消" : "右键任意文件可取消或更换")
+                .scaledFont(size: 9.5)
+                .foregroundStyle(Theme.muted)
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func toggleFileSelection(_ id: UUID) {
+        if selectedFileIDs.contains(id) {
+            selectedFileIDs.remove(id)
+        } else {
+            selectedFileIDs.insert(id)
+        }
+    }
+
+    private func removeFiles(_ ids: Set<UUID>, showToast: Bool = true) {
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            loadTokens[id]?.cancel()
+            loadTasks[id]?.cancel()
+            loadTokens.removeValue(forKey: id)
+            loadTasks.removeValue(forKey: id)
+        }
+        let names = files.filter { ids.contains($0.id) }.map(\.name)
+        files.removeAll { ids.contains($0.id) }
+        selectedFileIDs.subtract(ids)
+        if files.isEmpty { errorMessage = "" }
+        if showToast, !names.isEmpty {
+            app.showToast(names.count == 1 ? "已取消文件：\(names[0])" : "已取消 \(names.count) 个文件")
+        }
+    }
+
+    private func replaceFiles(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        removeFiles(ids, showToast: false)
+        pickFiles()
+    }
+
     private func fileRow(_ file: EvidenceReadingFile) -> some View {
-        HStack(spacing: 9) {
+        let selected = selectedFileIDs.contains(file.id)
+        return HStack(spacing: 9) {
+            Button {
+                toggleFileSelection(file.id)
+            } label: {
+                Image(systemName: selected ? "checkmark.square.fill" : "square")
+                    .scaledFont(size: 13, weight: .medium)
+                    .foregroundStyle(selected ? Theme.accent : Theme.muted)
+            }
+            .buttonStyle(.plain)
+            .help(selected ? "取消选择" : "选择此文件")
+
             Image(systemName: icon(for: file.url))
                 .scaledFont(size: 12, weight: .medium)
                 .foregroundStyle(Theme.accent)
@@ -1823,18 +1892,51 @@ struct EvidenceReadingView: View {
                 ProgressView().controlSize(.mini)
             }
             Button {
-                files.removeAll { $0.id == file.id }
+                removeFiles([file.id])
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .scaledFont(size: 13)
                     .foregroundStyle(Theme.muted)
             }
             .buttonStyle(.plain)
-            .help("移除文件")
+            .help("取消并移除文件")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panelAlt))
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(selected ? Theme.accent.opacity(0.09) : Theme.panelAlt)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(selected ? Theme.accent.opacity(0.35) : Color.clear, lineWidth: 1)
+        )
+        .contextMenu {
+            let contextIDs = selectedFileIDs.contains(file.id) ? selectedFileIDs : [file.id]
+            if contextIDs.count > 1 {
+                Button(role: .destructive) {
+                    removeFiles(contextIDs)
+                } label: {
+                    Label("取消所选 \(contextIDs.count) 个文件", systemImage: "xmark.circle")
+                }
+                Button {
+                    replaceFiles(contextIDs)
+                } label: {
+                    Label("更换所选 \(contextIDs.count) 个文件", systemImage: "arrow.triangle.2.circlepath")
+                }
+                Divider()
+            }
+            Button(role: .destructive) {
+                removeFiles([file.id])
+            } label: {
+                Label("取消此文件", systemImage: "xmark.circle")
+            }
+            Button {
+                replaceFiles([file.id])
+            } label: {
+                Label("更换此文件", systemImage: "arrow.triangle.2.circlepath")
+            }
+        }
     }
 
     private func readingStatusText(for file: EvidenceReadingFile) -> String {
