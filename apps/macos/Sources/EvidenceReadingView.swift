@@ -358,12 +358,14 @@ private enum DeepEvidenceReviewer {
         let batchSize = 4
 
         for start in stride(from: 0, to: groupCount, by: batchSize) {
+            try Task.checkCancellation()
             let end = min(groupCount, start + batchSize)
             await progress("子 Agent 阅卷中（第 \(start + 1)-\(end) 组 / 共 \(groupCount) 组）…")
             await withTaskGroup(of: (Int, Result<String, Error>).self) { group in
                 for index in start..<end {
                     let chunk = chunks[index]
                     group.addTask {
+                        if Task.isCancelled { return (index, .failure(CancellationError())) }
                         let system = """
                         你是一名中国执业律师的阅卷子助理，服务于\(identity)。你是\(roleLabel)，负责第 \(index + 1)/\(groupCount) 组证据的初步阅卷。
                         只依据律师给出的任务说明和本组证据片段，不得编造证据、人物、时间、金额、法条、案号、罪名、程序节点或案件细节；无法确认的必须标注【待核实：需核对原件】。输出简体中文 Markdown，要点化、具体、克制。
@@ -406,7 +408,9 @@ private enum DeepEvidenceReviewer {
                     }
                 }
             }
+            try Task.checkCancellation()
         }
+        try Task.checkCancellation()
 
         let usable = summaries.enumerated().filter { !$0.element.isEmpty }
         guard !usable.isEmpty else {
@@ -416,6 +420,7 @@ private enum DeepEvidenceReviewer {
             "【第 \(item.offset + 1)/\(groupCount) 组子 Agent 摘要】\n\(item.element)"
         }.joined(separator: "\n\n")
 
+        try Task.checkCancellation()
         await progress("汇总 \(usable.count) 组子 Agent 阅卷结果…")
         let aggregateSystem = """
         你是\(identity)，一位经验丰富的\(roleLabel)和阅卷主办律师。
@@ -439,6 +444,7 @@ private enum DeepEvidenceReviewer {
         7. 下一步补充阅卷、调取证据、申请证人/鉴定人出庭、非法证据排除等建议
         如果某组阅卷失败，在报告末尾明确注明未覆盖范围，不得凭空补齐。
         """
+        try Task.checkCancellation()
         let aggregated = try await LLMClient().complete(
             settings: settings,
             system: aggregateSystem,
@@ -449,6 +455,7 @@ private enum DeepEvidenceReviewer {
             throw Failure(message: "汇总阅卷没有返回内容")
         }
 
+        try Task.checkCancellation()
         await progress("正在起草辩护文书（辩护词 / 质证意见 / 法庭辩论意见）…")
         let defenseTitle: String
         switch caseType {
@@ -516,6 +523,7 @@ private enum DeepEvidenceReviewer {
         await withTaskGroup(of: (String, Result<String, Error>).self) { group in
             for spec in specs {
                 group.addTask {
+                    if Task.isCancelled { return (spec.key, .failure(CancellationError())) }
                     let system = """
                     你是一名中国执业律师，\(identity)，正在以本人身份起草诉讼文书。
                     \(styleRule)
@@ -554,6 +562,7 @@ private enum DeepEvidenceReviewer {
             }
         }
 
+        try Task.checkCancellation()
         guard let defense = draftResults["defense"],
               let evidence = draftResults["evidence"],
               let debate = draftResults["debate"] else {
@@ -1195,6 +1204,8 @@ struct EvidenceReadingView: View {
     @State private var showCancelLoadingConfirm = false
     @State private var loadTasks: [UUID: Task<Void, Never>] = [:]
     @State private var loadTokens: [UUID: EvidenceLoadToken] = [:]
+    @State private var reviewTask: Task<Void, Never>?
+    @State private var reviewRunID = UUID()
     @State private var showWorkDirectoryPicker = false
     @State private var result = ""
     @State private var errorMessage = ""
@@ -1306,11 +1317,18 @@ struct EvidenceReadingView: View {
                 .disabled(generating || files.isEmpty || !hasReadableFile)
 
                 if shouldShowCancelReview {
-                    Button("取消阅卷") {
+                    Button {
                         showCancelLoadingConfirm = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "xmark.circle.fill")
+                                .scaledFont(size: 11, weight: .semibold)
+                            Text("取消阅卷")
+                                .scaledFont(size: 12, weight: .semibold)
+                        }
                     }
-                    .buttonStyle(GhostButtonStyle())
-                    .help("取消本次多文件解析/OCR 内容加载；已读取完成的文件会保留")
+                    .buttonStyle(DangerButtonStyle())
+                    .help("取消本次大量证据内容的解析/OCR 加载或正在进行的阅卷分析")
                 }
 
                 if generating, !deepStatus.isEmpty {
@@ -1438,7 +1456,7 @@ struct EvidenceReadingView: View {
                 cancelContentLoading()
             }
         } message: {
-            Text("当前有 \(readingFiles.count) 个文件正在本地解析/OCR，确认取消本次阅卷内容加载？已读取完成的文件会保留。")
+            Text(cancelReviewPromptMessage)
         }
     }
 
@@ -1449,15 +1467,46 @@ struct EvidenceReadingView: View {
         }
     }
 
-    /// 默认不显示；只有正在批量加载多个文件、单个大文件或列表较长时才出现“取消阅卷”。
+    private var cancelReviewPromptMessage: String {
+        let loadingCount = readingFiles.count
+        if generating && loadingCount > 0 {
+            return "当前正在阅卷分析，且还有 \(loadingCount) 个文件正在本地解析/OCR。确认取消本次阅卷及内容加载？已读取完成的文件会保留。"
+        }
+        if generating {
+            return "当前正在加载大量证据内容进行阅卷分析，确认取消本次阅卷？已读取完成的文件会保留。"
+        }
+        return "当前有 \(loadingCount) 个文件正在本地解析/OCR，确认取消本次阅卷内容加载？已读取完成的文件会保留。"
+    }
+
+    /// 默认不显示；只有正在大量加载文件内容，或正在对大量材料进行阅卷分析时才出现“取消阅卷”。
     private var shouldShowCancelReview: Bool {
         let loading = readingFiles
-        guard !loading.isEmpty else { return false }
         let loadingBytes = loading.reduce(Int64(0)) { $0 + $1.size }
+        if generating {
+            let readyChars = files.reduce(0) { total, file in
+                if case .ready(let count, _) = file.status { return total + count }
+                return total
+            }
+            if !deepStatus.isEmpty || loading.count >= 2 || files.count >= 2 || readyChars >= 20_000 {
+                return true
+            }
+        }
+        guard !loading.isEmpty else { return false }
         return loading.count >= 2 || loadingBytes >= 1_000_000 || (files.count >= 3 && !loading.isEmpty)
     }
 
     private func cancelContentLoading() {
+        let wasGenerating = generating
+        let hadLoading = !readingFiles.isEmpty
+        // 取消正在进行的阅卷模型分析。
+        reviewRunID = UUID()
+        reviewTask?.cancel()
+        reviewTask = nil
+        if wasGenerating {
+            generating = false
+            deepStatus = ""
+        }
+        // 取消所有文件解析/OCR 任务与加密重试任务。
         for token in loadTokens.values { token.cancel() }
         for task in loadTasks.values { task.cancel() }
         loadTasks.removeAll()
@@ -1471,8 +1520,19 @@ struct EvidenceReadingView: View {
             if case .reading = file.status { return true }
             return false
         }
-        errorMessage = "已取消本次阅卷内容加载，已读取完成的文件已保留。"
-        app.showToast("已取消本次阅卷内容加载")
+        switch (wasGenerating, hadLoading) {
+        case (true, true):
+            errorMessage = "已取消本次阅卷及内容加载，已读取完成的文件已保留。"
+            app.showToast("已取消本次阅卷")
+        case (true, false):
+            errorMessage = "已取消本次阅卷。"
+            app.showToast("已取消本次阅卷")
+        case (false, true):
+            errorMessage = "已取消本次阅卷内容加载，已读取完成的文件已保留。"
+            app.showToast("已取消本次阅卷内容加载")
+        case (false, false):
+            errorMessage = ""
+        }
     }
 
     private var hasReadableFile: Bool {
@@ -2109,19 +2169,24 @@ struct EvidenceReadingView: View {
         let useDeepReview = deepMode || totalEvidenceChars > 90_000
         let effectiveCaseType: EvidenceCaseType = (useDeepReview && DeepEvidenceReviewer.isCriminalInstruction(sanitizedFacts)) ? .criminal : caseType
         passwordRetryTask?.cancel()
+        reviewTask?.cancel()
+        let runID = UUID()
+        reviewRunID = runID
         generating = true
         deepStatus = useDeepReview ? (deepMode ? "准备深度阅卷…" : "材料较长（\(totalEvidenceChars) 字），自动切换分组深度阅卷…") : ""
         result = ""
-        Task { @MainActor in
+        let task = Task { @MainActor in
             if !effectivePassword.isEmpty {
                 let lockedIDs = files.filter { $0.status.needsPasswordRetry }.map(\.id)
                 for id in lockedIDs {
+                    guard reviewRunID == runID, !Task.isCancelled else { return }
                     guard let index = files.firstIndex(where: { $0.id == id }) else { continue }
                     let file = files[index]
                     files[index].status = .reading
                     await loadFile(id: id, url: file.url, password: effectivePassword)
                 }
             }
+            guard reviewRunID == runID, !Task.isCancelled else { return }
             let lockedCount = files.filter { $0.status.needsPasswordRetry }.count
             if lockedCount > 0 {
                 generating = false
@@ -2146,8 +2211,11 @@ struct EvidenceReadingView: View {
                         caseType: effectiveCaseType,
                         facts: sanitizedFacts,
                         settings: settings,
-                        progress: { message in deepStatus = message }
+                        progress: { message in
+                            if reviewRunID == runID { deepStatus = message }
+                        }
                     )
+                    guard reviewRunID == runID, !Task.isCancelled else { return }
                     result = output.trimmingCharacters(in: .whitespacesAndNewlines)
                     generating = false
                     deepStatus = ""
@@ -2155,6 +2223,7 @@ struct EvidenceReadingView: View {
                         errorMessage = "模型没有返回阅卷结果，请重试。"
                     }
                 } catch {
+                    guard reviewRunID == runID, !Task.isCancelled else { return }
                     generating = false
                     deepStatus = ""
                     errorMessage = "深度阅卷失败：\(error.localizedDescription)"
@@ -2249,6 +2318,7 @@ struct EvidenceReadingView: View {
                     user: userPrompt,
                     temperature: 0.2
                 )
+                guard reviewRunID == runID, !Task.isCancelled else { return }
                 result = DocumentTextCleaner.clean(reply)
                 if result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     result = reply
@@ -2258,10 +2328,12 @@ struct EvidenceReadingView: View {
                     errorMessage = "模型没有返回阅卷结果，请重试。"
                 }
             } catch {
+                guard reviewRunID == runID, !Task.isCancelled else { return }
                 generating = false
                 deepStatus = ""
                 errorMessage = "阅卷分析失败：\(error.localizedDescription)"
             }
         }
+        reviewTask = task
     }
 }
