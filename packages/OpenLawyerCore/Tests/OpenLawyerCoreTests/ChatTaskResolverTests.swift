@@ -234,6 +234,129 @@ final class ChatTaskResolverTests: XCTestCase {
         XCTAssertTrue(snapshot?.isAwaitingReply == true)
     }
 
+    func testDeleteRootMessageKeepsTaskAndSequence() {
+        let root = ChatMessage(id: "u1", role: "user", text: "写一条视频文案", threadId: "content", taskId: "u1")
+        let reply = ChatMessage(id: "a1", role: "assistant", assistantId: "content", text: "标题：测试\n口播稿：……", threadId: "content", taskId: "u1")
+        let follow = ChatMessage(id: "u2", role: "user", text: "再改一版", threadId: "content", taskId: "u1")
+        let afterDeleteRoot = [reply, follow]
+        let snapshot = ChatTaskResolver.task(taskId: "u1", in: afterDeleteRoot)
+        XCTAssertNotNil(snapshot, "删除根用户消息不应让整个任务消失")
+        XCTAssertEqual(snapshot?.messages.map(\.id), ["a1", "u2"])
+        XCTAssertEqual(snapshot?.request.id, "u2")
+        XCTAssertTrue(snapshot?.isAwaitingReply == true)
+        let assistantOnly = ChatTaskResolver.task(taskId: "u1", in: [reply])
+        XCTAssertNotNil(assistantOnly)
+        XCTAssertEqual(assistantOnly?.request.id, "a1")
+        XCTAssertEqual(assistantOnly?.isAwaitingReply, false)
+        // 删除中间一条仍保留同一任务的其余消息与上下文顺序
+        let full = [root, reply, follow,
+                    ChatMessage(id: "a2", role: "assistant", assistantId: "content", text: "第二版文案", threadId: "content", taskId: "u1")]
+        let afterDeleteMiddle = full.filter { $0.id != "a1" }
+        XCTAssertEqual(ChatTaskResolver.task(taskId: "u1", in: afterDeleteMiddle)?.messages.map(\.id), ["u1", "u2", "a2"])
+        XCTAssertEqual(ChatTaskResolver.history(for: "u1", in: [root, follow], excludingMessageId: "u2").map(\.id), ["u1"])
+    }
+
+    func testGroupToPrivateInheritsTaskAndContinuesSequence() {
+        let u1 = ChatMessage(id: "u1", role: "user", text: "@小媒 写一条试用期辞退文案", threadId: "group", taskId: "g1")
+        let a1 = ChatMessage(id: "a1", role: "assistant", assistantId: "content", text: "标题：试用期辞退\n口播稿：……", threadId: "group", taskId: "g1", quickReplies: ["直接进成片", "再改一版", "先不做"])
+        let u2 = ChatMessage(id: "u2", role: "user", text: "@小文 起草律师函", threadId: "group", taskId: "g2")
+        let a2 = ChatMessage(id: "a2", role: "assistant", assistantId: "document", text: "律师函：……", threadId: "group", taskId: "g2")
+        let all = [u1, a1, u2, a2]
+
+        XCTAssertEqual(ChatTaskResolver.activeTaskId(forThread: "content", selection: nil, in: all), "g1")
+        XCTAssertEqual(ChatTaskResolver.activeTaskId(forThread: "document", selection: nil, in: all), "g2")
+        XCTAssertEqual(ChatTaskResolver.resolveTaskId(for: "再改一版", in: all, preferredTaskId: "g1"), "g1")
+
+        // 在私聊小媒中继续同一任务：消息新增在 content 线程，但任务快照与历史仍包含群聊前半段。
+        let u3 = ChatMessage(id: "u3", role: "user", text: "把第二段改口语一点", threadId: "content", taskId: "g1")
+        let a3 = ChatMessage(id: "a3", role: "assistant", assistantId: "content", text: "标题：试用期辞退\n口播稿：改好的版本……", threadId: "content", taskId: "g1")
+        let continued = all + [u3, a3]
+        let snapshot = ChatTaskResolver.task(taskId: "g1", in: continued)
+        XCTAssertEqual(snapshot?.messages.map(\.id), ["u1", "a1", "u3", "a3"])
+        XCTAssertEqual(ChatTaskResolver.activeTaskId(forThread: "content", selection: nil, in: continued), "g1")
+        XCTAssertEqual(ChatTaskResolver.activeTaskId(forThread: "group", selection: "g1", in: continued), "g1")
+        let history = ChatTaskResolver.history(for: "g1", in: all + [u3], excludingMessageId: "u3")
+        XCTAssertEqual(history.map(\.id), ["u1", "a1"])
+    }
+
+    func testCarriedTaskIdOnThreadSwitch() {
+        let g1 = [
+            ChatMessage(id: "g1u", role: "user", text: "@小媒 做视频", threadId: "group", taskId: "g1"),
+            ChatMessage(id: "g1a", role: "assistant", assistantId: "content", text: "文案", threadId: "group", taskId: "g1")
+        ]
+        XCTAssertEqual(ChatTaskResolver.carriedTaskId(fromThread: "group", toThread: "content", activeTaskId: "g1", in: g1), "g1")
+        XCTAssertNil(ChatTaskResolver.carriedTaskId(fromThread: "group", toThread: "document", activeTaskId: "g1", in: g1))
+        let p1 = [
+            ChatMessage(id: "p1u", role: "user", text: "私聊内容", threadId: "content", taskId: "p1"),
+            ChatMessage(id: "p1a", role: "assistant", assistantId: "content", text: "私聊回复", threadId: "content", taskId: "p1")
+        ]
+        XCTAssertNil(ChatTaskResolver.carriedTaskId(fromThread: "content", toThread: "group", activeTaskId: "p1", in: p1))
+        XCTAssertNil(ChatTaskResolver.carriedTaskId(fromThread: "content", toThread: "document", activeTaskId: "p1", in: p1))
+        let continued = g1 + [
+            ChatMessage(id: "p1u2", role: "user", text: "私聊继续", threadId: "content", taskId: "g1"),
+            ChatMessage(id: "p1a2", role: "assistant", assistantId: "content", text: "继续回复", threadId: "content", taskId: "g1")
+        ]
+        XCTAssertEqual(ChatTaskResolver.carriedTaskId(fromThread: "content", toThread: "group", activeTaskId: "g1", in: continued), "g1")
+    }
+
+    func testPrivateTaskDoesNotLeakToGroupOrOtherAssistant() {
+        let p1 = ChatMessage(id: "p1", role: "user", text: "小媒私聊任务", threadId: "content", taskId: "p1")
+        let p2 = ChatMessage(id: "p2", role: "assistant", assistantId: "content", text: "文案草稿", threadId: "content", taskId: "p1")
+        let all = [p1, p2]
+        XCTAssertEqual(ChatTaskResolver.activeTaskId(forThread: "content", selection: nil, in: all), "p1")
+        XCTAssertNil(ChatTaskResolver.activeTaskId(forThread: "group", selection: nil, in: all))
+        XCTAssertNil(ChatTaskResolver.activeTaskId(forThread: "document", selection: nil, in: all))
+    }
+
+    func testPreferredTaskWinsAmbiguousQuickReplyAcrossTasks() {
+        let a1 = ChatMessage(id: "a1", role: "assistant", assistantId: "content", text: "成片已生成，请审片", threadId: "group", taskId: "g1", quickReplies: ChatQuickReplies.videoReview)
+        let a2 = ChatMessage(id: "a2", role: "assistant", assistantId: "content", text: "成片已生成，请审片", threadId: "group", taskId: "g2", quickReplies: ChatQuickReplies.videoReview)
+        let all = [
+            ChatMessage(id: "u1", role: "user", text: "第一条视频", threadId: "group", taskId: "g1"), a1,
+            ChatMessage(id: "u2", role: "user", text: "第二条视频", threadId: "group", taskId: "g2"), a2
+        ]
+        XCTAssertEqual(ChatTaskResolver.resolveTaskId(for: "审片通过", in: all, preferredTaskId: "g1"), "g1")
+        XCTAssertEqual(ChatTaskResolver.resolveTaskId(for: "审片通过", in: all, preferredTaskId: "g2"), "g2")
+        // 当前线程没有选中任务时回退到最新任务
+        XCTAssertEqual(ChatTaskResolver.activeTaskId(forThread: "group", selection: nil, in: all), "g2")
+    }
+
+    func testGroupPrivateCrossTaskQuickReplyStillFindsOriginalTask() {
+        let g1u = ChatMessage(id: "g1u", role: "user", text: "@小媒 做一条视频", threadId: "group", taskId: "g1")
+        let g1a = ChatMessage(id: "g1a", role: "assistant", assistantId: "content", text: "标题：试用期\n口播稿：……", threadId: "group", taskId: "g1", quickReplies: ["直接进成片", "再改一版", "先不做"])
+        let p1u = ChatMessage(id: "p1u", role: "user", text: "小媒私聊新任务", threadId: "content", taskId: "p1")
+        let p1a = ChatMessage(id: "p1a", role: "assistant", assistantId: "content", text: "新的选题草稿", threadId: "content", taskId: "p1")
+        let all = [g1u, g1a, p1u, p1a]
+        XCTAssertEqual(ChatTaskResolver.activeTaskId(forThread: "content", selection: nil, in: all), "p1")
+        XCTAssertEqual(
+            ChatTaskResolver.resolveTaskId(for: "直接进成片", in: all, preferredTaskId: "p1"),
+            "g1",
+            "即使私聊有更新的任务，旧任务的快捷确认也应能定位回原任务而不是丢失上下文"
+        )
+        let finals = ChatTaskResolver.history(for: "g1", in: all + [
+            ChatMessage(id: "g1u2", role: "user", text: "直接进成片", threadId: "content", taskId: "g1")
+        ], excludingMessageId: "g1u2")
+        XCTAssertEqual(finals.map(\.id), ["g1u", "g1a"])
+    }
+
+    func testInterleavedAssistantsWithinSharedTaskKeepContext() {
+        let u1 = ChatMessage(id: "u1", role: "user", text: "@小媒 写文案；顺便帮我记一下明天开庭", threadId: "group", taskId: "g1")
+        let a1 = ChatMessage(id: "a1", role: "assistant", assistantId: "content", text: "标题：测试\n口播稿：第一版……", threadId: "group", taskId: "g1")
+        let a2 = ChatMessage(id: "a2", role: "assistant", assistantId: "schedule", text: "已记录明天开庭日程。", threadId: "group", taskId: "g1")
+        let all = [u1, a1, a2]
+        XCTAssertEqual(ChatTaskResolver.lastAssistantId(forTaskId: "g1", in: all), "schedule")
+        XCTAssertEqual(ChatTaskResolver.activeTaskId(forThread: "schedule", selection: nil, in: all), "g1")
+        XCTAssertEqual(ChatTaskResolver.resolveTaskId(for: "回到文案，再改一版", in: all, preferredTaskId: "g1"), "g1")
+        let u2 = ChatMessage(id: "u2", role: "user", text: "回到文案，再改一版", threadId: "group", taskId: "g1")
+        let a3 = ChatMessage(id: "a3", role: "assistant", assistantId: "content", text: "标题：测试\n口播稿：第二版……", threadId: "group", taskId: "g1")
+        let snapshot = ChatTaskResolver.task(taskId: "g1", in: all + [u2, a3])
+        XCTAssertEqual(snapshot?.messages.map(\.id), ["u1", "a1", "a2", "u2", "a3"])
+        XCTAssertEqual(ChatTaskResolver.lastAssistantId(forTaskId: "g1", in: all + [u2, a3]), "content")
+        let history = ChatTaskResolver.history(for: "g1", in: all + [u2, a3], excludingMessageId: "u2")
+        XCTAssertTrue(history.contains { $0.id == "a1" })
+        XCTAssertTrue(history.contains { $0.id == "a2" })
+    }
+
     func testEntityFollowUpWithoutSearchWordStillContinuesCaseTask() {
         let caseItem = CaseSearchItem(id: "1", title: "某判决书")
         let previous = ChatMessage(id: "u1", role: "user", text: "查青岛泰基置业有限公司案件", threadId: "group", taskId: "u1")

@@ -30,9 +30,14 @@ public enum ChatTaskResolver {
             return message.id
         }
         if index > 0 {
+            var fallbackUser: ChatMessage?
             for i in stride(from: index - 1, through: 0, by: -1) where threadMessages[i].role == "user" {
-                return effectiveTaskId(forUser: threadMessages[i])
+                if threadMessages[i].threadId == message.threadId {
+                    return effectiveTaskId(forUser: threadMessages[i])
+                }
+                if fallbackUser == nil { fallbackUser = threadMessages[i] }
             }
+            if let fallbackUser { return effectiveTaskId(forUser: fallbackUser) }
         }
         return message.id
     }
@@ -63,7 +68,8 @@ public enum ChatTaskResolver {
                 replies.append(message)
             }
         }
-        guard let request else { return nil }
+        // 删除任务根用户消息后，剩余的助理回复/追问仍属于同一任务，不能整个任务突然消失。
+        guard let resolvedRequest = request ?? messages.first else { return nil }
 
         let awaiting: Bool
         if lastUserIndex < 0 {
@@ -78,7 +84,7 @@ public enum ChatTaskResolver {
 
         return ChatTaskSnapshot(
             taskId: taskId,
-            request: request,
+            request: resolvedRequest,
             messages: messages,
             replies: replies,
             lastUserMessage: lastUser,
@@ -88,8 +94,12 @@ public enum ChatTaskResolver {
 
     /// 当前线程最后一条用户消息所对应的任务。
     public static func activeTask(in threadMessages: [ChatMessage]) -> ChatTaskSnapshot? {
-        guard let lastUser = threadMessages.last(where: { $0.role == "user" }) else { return nil }
-        let taskId = effectiveTaskId(forUser: lastUser)
+        if let lastUser = threadMessages.last(where: { $0.role == "user" }) {
+            let taskId = effectiveTaskId(forUser: lastUser)
+            if let snapshot = task(taskId: taskId, in: threadMessages) { return snapshot }
+        }
+        guard let last = threadMessages.last else { return nil }
+        let taskId = resolvedTaskId(for: last, in: threadMessages)
         return task(taskId: taskId, in: threadMessages)
     }
 
@@ -107,16 +117,21 @@ public enum ChatTaskResolver {
     public static func resolveTaskId(
         for input: String,
         in threadMessages: [ChatMessage],
-        assistants: [Assistant] = []
+        assistants: [Assistant] = [],
+        preferredTaskId: String? = nil
     ) -> String? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
         var seen = Set<String>()
         var taskIds: [String] = []
-        for message in threadMessages.reversed() where message.role == "user" {
-            let id = effectiveTaskId(forUser: message)
+        for message in threadMessages.reversed() {
+            let id = resolvedTaskId(for: message, in: threadMessages)
             if seen.insert(id).inserted { taskIds.append(id) }
+        }
+        if let preferredTaskId, let index = taskIds.firstIndex(of: preferredTaskId) {
+            taskIds.remove(at: index)
+            taskIds.insert(preferredTaskId, at: 0)
         }
 
         // 1. 命中某个任务最新回复给出的选项，直接续到该任务。
@@ -134,7 +149,8 @@ public enum ChatTaskResolver {
         }
 
         // 2. 手动输入的“用推荐标题”“确认这版”等短追问，归到当前任务。
-        if let active = activeTask(in: threadMessages),
+        let preferredSnapshot = preferredTaskId.flatMap { task(taskId: $0, in: threadMessages) }
+        if let active = preferredSnapshot ?? activeTask(in: threadMessages),
            !active.isAwaitingReply,
            let reply = active.lastReply {
             let text = reply.text
@@ -207,7 +223,9 @@ public enum ChatTaskResolver {
             "那些案例", "上述案例", "该律师", "这位律师", "那位律师", "这个律师", "同一个律师",
             "同一律师", "他代理", "她代理", "其代理", "他委托", "她委托", "其委托", "他名下",
             "她名下", "其名下", "该公司", "这家公司", "那家公司", "同一家公司", "同一个公司",
-            "上述公司", "这个案子", "该案", "此案", "同一个案子", "这个当事人", "同一个当事人"
+            "上述公司", "这个案子", "该案", "此案", "同一个案子", "这个当事人", "同一个当事人",
+            "回到刚才", "回到前面", "回到文案", "回到前面那个", "说回刚才", "说回前面",
+            "再改一版", "改一版", "再改改", "修改一下刚才", "基于刚才那个"
         ]
         if explicitMarkers.contains(where: { text.contains($0) }) { return true }
         let prefixes = ["另外", "此外", "还有", "同时", "接着", "然后", "继续", "补充", "进一步", "顺便", "基于", "针对刚才", "针对上面", "关于刚才", "关于上面", "上述", "前面", "刚才"]
@@ -243,6 +261,109 @@ public enum ChatTaskResolver {
         return regex.firstMatch(in: compact, range: range) != nil
     }
 
+    // MARK: - Cross-thread continuity
+
+    /// 一次性计算消息 -> 任务 ID，避免每次渲染都对旧数据反复回溯。
+    public static func taskIdMap(_ messages: [ChatMessage]) -> [String: String] {
+        var map: [String: String] = [:]
+        var lastUserByThread: [String: String] = [:]
+        var lastUserGlobal: String?
+        for message in messages {
+            if let taskId = message.taskId?.trimmingCharacters(in: .whitespacesAndNewlines), !taskId.isEmpty {
+                map[message.id] = taskId
+                if message.role == "user" {
+                    lastUserByThread[message.threadId] = taskId
+                    lastUserGlobal = taskId
+                }
+            } else if message.role == "user" {
+                map[message.id] = message.id
+                lastUserByThread[message.threadId] = message.id
+                lastUserGlobal = message.id
+            } else {
+                map[message.id] = lastUserByThread[message.threadId] ?? lastUserGlobal ?? message.id
+            }
+        }
+        return map
+    }
+
+    /// 某个任务是否与指定线程关联：
+    /// - 群聊：任务里有群聊消息；
+    /// - 助理私聊：任务里有一条该线程消息，或有该助理在群聊/其他线程的回复。
+    /// 这样群聊里 @小媒 的任务，切到小媒私聊可以继续；私聊新建任务不会污染群聊。
+    public static func taskAssociated(taskId: String, threadId: String, in allMessages: [ChatMessage]) -> Bool {
+        let map = taskIdMap(allMessages)
+        for message in allMessages where map[message.id] == taskId {
+            if message.threadId == threadId { return true }
+            if threadId != "group", message.role == "assistant", message.assistantId == threadId {
+                return true
+            }
+        }
+        return false
+    }
+
+    public static func taskIds(forThread threadId: String, in allMessages: [ChatMessage]) -> [String] {
+        let map = taskIdMap(allMessages)
+        var associated = Set<String>()
+        var ordered: [String] = []
+        for message in allMessages {
+            guard let taskId = map[message.id] else { continue }
+            if !associated.contains(taskId) {
+                let matches = message.threadId == threadId
+                    || (threadId != "group" && message.role == "assistant" && message.assistantId == threadId)
+                if matches {
+                    associated.insert(taskId)
+                    ordered.append(taskId)
+                }
+            }
+        }
+        return ordered
+    }
+
+    /// 切换线程（群聊 ↔ 助理私聊、助理之间切换）时应自动带着走的任务。
+    /// 仅当当前任务与目标线程有关联时承接，私聊独立任务不会污染群聊或其他助理。
+    public static func carriedTaskId(
+        fromThread: String,
+        toThread: String,
+        activeTaskId: String?,
+        in allMessages: [ChatMessage]
+    ) -> String? {
+        guard fromThread != toThread, let activeTaskId else { return nil }
+        guard taskAssociated(taskId: activeTaskId, threadId: toThread, in: allMessages) else { return nil }
+        return activeTaskId
+    }
+
+    /// 该线程默认展示/继续的任务。selection 为空字符串表示用户显式点了「新任务」，返回 nil。
+    public static func activeTaskId(
+        forThread threadId: String,
+        selection: String?,
+        archivedTaskIds: Set<String> = [],
+        in allMessages: [ChatMessage]
+    ) -> String? {
+        if let selection {
+            if selection.isEmpty { return nil }
+            if !archivedTaskIds.contains(selection),
+               task(taskId: selection, in: allMessages) != nil,
+               taskAssociated(taskId: selection, threadId: threadId, in: allMessages) {
+                return selection
+            }
+        }
+        let map = taskIdMap(allMessages)
+        var taskLatest: [String: Date] = [:]
+        for message in allMessages {
+            guard let taskId = map[message.id], !archivedTaskIds.contains(taskId) else { continue }
+            if let current = taskLatest[taskId], current >= message.createdAt { continue }
+            taskLatest[taskId] = message.createdAt
+        }
+        var best: (id: String, updatedAt: Date)?
+        for taskId in taskIds(forThread: threadId, in: allMessages) {
+            guard let updated = taskLatest[taskId] else { continue }
+            if best == nil || updated >= best!.updatedAt {
+                best = (taskId, updated)
+            }
+        }
+        return best?.id
+    }
+
     /// 模型对话使用的历史消息：同一任务内的消息优先；
     /// 新任务参考已完成的其他任务，但不把其他正在处理中的需求混进来。
     public static func history(
@@ -263,7 +384,7 @@ public enum ChatTaskResolver {
         }
 
         let rootIndex = threadMessages.firstIndex {
-            $0.role == "user" && effectiveTaskId(forUser: $0) == taskId
+            resolvedTaskId(for: $0, in: threadMessages) == taskId
         } ?? threadMessages.endIndex
         var result: [ChatMessage] = []
         for (index, message) in threadMessages.enumerated() {

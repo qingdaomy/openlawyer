@@ -949,11 +949,13 @@ struct LegalDetailSheet: View {
 struct LegalMarkdownView: View {
     let markdown: String
     let tint: Color
+    var selectable: Bool = true
     private let blocks: [LegalMarkdownBlock]
 
-    init(markdown: String, tint: Color) {
+    init(markdown: String, tint: Color, selectable: Bool = true) {
         self.markdown = markdown
         self.tint = tint
+        self.selectable = selectable
         self.blocks = LegalMarkdownParser.parse(markdown)
     }
 
@@ -964,7 +966,7 @@ struct LegalMarkdownView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .textSelection(.enabled)
+        .markdownTextSelection(selectable)
     }
 
     @ViewBuilder
@@ -1018,7 +1020,7 @@ struct LegalMarkdownView: View {
                     .foregroundStyle(Theme.text.opacity(0.9))
                     .lineSpacing(3)
                     .padding(11)
-                    .textSelection(.enabled)
+                    .markdownTextSelection(selectable)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
@@ -1133,6 +1135,18 @@ struct LegalMarkdownView: View {
                 }
             }.max() ?? 4
             return max(76, min(280, longest * 7.1 + 24))
+        }
+    }
+}
+
+
+private extension View {
+    @ViewBuilder
+    func markdownTextSelection(_ enabled: Bool) -> some View {
+        if enabled {
+            textSelection(.enabled)
+        } else {
+            self
         }
     }
 }

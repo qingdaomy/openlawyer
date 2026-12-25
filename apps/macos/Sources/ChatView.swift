@@ -94,7 +94,7 @@ struct ChatView: View {
         } message: {
             Text("确认删除任务「\(taskDeleteTarget?.title ?? "")」？删除后无法恢复。")
         }
-        .alert("删除消息", isPresented: Binding(
+        .alert("删除对话记录", isPresented: Binding(
             get: { messageDeleteTarget != nil },
             set: { if !$0 { messageDeleteTarget = nil } }
         )) {
@@ -106,7 +106,7 @@ struct ChatView: View {
                 messageDeleteTarget = nil
             }
         } message: {
-            Text("确认删除这条消息？删除后无法恢复。")
+            Text("确认删除这条对话记录？删除后无法恢复。")
         }
     }
 
@@ -287,7 +287,6 @@ struct ChatView: View {
                     .scaledFont(size: 12.5)
                     .foregroundStyle(Theme.text)
                     .lineSpacing(4)
-                    .textSelection(.enabled)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 9)
                     .background(
@@ -298,36 +297,11 @@ struct ChatView: View {
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
                             .stroke(Theme.accent.opacity(0.22), lineWidth: 1)
                     )
-                    .contextMenu {
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(displayText(for: message), forType: .string)
-                            app.showToast("已复制")
-                        } label: {
-                            Label("复制", systemImage: "doc.on.doc")
-                        }
-                        Divider()
-                        Button {
-                            archiveTask(containing: message)
-                        } label: {
-                            Label("归档此任务", systemImage: "archivebox")
-                        }
-                        Button(role: .destructive) {
-                            taskDeleteTarget = taskSummary(containing: message)
-                        } label: {
-                            Label("删除此任务", systemImage: "trash")
-                        }
-                        Button(role: .destructive) {
-                            messageDeleteTarget = message
-                        } label: {
-                            Label("删除消息", systemImage: "trash")
-                        }
-                    }
-                    .onLongPressGesture(minimumDuration: 0.65, maximumDistance: 8) {
-                        archiveTask(containing: message)
-                    }
-
                 lawyerAvatar
+            }
+            .contentShape(Rectangle())
+            .contextMenu {
+                messageContextMenu(for: message, copyText: displayText(for: message))
             }
         } else {
             HStack(alignment: .top, spacing: 10) {
@@ -351,13 +325,12 @@ struct ChatView: View {
                     }
                     Group {
                         if MarkdownDocumentExporter.looksLikeMarkdown(message.text) {
-                            LegalMarkdownView(markdown: message.text, tint: Theme.accent)
+                            LegalMarkdownView(markdown: message.text, tint: Theme.accent, selectable: false)
                         } else {
                             Text(message.text)
                                 .scaledFont(size: 12.5)
                                 .foregroundStyle(Theme.text)
                                 .lineSpacing(5)
-                                .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -371,56 +344,6 @@ struct ChatView: View {
                             RoundedRectangle(cornerRadius: 11, style: .continuous)
                                 .stroke(Theme.border, lineWidth: 1)
                         )
-                        .contextMenu {
-                            Button {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(message.text, forType: .string)
-                                app.showToast("已复制")
-                            } label: {
-                                Label("复制", systemImage: "doc.on.doc")
-                            }
-                            Button {
-                                app.exportPDF(
-                                    title: assistantFor(message)?.name == "小文" ? "法律文书" : "对话记录",
-                                    body: message.text
-                                )
-                            } label: {
-                                Label("导出 PDF", systemImage: "doc.richtext")
-                            }
-                            Button {
-                                app.exportWord(
-                                    title: assistantFor(message)?.name == "小文" ? "法律文书" : "对话记录",
-                                    body: message.text
-                                )
-                            } label: {
-                                Label("导出 Word", systemImage: "doc.text")
-                            }
-                            Button {
-                                ThoughtMapWindowPresenter.shared.open(message: message, app: app)
-                            } label: {
-                                Label("思路脑图", systemImage: "map")
-                            }
-                            Divider()
-                            Button {
-                                archiveTask(containing: message)
-                            } label: {
-                                Label("归档此任务", systemImage: "archivebox")
-                            }
-                            Button(role: .destructive) {
-                                taskDeleteTarget = taskSummary(containing: message)
-                            } label: {
-                                Label("删除此任务", systemImage: "trash")
-                            }
-                            Button(role: .destructive) {
-                                messageDeleteTarget = message
-                            } label: {
-                                Label("删除消息", systemImage: "trash")
-                            }
-                        }
-                        .onLongPressGesture(minimumDuration: 0.65, maximumDistance: 8) {
-                            archiveTask(containing: message)
-                        }
-
                     assistantActionRow(message)
 
                     if let items = message.caseItems, !items.isEmpty {
@@ -495,6 +418,61 @@ struct ChatView: View {
                 }
                 Spacer(minLength: 60)
             }
+            .contentShape(Rectangle())
+            .contextMenu {
+                messageContextMenu(for: message, copyText: message.text)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func messageContextMenu(for message: ChatMessage, copyText: String) -> some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(copyText, forType: .string)
+            app.showToast("已复制")
+        } label: {
+            Label("复制", systemImage: "doc.on.doc")
+        }
+        if message.role == "assistant" {
+            Button {
+                app.exportPDF(
+                    title: assistantFor(message)?.name == "小文" ? "法律文书" : "对话记录",
+                    body: message.text
+                )
+            } label: {
+                Label("导出 PDF", systemImage: "doc.richtext")
+            }
+            Button {
+                app.exportWord(
+                    title: assistantFor(message)?.name == "小文" ? "法律文书" : "对话记录",
+                    body: message.text
+                )
+            } label: {
+                Label("导出 Word", systemImage: "doc.text")
+            }
+            Button {
+                ThoughtMapWindowPresenter.shared.open(message: message, app: app)
+            } label: {
+                Label("思路脑图", systemImage: "map")
+            }
+        }
+        Divider()
+        Button(role: .destructive) {
+            messageDeleteTarget = message
+        } label: {
+            Label("删除", systemImage: "trash")
+        }
+        Divider()
+        Button {
+            archiveTask(containing: message)
+        } label: {
+            Label("归档此任务", systemImage: "archivebox")
+        }
+        Button(role: .destructive) {
+            taskDeleteTarget = taskSummary(containing: message)
+        } label: {
+            Label("删除此任务", systemImage: "trash")
         }
     }
 
