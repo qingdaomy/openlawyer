@@ -95,6 +95,7 @@ enum QuickActionLibrary {
 
     static let practiceCandidates: [QuickActionCandidate] = [
         candidate("practice:evidence", "证据阅卷", LegalSkillIcons.quickSymbol("practice:evidence"), category: "办案", kind: "practice", target: "evidence", subtitle: "进入办案 → 证据阅卷：加密 PDF、OCR 与多子 Agent 深度阅卷"),
+        candidate("practice:documents", "文书", LegalSkillIcons.quickSymbol("practice:documents"), category: "办案", kind: "practice", target: "documents", subtitle: "进入办案 → 文书：模板导入、模板查询、公开标准模板库与文书起草"),
         candidate("practice:visualization", "诉讼可视化", LegalSkillIcons.quickSymbol("practice:visualization"), category: "办案", kind: "practice", target: "visualization", subtitle: "进入办案 → 可视化：时间轴、案件看板、大事记、关系图、Word/PDF"),
         candidate("practice:contracts", "合同", LegalSkillIcons.quickSymbol("practice:contracts"), category: "办案", kind: "practice", target: "contracts", subtitle: "进入办案 → 合同：模板、范本学习与起草审查"),
         candidate("practice:recipes", "配方", LegalSkillIcons.quickSymbol("practice:recipes"), category: "办案", kind: "practice", target: "recipes", subtitle: "进入办案 → 配方：可复用的常用交付流程"),

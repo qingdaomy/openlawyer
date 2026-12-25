@@ -16,6 +16,7 @@ enum LegalSkillIcons {
         "knowledge:laws": "books.vertical",
         "knowledge:documents": "doc.text.fill",
         "practice:evidence": "doc.text.viewfinder",
+        "practice:documents": "doc.on.doc.fill",
         "practice:visualization": "chart.xyaxis.line",
         "practice:contracts": "signature",
         "practice:recipes": "square.stack.3d.up.fill",

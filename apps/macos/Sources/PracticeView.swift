@@ -6,7 +6,8 @@ enum PracticeModeRequest {
     static func isWorkMode(_ raw: String) -> Bool {
         switch raw {
         case "contracts", "contract", "合同", "recipes", "配方", "runs", "出稿", "出稿记录",
-             "evidence", "阅卷", "证据阅卷", "证据", "visualization", "可视化", "诉讼可视化":
+             "evidence", "阅卷", "证据阅卷", "证据", "visualization", "可视化", "诉讼可视化",
+             "documents", "document", "文书", "文书模板", "模板", "法律文书":
             return true
         default:
             return false
@@ -16,6 +17,7 @@ enum PracticeModeRequest {
 
 enum PracticeMode: String, CaseIterable, Identifiable {
     case evidence = "阅卷"
+    case documents = "文书"
     case visualization = "可视化"
     case contracts = "合同"
     case recipes = "配方"
@@ -26,6 +28,7 @@ enum PracticeMode: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .evidence: return "doc.text.viewfinder"
+        case .documents: return "doc.on.doc.fill"
         case .visualization: return "chart.xyaxis.line"
         case .contracts: return "signature"
         case .recipes: return "square.stack.3d.up.fill"
@@ -36,6 +39,7 @@ enum PracticeMode: String, CaseIterable, Identifiable {
     var caption: String {
         switch self {
         case .evidence: return "证据阅卷"
+        case .documents: return "文书模板"
         case .visualization: return "诉讼可视化"
         case .contracts: return "起草审查"
         case .recipes: return "复用交付"
@@ -46,6 +50,7 @@ enum PracticeMode: String, CaseIterable, Identifiable {
     var tint: Color {
         switch self {
         case .evidence: return Theme.accent
+        case .documents: return Theme.purple
         case .visualization: return Theme.teal
         case .contracts: return Theme.amber
         case .recipes: return Theme.red
@@ -56,7 +61,9 @@ enum PracticeMode: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .evidence:
-            return "整理证据材料、梳理案件事实、深度阅卷并起草辩护词/质证意见/法庭辩论意见"
+            return "整理证据材料、梳理案件事实、深度阅卷，并可选择文书模板起草文书"
+        case .documents:
+            return "导入与查询文书模板、导入国内公开标准文书模板，按模板起草并保存法律文书"
         case .visualization:
             return "把案件材料变成可溯源的时间轴、案件看板、大事记、法律关系图、对抗图、统计图与课件"
         case .contracts:
@@ -71,6 +78,7 @@ enum PracticeMode: String, CaseIterable, Identifiable {
     init?(request raw: String) {
         switch raw {
         case "evidence", "阅卷", "证据阅卷", "证据": self = .evidence
+        case "documents", "document", "文书", "文书模板", "模板", "法律文书": self = .documents
         case "visualization", "可视化", "诉讼可视化": self = .visualization
         case "contracts", "contract", "合同": self = .contracts
         case "recipes", "配方": self = .recipes
@@ -118,7 +126,7 @@ struct PracticeView: View {
     private var header: some View {
         PageHeader(
             title: "办案",
-            subtitle: "阅卷 · 可视化 · 合同 · 配方 · 出稿"
+            subtitle: "阅卷 · 文书 · 可视化 · 合同 · 配方 · 出稿"
         )
     }
 
@@ -140,7 +148,8 @@ struct PracticeView: View {
         let selected = mode == item
         let summary: String
         switch item {
-        case .evidence: summary = "深度阅卷 · 辩护词 / 质证 / 辩论"
+        case .evidence: summary = "深度阅卷 · 按模板起草文书"
+        case .documents: summary = "模板库 · 导入 · 查询 · 起草"
         case .visualization: summary = "案件看板 · 时间轴 · 关系图 · 对抗图"
         case .contracts: summary = "模板 + 范本学习 + AI 诊断"
         case .recipes: summary = "场景 · 风格 · 变量 · 质检清单"
@@ -229,6 +238,7 @@ struct PracticeView: View {
     private func countLabel(for item: PracticeMode) -> String {
         switch item {
         case .evidence: return "AI"
+        case .documents: return "\(app.documentTemplates.count)"
         case .visualization: return "\(LitigationVisualizationCatalog.modules.count)"
         case .contracts: return "\(app.contractTemplates.count)"
         case .recipes: return "\(app.recipes.count)"
@@ -239,7 +249,9 @@ struct PracticeView: View {
     private func modeHelp(_ item: PracticeMode) -> String {
         switch item {
         case .evidence:
-            return "证据阅卷：整理证据材料、梳理案件事实、深度阅卷并起草辩护词/质证意见/法庭辩论意见"
+            return "证据阅卷：整理证据材料、梳理案件事实、深度阅卷，并可选择文书模板起草文书"
+        case .documents:
+            return "文书：导入律师文书模板、查询模板、导入国内公开标准文书模板，并按模板起草文书"
         case .visualization:
             return "诉讼可视化：把判决书、起诉状、合同、流水、聊天记录整理成可溯源的时间轴、案件看板、大事记、法律关系图、庭审对抗图、统计图与课件（模型整理底稿，本机确定性渲染，无需 Python）"
         case .contracts:
@@ -256,6 +268,8 @@ struct PracticeView: View {
         switch mode {
         case .evidence:
             EvidenceReadingView()
+        case .documents:
+            LegalDocumentsSection()
         case .visualization:
             LitigationVisualizationView()
         case .contracts:

@@ -91,6 +91,7 @@ final class AppState: ObservableObject {
     @Published var contacts: [Contact] = []
     @Published var documents: [KnowledgeDocument] = []
     @Published var contractTemplates: [ContractTemplate] = []
+    @Published var documentTemplates: [LegalDocumentTemplate] = []
     @Published var recipes: [Recipe] = []
     @Published var approvals: [Approval] = []
     @Published var events: [WorkEvent] = []
@@ -248,6 +249,7 @@ final class AppState: ObservableObject {
         }
         dbPath = path
         contractTemplates = ContractTemplateLibrary.all()
+        documentTemplates = LegalDocumentTemplateLibrary.all()
         reload()
         if brief == nil {
             brief = BriefBuilder.build(store: loadedStore, settings: settings)
@@ -3928,6 +3930,80 @@ final class AppState: ObservableObject {
             return
         }
         showToast("Word 导出失败")
+    }
+
+    // MARK: - 文书模板库
+
+    func saveDocumentTemplate(_ template: LegalDocumentTemplate) {
+        var updated = template
+        updated.updatedAt = Date()
+        if let index = documentTemplates.firstIndex(where: { $0.id == updated.id }) {
+            documentTemplates[index] = updated
+        } else {
+            documentTemplates.append(updated)
+        }
+        LegalDocumentTemplateLibrary.saveCustom(documentTemplates)
+        showToast("文书模板已保存")
+    }
+
+    func deleteDocumentTemplate(_ template: LegalDocumentTemplate) {
+        guard !template.builtin else {
+            showToast("内置模板不可删除")
+            return
+        }
+        documentTemplates.removeAll { $0.id == template.id }
+        LegalDocumentTemplateLibrary.saveCustom(documentTemplates)
+        showToast("文书模板已删除")
+    }
+
+    @discardableResult
+    func addImportedDocumentTemplates(_ templates: [LegalDocumentTemplate]) -> Int {
+        var added = 0
+        for var template in templates {
+            template.builtin = false
+            template.updatedAt = Date()
+            if documentTemplates.contains(where: { $0.id == template.id }) { continue }
+            if documentTemplates.contains(where: { $0.name == template.name }) {
+                let base = template.name
+                var suffix = 2
+                var candidate = "\(base)（我的模板）"
+                while documentTemplates.contains(where: { $0.name == candidate }) {
+                    candidate = "\(base)（我的模板 \(suffix)）"
+                    suffix += 1
+                }
+                template.name = candidate
+            }
+            documentTemplates.append(template)
+            added += 1
+        }
+        if added > 0 {
+            LegalDocumentTemplateLibrary.saveCustom(documentTemplates)
+        }
+        return added
+    }
+
+    @discardableResult
+    func importPublicDocumentTemplates(ids: [String]) -> Int {
+        let existingIDs = Set(documentTemplates.map(\.id))
+        let targetIDs = Set(ids)
+        let targets = LegalDocumentTemplateLibrary.publicCatalog.filter { targetIDs.contains($0.id) && !existingIDs.contains($0.id) }
+        var added = 0
+        for var template in targets {
+            template.builtin = false
+            template.source = "国内公开常用标准格式（已导入）"
+            template.tags = Array(Set(template.tags + ["公开标准", "已导入"]))
+            template.createdAt = Date()
+            template.updatedAt = Date()
+            documentTemplates.append(template)
+            added += 1
+        }
+        if added > 0 {
+            LegalDocumentTemplateLibrary.saveCustom(documentTemplates)
+            showToast("已导入 \(added) 个国内公开标准文书模板")
+        } else {
+            showToast("所选公开标准模板已在模板库中")
+        }
+        return added
     }
 
     func saveContractTemplate(_ template: ContractTemplate) {

@@ -242,6 +242,7 @@ struct EvidenceReviewWindowView: View {
     @State private var savedRevision = 0
     @State private var showVersions = true
     @State private var statusMessage = ""
+    @State private var showDocumentDrafting = false
     @State private var editorBridge = EvidenceEditorBridge()
 
     var body: some View {
@@ -259,6 +260,10 @@ struct EvidenceReviewWindowView: View {
                     }
                     Divider().overlay(Theme.border)
                     followUpBox(record)
+                }
+                .sheet(isPresented: $showDocumentDrafting) {
+                    DocumentDraftingSheet(reviewRecord: app.evidenceReview ?? record)
+                        .environmentObject(app)
                 }
                 .onAppear {
                     if loadedRecordID != record.id || loadedRecordUpdatedAt != record.updatedAt {
@@ -351,10 +356,17 @@ struct EvidenceReviewWindowView: View {
                 app.exportWord(title: "证据阅卷报告", body: draftText, redRanges: currentRedRanges(record))
             }
             .buttonStyle(GhostButtonStyle())
+            Button {
+                showDocumentDrafting = true
+            } label: {
+                Label("起草文书", systemImage: "doc.badge.plus")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .help("选择文书模板，基于本次阅卷分析直接起草起诉状、代理词、质证意见、律师函等文书")
             Button("保存版本") {
                 saveCurrentVersion(record)
             }
-            .buttonStyle(PrimaryButtonStyle())
+            .buttonStyle(GhostButtonStyle())
             .disabled(!isDirty(record))
             .help("保存为新的版本，红色标出修改内容，并自动同步到工作文档版本历史")
         }

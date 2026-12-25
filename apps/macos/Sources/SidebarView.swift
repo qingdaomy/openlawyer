@@ -120,7 +120,7 @@ struct SidebarView: View {
     private func navHelp(_ item: AppSection) -> String {
         switch item {
         case .dashboard: return "工作台：今日简报、日程、待维护客户与快捷入口"
-        case .practice: return "办案：阅卷、诉讼可视化、合同、配方、出稿等工作工具"
+        case .practice: return "办案：阅卷、文书、诉讼可视化、合同、配方、出稿等工作工具"
         case .knowledge: return "知识：技能、专家、案例、法规、文档等资料查阅与知识库"
         case .clients: return "客户：客户名片、事项、跟进与维护"
         case .content: return "内容：平台数据、今日工作、今日选题与已发布作品"

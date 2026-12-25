@@ -1373,6 +1373,7 @@ struct EvidenceReadingView: View {
     @State private var showEvidenceSkillPicker = false
     @State private var autoMatchSkills = UserDefaults.standard.bool(forKey: "openlawyer.evidence_auto_match_skills")
     @State private var showProcessPopup = false
+    @State private var showDocumentDrafting = false
     @State private var errorMessage = ""
 
     private let maxFileSize: Int64 = 1_500_000_000
@@ -1682,6 +1683,12 @@ struct EvidenceReadingView: View {
             .environmentObject(app)
             .interactiveDismissDisabled(true)
         }
+        .sheet(isPresented: $showDocumentDrafting) {
+            if let review = app.evidenceReview {
+                DocumentDraftingSheet(reviewRecord: review)
+                    .environmentObject(app)
+            }
+        }
         .sheet(isPresented: $showWorkDirectoryPicker) {
             WorkDirectoryEvidencePicker(
                 existingPaths: Set(files.map { $0.url.standardizedFileURL.path })
@@ -1812,7 +1819,7 @@ struct EvidenceReadingView: View {
                 .scaledFont(size: 22, weight: .bold)
                 .foregroundStyle(Theme.text)
                 .multilineTextAlignment(.center)
-            Text("支持加密 PDF 自动解锁、扫描件 OCR、工作目录直接调取，以及 16 子 Agent 深度阅卷起草辩护词/质证意见/法庭辩论意见")
+            Text("支持加密 PDF 自动解锁、扫描件 OCR、工作目录直接调取、16 子 Agent 深度阅卷，并可选择文书模板直接起草文书")
                 .scaledFont(size: 11)
                 .foregroundStyle(Theme.muted)
         }
@@ -2817,6 +2824,13 @@ struct EvidenceReadingView: View {
                 .help("在独立窗口中像 Word 一样直接编辑、保存版本，红色标出修改内容")
             }
             HStack(spacing: 8) {
+                Button {
+                    showDocumentDrafting = true
+                } label: {
+                    Label("起草文书", systemImage: "doc.badge.plus")
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .help("选择文书模板，基于本次阅卷分析直接起草起诉状、代理词、质证意见、律师函等文书")
                 Button("复制文本") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(review.result, forType: .string)
