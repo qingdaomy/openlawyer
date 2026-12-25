@@ -249,6 +249,13 @@ struct ChatView: View {
                                 if let startedAt = app.caseSearchProgressStartedAt {
                                     CaseSearchCountdownView(startedAt: startedAt)
                                 }
+                                if app.thoughtMapStatus != nil {
+                                    Button("取消等待") {
+                                        app.cancelThoughtMapRegeneration()
+                                    }
+                                    .buttonStyle(GhostButtonStyle())
+                                    .help("取消本次按脑图重新整理；已保存的脑图修改会保留")
+                                }
                             }
                         }
                         .padding(.leading, 4)

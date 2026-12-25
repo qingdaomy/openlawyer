@@ -114,15 +114,21 @@ final class AppState: ObservableObject {
 
     /// taskId -> threadId；支持同一线程内并行处理多个需求。
     @Published var pendingTasks: [String: String] = [:]
+    private var pendingTaskStartedAt: [String: Date] = [:]
+    private var thoughtMapRegenerationTokens: [String: UUID] = [:]
+    private var thoughtMapTaskHandles: [String: Task<Void, Never>] = [:]
+    private var thoughtMapWatchdogs: [String: Task<Void, Never>] = [:]
     var isThinking: Bool { !pendingTasks.isEmpty }
     func isThinking(in thread: String) -> Bool {
         pendingTasks.values.contains(thread)
     }
     func beginTask(_ taskId: String, thread: String) {
         pendingTasks[taskId] = thread
+        pendingTaskStartedAt[taskId] = Date()
     }
     func endTask(_ taskId: String) {
         pendingTasks.removeValue(forKey: taskId)
+        pendingTaskStartedAt.removeValue(forKey: taskId)
     }
     @Published var toast: String?
     @Published var contentDraft = ""
@@ -1447,32 +1453,50 @@ final class AppState: ObservableObject {
     }
 
     /// 律师保存修改后的思路脑图后，按新脑图重新整理交付内容并追加到同一对话任务。
-    func regenerateWithThoughtMap(_ document: ThoughtMapDocument, for message: ChatMessage) {
-        let thread = message.threadId
+    @discardableResult
+    func regenerateWithThoughtMap(_ document: ThoughtMapDocument, for message: ChatMessage) -> Bool {
         let taskId = message.taskId ?? message.id
-        guard pendingTasks[taskId] == nil else {
-            showToast("当前任务正在处理中，请稍候")
-            return
+        // 任务可能跨越群聊/私聊：优先使用当前正在查看该任务的线程，保证返回的对话能看到进度与结果。
+        let thread = (activeChatTaskId == taskId) ? chatThread : message.threadId
+        if pendingTasks[taskId] != nil {
+            let elapsed = pendingTaskStartedAt[taskId].map { Date().timeIntervalSince($0) } ?? 0
+            if elapsed < 180 {
+                showToast("当前任务正在处理中，请稍候")
+                return false
+            }
+            // 清理异常残留的等待状态，避免任何情况下永久转圈。
+            endTask(taskId)
         }
-        let all = allThreadMessages(thread)
+        // 取消同一任务旧的脑图重算请求，防止过期结果回写/覆盖。
+        thoughtMapTaskHandles[taskId]?.cancel()
+        thoughtMapWatchdogs[taskId]?.cancel()
+        let all = nonArchivedThreadMessages(thread)
         let history = ChatTaskResolver.history(for: taskId, in: all, excludingMessageId: message.id, limit: 10)
         let request = document.request.isEmpty ? thoughtMapRequest(for: message) : document.request
         let skillContext = skillDirective(for: taskId)
+        let token = UUID()
+        thoughtMapRegenerationTokens[taskId] = token
         beginTask(taskId, thread: thread)
         thoughtMapStatus = "正在按修改后的思路重新整理…"
         selectedAssistantID = message.assistantId ?? selectedAssistantID
-        Task { [weak self] in
-            guard let self else { return }
-            let reply = await self.orchestrator.reviseWithThoughtMap(
+        let orchestrator = self.orchestrator
+        let handle = Task { [weak self] in
+            let reply = await orchestrator.reviseWithThoughtMap(
                 request: request,
                 previousReply: message.text,
                 caseItems: message.caseItems ?? [],
                 map: document,
                 history: history,
                 preferredAssistantId: message.assistantId,
-                skillContext: skillContext
+                skillContext: skillContext,
+                timeout: 90
             )
             await MainActor.run {
+                guard let self, self.thoughtMapRegenerationTokens[taskId] == token else { return }
+                self.thoughtMapRegenerationTokens.removeValue(forKey: taskId)
+                self.thoughtMapTaskHandles.removeValue(forKey: taskId)
+                self.thoughtMapWatchdogs[taskId]?.cancel()
+                self.thoughtMapWatchdogs.removeValue(forKey: taskId)
                 let replyMessage = ChatMessage(
                     role: "assistant",
                     assistantId: reply.assistant.id,
@@ -1491,11 +1515,51 @@ final class AppState: ObservableObject {
                 revisedMap.updatedAt = Date()
                 revisedMap.revisedByLawyer = true
                 try? self.store.saveThoughtMap(revisedMap, source: .regenerated)
+                // 确保无论成功/错误/超时，转圈状态一定结束。
                 self.endTask(taskId)
                 self.thoughtMapStatus = nil
                 self.selectedAssistantID = reply.assistant.id
             }
         }
+        thoughtMapTaskHandles[taskId] = handle
+        // 双保险：即使底层模型请求或任务异常未返回，也会自动结束转圈并给出提示。
+        let fallbackAssistantId = message.assistantId ?? "content"
+        thoughtMapWatchdogs[taskId]?.cancel()
+        thoughtMapWatchdogs[taskId] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 100 * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, self.thoughtMapRegenerationTokens[taskId] == token else { return }
+                self.thoughtMapTaskHandles[taskId]?.cancel()
+                self.thoughtMapTaskHandles.removeValue(forKey: taskId)
+                self.thoughtMapWatchdogs.removeValue(forKey: taskId)
+                self.thoughtMapRegenerationTokens.removeValue(forKey: taskId)
+                self.appendAssistantMessage(ChatMessage(
+                    role: "assistant",
+                    assistantId: fallbackAssistantId,
+                    text: "按脑图重新整理超时，脑图修改已保存。请稍后重试，或直接告诉我需要改哪里。",
+                    threadId: thread,
+                    taskId: taskId,
+                    quickReplies: ["重试整理", "先这样"]
+                ))
+                self.endTask(taskId)
+                self.thoughtMapStatus = nil
+            }
+        }
+        return true
+    }
+
+    func cancelThoughtMapRegeneration() {
+        guard !thoughtMapTaskHandles.isEmpty || !thoughtMapWatchdogs.isEmpty || thoughtMapStatus != nil else { return }
+        let handles = Array(thoughtMapTaskHandles.values) + Array(thoughtMapWatchdogs.values)
+        let taskIds = Set(thoughtMapTaskHandles.keys).union(thoughtMapWatchdogs.keys)
+        thoughtMapTaskHandles.removeAll()
+        thoughtMapWatchdogs.removeAll()
+        thoughtMapRegenerationTokens.removeAll()
+        for handle in handles { handle.cancel() }
+        for taskId in taskIds { endTask(taskId) }
+        thoughtMapStatus = nil
+        showToast("已取消重新整理，脑图修改已保存")
     }
 
     // MARK: - Right sidebar quick actions

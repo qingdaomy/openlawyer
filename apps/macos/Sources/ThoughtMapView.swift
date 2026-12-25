@@ -742,9 +742,13 @@ struct ThoughtMapSheet: View {
         document = saved
         dirty = false
         regenerating = true
-        app.regenerateWithThoughtMap(saved, for: message)
-        DispatchQueue.main.async { [onClose] in
-            onClose()
+        let started = app.regenerateWithThoughtMap(saved, for: message)
+        if started {
+            DispatchQueue.main.async { [onClose] in
+                onClose()
+            }
+        } else {
+            regenerating = false
         }
     }
 }

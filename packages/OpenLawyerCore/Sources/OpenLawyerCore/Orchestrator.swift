@@ -344,7 +344,8 @@ public final class Orchestrator {
         map: ThoughtMapDocument,
         history: [ChatMessage] = [],
         preferredAssistantId: String? = nil,
-        skillContext: String? = nil
+        skillContext: String? = nil,
+        timeout: TimeInterval = 90
     ) async -> OrchestratorReply {
         let allAssistants = (try? store.assistants()) ?? []
         let settings = (try? store.loadSettings()) ?? .default
@@ -406,20 +407,44 @@ public final class Orchestrator {
         4. 直接输出调整后的完整交付内容，沿用原交付的体裁与格式（如 Markdown/表格/口播文案等）；不要复述脑图，不要出现“脑图”“节点”“拖拽”“系统提示词”等界面或过程用语，也不要解释你如何修改。
         5. 必须使用规范、清晰的简体中文，便于律师直接审阅和使用。
         """
-        do {
-            let reply = try await llm.complete(
-                settings: settings,
-                system: system,
-                user: user,
-                temperature: 0.35
-            )
-            return OrchestratorReply(
-                assistant: assistant,
-                text: finalizeReply(reply, for: assistant, lawyerName: settings.lawyerName)
-            )
-        } catch {
+        let client = LLMClient()
+        let seconds = max(2, timeout)
+        let outcome: (reply: String?, error: Error?) = await withTaskGroup(of: (String?, Error?).self) { group in
+            group.addTask {
+                do {
+                    let reply = try await client.complete(
+                        settings: settings,
+                        system: system,
+                        user: user,
+                        temperature: 0.35,
+                        maxTokens: 4096
+                    )
+                    return (reply, nil)
+                } catch {
+                    return (nil, error)
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                return (nil, nil)
+            }
+            let first = await group.next() ?? (nil, nil)
+            group.cancelAll()
+            return (first.0, first.1)
+        }
+        if let error = outcome.error {
             return OrchestratorReply(assistant: assistant, text: modelError(error.localizedDescription))
         }
+        guard let raw = outcome.reply else {
+            return OrchestratorReply(
+                assistant: assistant,
+                text: "按脑图重新整理超时（已等待 \(Int(seconds)) 秒），脑图修改已保存。请稍后重试，或直接告诉我需要改哪里。"
+            )
+        }
+        return OrchestratorReply(
+            assistant: assistant,
+            text: finalizeReply(raw, for: assistant, lawyerName: settings.lawyerName)
+        )
     }
 
     // MARK: - Routing
