@@ -400,12 +400,14 @@ struct OutputSheet: View {
 struct AddRecipeSheet: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
+    var initialIdea: String = ""
 
     @State private var name = ""
     @State private var scenario = "律师函"
     @State private var prompt = ""
     @State private var variables = "client=委托人\ncounterparty=相对方"
     @State private var checklist = "当事人完整, 金额一致, 法条格式, 免责提示"
+    @State private var didPrefill = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -455,5 +457,22 @@ struct AddRecipeSheet: View {
         .padding(22)
         .frame(width: 620)
         .background(Theme.bg)
+        .onAppear {
+            guard !didPrefill else { return }
+            didPrefill = true
+            let seed = initialIdea.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !seed.isEmpty else { return }
+            prompt = seed
+            let flat = seed.replacingOccurrences(of: "\n", with: " ")
+            if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                name = String(flat.prefix(16))
+            }
+            if seed.contains("交通事故") || seed.contains("人伤") { scenario = "交通事故" }
+            else if seed.contains("劳动") { scenario = "劳动争议" }
+            else if seed.contains("合同") { scenario = "合同" }
+            else if seed.contains("证据") || seed.contains("阅卷") { scenario = "证据整理" }
+            else if seed.contains("起诉") { scenario = "起诉状" }
+            else { scenario = "自定义" }
+        }
     }
 }

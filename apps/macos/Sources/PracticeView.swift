@@ -7,7 +7,7 @@ enum PracticeModeRequest {
         switch raw {
         case "contracts", "contract", "合同", "recipes", "配方", "runs", "出稿", "出稿记录",
              "evidence", "阅卷", "证据阅卷", "证据", "visualization", "可视化", "诉讼可视化",
-             "documents", "document", "文书", "文书模板", "模板", "法律文书":
+             "doc-templates", "legal-documents", "document", "文书", "文书模板", "模板", "法律文书":
             return true
         default:
             return false
@@ -78,7 +78,7 @@ enum PracticeMode: String, CaseIterable, Identifiable {
     init?(request raw: String) {
         switch raw {
         case "evidence", "阅卷", "证据阅卷", "证据": self = .evidence
-        case "documents", "document", "文书", "文书模板", "模板", "法律文书": self = .documents
+        case "doc-templates", "legal-documents", "document", "文书", "文书模板", "模板", "法律文书": self = .documents
         case "visualization", "可视化", "诉讼可视化": self = .visualization
         case "contracts", "contract", "合同": self = .contracts
         case "recipes", "配方": self = .recipes

@@ -11,6 +11,28 @@ struct LegalDocumentField: Codable, Hashable, Identifiable {
     var id: String { key }
 }
 
+enum DocumentDraftingTrack: String, CaseIterable, Identifiable {
+    case smart = "AI智能文书起草"
+    case element = "要素式文书起草"
+
+    var id: String { rawValue }
+    var title: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .smart: return "sparkles"
+        case .element: return "book.closed"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .smart: return "通用标准文书，按一审、二审、再审、执行、客户向、保全、仲裁分类，可直接起草"
+        case .element: return "最高人民法院 2025 年要素式示范文本，按民商事、知识产权、行政、刑事等纠纷领域分类"
+        }
+    }
+}
+
 struct LegalDocumentTemplate: Codable, Hashable, Identifiable {
     var id: String = UUID().uuidString
     var name: String
@@ -38,6 +60,15 @@ struct LegalDocumentTemplate: Codable, Hashable, Identifiable {
 
     var isPublicStandard: Bool {
         source.contains("公开") || source.contains("示范文本") || tags.contains("公开标准")
+    }
+
+    /// 最高法 2025 要素式示范文本归入「要素式文书起草」，其余归入「AI智能文书起草」。
+    var isElementStyle: Bool {
+        source.contains("最高法 2025") || tags.contains("要素式示范文本")
+    }
+
+    var smartCategory: String {
+        LegalDocumentTemplateLibrary.smartCategory(for: self)
     }
 }
 
@@ -129,6 +160,118 @@ enum LegalDocumentTemplateLibrary {
             .filter { !$0.isEmpty }
         guard !tokens.isEmpty else { return pool }
         return pool.filter { template in
+            let haystack = template.searchText
+            return tokens.allSatisfy { haystack.contains($0) }
+        }
+    }
+
+    static let smartCategoryOrder: [String] = [
+        "一审文书", "二审文书", "再审文书", "执行文书", "客户向文书", "保全文书", "仲裁文书"
+    ]
+
+    private static let smartCategoryByID: [String: String] = [
+        "doc-builtin-civil-complaint": "一审文书",
+        "doc-builtin-civil-defense": "一审文书",
+        "doc-builtin-agency-opinion": "一审文书",
+        "doc-builtin-evidence-list": "一审文书",
+        "doc-builtin-cross-examination": "一审文书",
+        "doc-public-civil-appeal": "二审文书",
+        "doc-public-retrial": "再审文书",
+        "doc-public-preservation": "保全文书",
+        "doc-public-preliminary-execution": "保全文书",
+        "doc-public-enforcement": "执行文书",
+        "doc-public-labor-arbitration": "仲裁文书",
+        "doc-public-commercial-arbitration": "仲裁文书",
+        "doc-public-jurisdiction-objection": "一审文书",
+        "doc-public-investigation-evidence": "一审文书",
+        "doc-public-postpone-hearing": "一审文书",
+        "doc-public-withdraw": "一审文书",
+        "doc-public-lawyer-letter": "客户向文书",
+        "doc-public-legal-opinion": "客户向文书",
+        "doc-public-bail": "一审文书",
+        "doc-public-defense-opinion": "一审文书",
+        "doc-public-administrative-complaint": "一审文书",
+        "doc-public-administrative-review": "一审文书",
+        "doc-public-counterclaim": "一审文书",
+        "doc-public-payment-order": "一审文书",
+        "doc-public-criminal-defense-speech": "一审文书",
+        "doc-public-criminal-complaint": "一审文书",
+        "doc-public-criminal-incidental-civil": "一审文书",
+        "doc-public-protection-order": "保全文书",
+        "doc-public-personality-injunction": "保全文书",
+        "doc-public-behavior-preservation": "保全文书",
+        "doc-public-investigation-order": "一审文书",
+        "doc-public-public-summons": "一审文书",
+        "doc-public-bankruptcy-claim": "执行文书",
+        "doc-public-dd-report": "客户向文书",
+        "doc-public-divorce-agreement": "客户向文书"
+    ]
+
+    static func smartCategory(for template: LegalDocumentTemplate) -> String {
+        if let mapped = smartCategoryByID[template.id] { return mapped }
+        let text = template.name + "\n" + template.summary
+        if text.contains("上诉") || text.contains("二审") { return "二审文书" }
+        if text.contains("再审") || text.contains("申诉") { return "再审文书" }
+        if text.contains("仲裁") { return "仲裁文书" }
+        if text.contains("保全") || text.contains("先予执行") || text.contains("禁令") || text.contains("保护令") {
+            return "保全文书"
+        }
+        if text.contains("执行") || text.contains("破产债权") || text.contains("支付令") || text.contains("公示催告") {
+            return "执行文书"
+        }
+        if text.contains("律师函") || text.contains("法律意见") || text.contains("尽职调查") || text.contains("尽调")
+            || text.contains("协议") || text.contains("告知函") || text.contains("催告") {
+            return "客户向文书"
+        }
+        return "一审文书"
+    }
+
+    static func templates(for track: DocumentDraftingTrack, in templates: [LegalDocumentTemplate]) -> [LegalDocumentTemplate] {
+        switch track {
+        case .smart: return templates.filter { !$0.isElementStyle }
+        case .element: return templates.filter { $0.isElementStyle }
+        }
+    }
+
+    static func categories(for track: DocumentDraftingTrack, in templates: [LegalDocumentTemplate]) -> [String] {
+        let pool = self.templates(for: track, in: templates)
+        switch track {
+        case .smart:
+            let present = Set(pool.map(\.smartCategory))
+            var result = ["全部"] + smartCategoryOrder.filter { present.contains($0) }
+            for item in pool.map(\.smartCategory) where !result.contains(item) {
+                result.append(item)
+            }
+            return result
+        case .element:
+            return ["全部"] + categories(in: pool)
+        }
+    }
+
+    static func filter(
+        _ query: String,
+        category: String,
+        track: DocumentDraftingTrack,
+        in templates: [LegalDocumentTemplate]
+    ) -> [LegalDocumentTemplate] {
+        let pool = self.templates(for: track, in: templates)
+        let filteredByCategory: [LegalDocumentTemplate]
+        if category == "全部", category.isEmpty {
+            filteredByCategory = pool
+        } else if category == "全部" {
+            filteredByCategory = pool
+        } else if track == .smart {
+            filteredByCategory = pool.filter { $0.smartCategory == category }
+        } else {
+            filteredByCategory = pool.filter { $0.category == category || $0.tags.contains(category) }
+        }
+        let tokens = query
+            .lowercased()
+            .split(whereSeparator: { $0.isWhitespace || $0 == "，" || $0 == "," || $0 == "、" })
+            .map(String.init)
+            .filter { !$0.isEmpty }
+        guard !tokens.isEmpty else { return filteredByCategory }
+        return filteredByCategory.filter { template in
             let haystack = template.searchText
             return tokens.allSatisfy { haystack.contains($0) }
         }

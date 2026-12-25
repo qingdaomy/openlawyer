@@ -202,6 +202,9 @@ final class AppState: ObservableObject {
     @Published var contentRequest: String?
     @Published var evidenceSeedRequest: String?
     @Published var evidenceReview: EvidenceReviewRecord? = EvidenceReviewStore.load()
+    @Published var caseSearchSeed: String?
+    @Published var documentDraftingSeed: String?
+    @Published var workbenchGeneration: WorkbenchGenerationRequest?
     @Published var evidenceFollowUpRunning = false
     @Published var evidenceFollowUpError: String?
     @Published var evidenceFollowUpStatus = ""
@@ -1072,28 +1075,53 @@ final class AppState: ObservableObject {
             sendInNewTask(thread: assistant?.id ?? preferred, text: text)
             return
         }
-        guard let route = SmartSearchRouter.route(for: text) else { return }
+        if let analysis = SmartSearchRouter.analyze(text) {
+            executeSmartSearchRoute(analysis.route, rawText: text)
+        } else {
+            sendInNewTask(thread: "group", text: text)
+        }
+    }
+
+    func openWorkbenchGeneration(_ kind: WorkbenchGenerationKind, seed: String) {
+        workbenchGeneration = WorkbenchGenerationRequest(kind: kind, seed: seed)
+    }
+
+    /// 按已确认/已选择的业务路线直接进入对应办案或知识模块，并尽量把输入内容作为上下文带入。
+    func executeSmartSearchRoute(_ route: SmartSearchRoute, rawText: String) {
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bareModuleWords: Set<String> = [
+            "文书", "文书起草", "文书模板", "进入文书", "打开文书", "文书起草工具",
+            "打开文书模板", "证据阅卷", "阅卷", "可视化", "诉讼可视化", "打开可视化",
+            "合同", "合同起草", "打开合同", "技能库", "技能", "专家", "专家工作流",
+            "案例检索", "案例", "法规检索", "法规", "我的文档", "文档", "配方", "出稿"
+        ]
         switch route.destination {
         case .evidenceReading:
-            let seed = (text == "证据阅卷" || text == "阅卷") ? nil : text
+            let seed = bareModuleWords.contains(text) ? nil : text
             openEvidenceReading(seed: seed)
-        case .caseSearch:
-            let thread = assistants.first { $0.roleKey == "document" }?.id ?? "document"
-            sendInNewTask(thread: thread, text: text)
-        case .document:
-            let thread = assistants.first { $0.roleKey == "document" }?.id ?? "document"
-            sendInNewTask(thread: thread, text: text)
+        case .legalDocuments:
+            let browseOnly = bareModuleWords.contains(text) || (text.contains("模板") && text.count <= 14)
+            documentDraftingSeed = browseOnly ? nil : text
+            openKnowledge("doc-templates")
+        case .visualization:
+            let seed = bareModuleWords.contains(text) ? "" : text
+            openVisualization(seed: seed)
         case .contractStudio:
-            let actionWords = ["起草", "撰写", "生成", "审查", "修改", "写一份", "写个"]
-            if actionWords.contains(where: { text.contains($0) }) {
-                let thread = assistants.first { $0.roleKey == "document" }?.id ?? "document"
-                sendInNewTask(thread: thread, text: text)
-            } else {
-                openKnowledge(route.target ?? "contracts")
-            }
+            openKnowledge("contracts")
+        case .recipes:
+            openKnowledge("recipes")
+        case .runs:
+            openKnowledge("runs")
+        case .caseSearch:
+            caseSearchSeed = (text.isEmpty || bareModuleWords.contains(text)) ? nil : text
+            openKnowledge("cases")
         case .lawSearch:
+            let bareLaw = ["法规", "法条", "法规检索", "查法条", "打开法规", "司法解释"].contains(text)
             let cleaned = SmartSearchRouter.cleanedLawQuery(from: text)
-            openLawSearch(seed: cleaned.isEmpty ? text : cleaned)
+            let seed = bareLaw ? nil : (cleaned.isEmpty ? text : cleaned)
+            openLawSearch(seed: (seed?.isEmpty ?? true) ? nil : seed)
+        case .knowledge:
+            openKnowledge(route.target ?? "skills")
         case .contentTask:
             let thread = assistants.first { $0.roleKey == "content" }?.id ?? "content"
             sendInNewTask(thread: thread, text: text)
@@ -1121,8 +1149,9 @@ final class AppState: ObservableObject {
                 _ = WorkDocumentsFolder.prepare()
                 showWorkDocuments = true
             }
-        case .knowledge:
-            openKnowledge(route.target ?? "skills")
+        case .document:
+            let thread = assistants.first { $0.roleKey == "document" }?.id ?? "document"
+            sendInNewTask(thread: thread, text: text)
         case .chat, .general:
             sendInNewTask(thread: "group", text: text)
         }
@@ -2012,6 +2041,24 @@ final class AppState: ObservableObject {
             skillId: id,
             skillName: name
         )
+    }
+
+    /// 工作台「技能&应用」选中技能后：不跳转功能页面，直接在当前对话链路里由 AI 按技能协助处理。
+    func sendWorkbenchSkill(kind: String?, id: String?, name: String?, thread: String, text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let kind, let id, let name, ["skill", "expert", "custom"].contains(kind) {
+            let targetThread = "document"
+            chatTaskSelection[targetThread] = ""
+            chatThread = targetThread
+            section = .chat
+            unreadThreads.remove(targetThread)
+            let encoded = LegalSkillCodec.encode(kind: kind, id: id, name: name, task: trimmed)
+            send(encoded, imageData: nil, thread: targetThread, echoUserMessage: true, visibleText: trimmed, intentText: trimmed)
+        } else {
+            let targetThread = thread.isEmpty ? "group" : thread
+            sendInNewTask(thread: targetThread, text: trimmed)
+        }
     }
 
     private func persistTaskSkillBindings() {

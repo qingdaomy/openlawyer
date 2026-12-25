@@ -2,23 +2,78 @@ import SwiftUI
 import AppKit
 import OpenLawyerCore
 
+private struct DocumentDraftingSeedRequest: Identifiable {
+    let id = UUID()
+    let text: String
+}
+
+// MARK: - 文书起草大分类切换（AI智能文书 / 要素式文书）
+
+struct DocumentTrackSwitcher: View {
+    @Binding var track: DocumentDraftingTrack
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(DocumentDraftingTrack.allCases) { item in
+                let selected = track == item
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        track = item
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: item.icon)
+                            .scaledFont(size: 11.5, weight: .semibold)
+                            .foregroundStyle(selected ? (item == .smart ? Theme.amber : Theme.accent) : Theme.muted)
+                        Text(item.title)
+                            .scaledFont(size: 12.5, weight: selected ? .semibold : .medium)
+                            .foregroundStyle(selected ? Theme.text : Theme.secondary)
+                    }
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(selected ? Theme.panel : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .stroke(selected ? Theme.border.opacity(0.8) : Color.clear, lineWidth: 1)
+                    )
+                    .shadow(color: selected ? Color.black.opacity(0.06) : Color.clear, radius: 4, y: 1)
+                }
+                .buttonStyle(.plain)
+                .help(item.subtitle)
+            }
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.panelAlt))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.border, lineWidth: 1))
+    }
+}
+
 // MARK: - 办案 › 文书模板库
 
 struct LegalDocumentsSection: View {
     @EnvironmentObject var app: AppState
     @State private var query = ""
+    @State private var track: DocumentDraftingTrack = .smart
     @State private var selectedCategory = "全部"
     @State private var detailTemplate: LegalDocumentTemplate?
     @State private var draftingTemplate: LegalDocumentTemplate?
+    @State private var seededDrafting: DocumentDraftingSeedRequest?
     @State private var importing = false
     @State private var importMessage = ""
 
+    private var baseTemplates: [LegalDocumentTemplate] {
+        LegalDocumentTemplateLibrary.templates(for: track, in: app.documentTemplates)
+    }
+
     private var categories: [String] {
-        ["全部"] + LegalDocumentTemplateLibrary.categories(in: app.documentTemplates)
+        LegalDocumentTemplateLibrary.categories(for: track, in: app.documentTemplates)
     }
 
     private var filteredTemplates: [LegalDocumentTemplate] {
-        LegalDocumentTemplateLibrary.search(query, category: selectedCategory, in: app.documentTemplates)
+        LegalDocumentTemplateLibrary.filter(query, category: selectedCategory, track: track, in: app.documentTemplates)
     }
 
     private var spc2025Count: Int {
@@ -47,6 +102,21 @@ struct LegalDocumentsSection: View {
             DocumentDraftingSheet(reviewRecord: nil, initialTemplate: template)
                 .environmentObject(app)
         }
+        .sheet(item: $seededDrafting) { seed in
+            DocumentDraftingSheet(reviewRecord: nil, initialFacts: seed.text)
+                .environmentObject(app)
+        }
+        .onAppear { consumeDraftingSeed() }
+        .onChange(of: app.documentDraftingSeed) { _, _ in consumeDraftingSeed() }
+        .onChange(of: track) { _, _ in
+            selectedCategory = "全部"
+        }
+    }
+
+    private func consumeDraftingSeed() {
+        guard let raw = app.documentDraftingSeed?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return }
+        app.documentDraftingSeed = nil
+        seededDrafting = DocumentDraftingSeedRequest(text: raw)
     }
 
     private var headerPanel: some View {
@@ -56,7 +126,7 @@ struct LegalDocumentsSection: View {
                     Text("文书模板与起草")
                         .scaledFont(size: 12.5, weight: .medium)
                         .foregroundStyle(Theme.text)
-                    Text("已直接内置国内公开标准文书模板，含最高人民法院 2025 年 113 份要素式示范文本，无需手动导入；支持导入律师自有模板文件、查询模板，并在阅卷分析后直接选择模板起草文书。")
+                    Text("已直接内置国内公开标准文书模板，含最高人民法院 2025 年 113 份要素式示范文本，无需手动导入；支持导入律师自有模板文件、查询模板，并按 AI 智能文书 / 要素式文书两大分类选择模板起草。")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -75,10 +145,19 @@ struct LegalDocumentsSection: View {
             }
 
             HStack(spacing: 10) {
+                DocumentTrackSwitcher(track: $track)
+                Text(track.subtitle)
+                    .scaledFont(size: 9.5)
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 10) {
                 statChip("模板总数", value: "\(app.documentTemplates.count)", tint: Theme.accent)
-                statChip("最高法 2025 示范文本", value: "\(spc2025Count)", tint: Theme.purple)
-                statChip("常用公开标准模板", value: "\(commonPublicCount)", tint: Theme.teal)
-                statChip("我的/导入模板", value: "\(customTemplateCount)", tint: Theme.amber)
+                statChip("AI智能文书", value: "\(app.documentTemplates.filter { !$0.isElementStyle }.count)", tint: Theme.amber)
+                statChip("要素式示范文本", value: "\(spc2025Count)", tint: Theme.purple)
+                statChip("我的/导入模板", value: "\(customTemplateCount)", tint: Theme.teal)
                 Spacer()
                 if importing {
                     HStack(spacing: 6) {
@@ -129,7 +208,7 @@ struct LegalDocumentsSection: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Text("\(filteredTemplates.count) / \(app.documentTemplates.count)")
+                Text("\(filteredTemplates.count) / \(baseTemplates.count)")
                     .scaledMono(9.5)
                     .foregroundStyle(Theme.muted)
             }
@@ -178,12 +257,10 @@ struct LegalDocumentsSection: View {
                     Image(systemName: app.documentTemplates.isEmpty ? "doc.badge.plus" : "doc.text.magnifyingglass")
                         .scaledFont(size: 28, weight: .light)
                         .foregroundStyle(Theme.muted)
-                    Text(app.documentTemplates.isEmpty ? "还没有文书模板" : "没有找到匹配的文书模板")
+                    Text(baseTemplates.isEmpty ? "还没有「\(track.title)」模板" : "没有找到匹配的文书模板")
                         .scaledFont(size: 13, weight: .semibold)
                         .foregroundStyle(Theme.text)
-                    Text(app.documentTemplates.isEmpty
-                         ? "点击「导入模板文件」导入律师自有模板文件。"
-                         : "可以更换关键词或清空类别筛选；公开标准模板与最高法 2025 要素式示范文本已直接内置。")
+                    Text("可以更换关键词或清空类别筛选；AI 智能文书与要素式示范文本均已直接内置，也可以导入自己的模板文件。")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.muted)
                         .multilineTextAlignment(.center)
@@ -203,7 +280,10 @@ struct LegalDocumentsSection: View {
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        Text("文书模板")
+                        Image(systemName: track.icon)
+                            .scaledFont(size: 11, weight: .semibold)
+                            .foregroundStyle(track == .smart ? Theme.amber : Theme.purple)
+                        Text(track.title)
                             .scaledFont(size: 12, weight: .semibold)
                             .foregroundStyle(Theme.text)
                         Text("\(filteredTemplates.count)")
@@ -322,7 +402,7 @@ private struct LegalDocumentTemplateCard: View {
                         .foregroundStyle(Theme.text)
                         .lineLimit(2)
                     HStack(spacing: 5) {
-                        Text(template.category)
+                        Text(template.isElementStyle ? template.category : template.smartCategory)
                             .scaledMono(8.5)
                             .foregroundStyle(Theme.accent)
                         Text("·")
@@ -546,6 +626,7 @@ struct DocumentDraftingSheet: View {
     @Environment(\.dismiss) private var dismiss
     let reviewRecord: EvidenceReviewRecord?
     var initialTemplate: LegalDocumentTemplate? = nil
+    var initialFacts: String = ""
 
     private enum Phase {
         case pick
@@ -556,6 +637,7 @@ struct DocumentDraftingSheet: View {
     @State private var phase: Phase = .pick
     @State private var didInit = false
     @State private var query = ""
+    @State private var track: DocumentDraftingTrack = .smart
     @State private var category = "全部"
     @State private var selectedTemplate: LegalDocumentTemplate?
     @State private var facts = ""
@@ -574,12 +656,16 @@ struct DocumentDraftingSheet: View {
     @State private var savedURL: URL?
     @State private var isDirtyDraft = false
 
+    private var baseTemplates: [LegalDocumentTemplate] {
+        LegalDocumentTemplateLibrary.templates(for: track, in: app.documentTemplates)
+    }
+
     private var categories: [String] {
-        ["全部"] + LegalDocumentTemplateLibrary.categories(in: app.documentTemplates)
+        LegalDocumentTemplateLibrary.categories(for: track, in: app.documentTemplates)
     }
 
     private var filteredTemplates: [LegalDocumentTemplate] {
-        LegalDocumentTemplateLibrary.search(query, category: category, in: app.documentTemplates)
+        LegalDocumentTemplateLibrary.filter(query, category: category, track: track, in: app.documentTemplates)
     }
 
     var body: some View {
@@ -606,10 +692,17 @@ struct DocumentDraftingSheet: View {
         .onAppear {
             guard !didInit else { return }
             didInit = true
+            if !initialFacts.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                facts = initialFacts
+            }
             if let initialTemplate {
                 selectedTemplate = initialTemplate
+                track = initialTemplate.isElementStyle ? .element : .smart
                 phase = .compose
             }
+        }
+        .onChange(of: track) { _, _ in
+            category = "全部"
         }
         .onDisappear {
             draftTask?.cancel()
@@ -710,11 +803,45 @@ struct DocumentDraftingSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.green.opacity(0.25), lineWidth: 1))
             }
 
+            if reviewRecord == nil, !facts.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "text.quote")
+                        .scaledFont(size: 11, weight: .semibold)
+                        .foregroundStyle(Theme.accent)
+                        .padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("已带入工作台输入内容")
+                            .scaledFont(size: 10.5, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                        Text(String(facts.prefix(140)) + (facts.count > 140 ? "…" : ""))
+                            .scaledFont(size: 10)
+                            .foregroundStyle(Theme.secondary)
+                            .lineLimit(3)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.accent.opacity(0.07)))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.accent.opacity(0.25), lineWidth: 1))
+            }
+
+            HStack(spacing: 10) {
+                DocumentTrackSwitcher(track: $track)
+                Text(track == .smart ? "全部标准文书按办案阶段与用途分类" : "最高法 2025 要素式示范文本按纠纷领域分类")
+                    .scaledFont(size: 9.5)
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .scaledFont(size: 11)
                     .foregroundStyle(Theme.muted)
-                TextField("查询模板名称、类别或关键词，例如：起诉状、答辩、代理词、保全、执行、劳动仲裁…", text: $query)
+                TextField(track == .smart
+                          ? "查询智能文书：名称、阶段或关键词，例如：起诉状、答辩、上诉、保全、执行、律师函、劳动仲裁…"
+                          : "查询要素式文书：案由或领域，例如：买卖合同、民间借贷、劳动争议、知识产权、行政处罚…", text: $query)
                     .textFieldStyle(.plain)
                     .scaledFont(size: 11.5)
                     .foregroundStyle(Theme.text)
@@ -728,7 +855,7 @@ struct DocumentDraftingSheet: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Text("\(filteredTemplates.count) / \(app.documentTemplates.count)")
+                Text("\(filteredTemplates.count) / \(baseTemplates.count)")
                     .scaledMono(9)
                     .foregroundStyle(Theme.muted)
             }
@@ -775,7 +902,9 @@ struct DocumentDraftingSheet: View {
                     Text("没有找到匹配的文书模板")
                         .scaledFont(size: 12.5, weight: .semibold)
                         .foregroundStyle(Theme.text)
-                    Text("可以换个关键词或清空类别筛选；公开标准模板与最高法 2025 要素式示范文本已直接内置，也可以导入自己的模板文件。")
+                    Text(track == .smart
+                         ? "可以换个关键词或清空类别筛选；AI 智能文书与要素式示范文本均已直接内置，也可以导入自己的模板文件。"
+                         : "可以换个关键词或清空类别筛选；最高法 2025 要素式示范文本已全部内置，也可以导入自己的模板文件。")
                         .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.muted)
                         .multilineTextAlignment(.center)
@@ -839,7 +968,7 @@ struct DocumentDraftingSheet: View {
                             .foregroundStyle(Theme.text)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
-                        Text("\(item.category) · \(item.charCount) 字")
+                        Text("\(item.isElementStyle ? item.category : item.smartCategory) · \(item.charCount) 字")
                             .scaledMono(8)
                             .foregroundStyle(Theme.muted)
                     }

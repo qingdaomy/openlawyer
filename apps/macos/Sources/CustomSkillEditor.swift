@@ -7,6 +7,8 @@ struct CustomSkillEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     let existing: CustomSkill?
+    var initialIdea: String = ""
+    var autoGenerateFromIdea: Bool = false
 
     @State private var name: String = ""
     @State private var summary: String = ""
@@ -119,6 +121,16 @@ struct CustomSkillEditor: View {
                 name = existing.name
                 summary = existing.summary
                 bodyText = existing.body
+            } else if aiIdea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !initialIdea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                aiIdea = initialIdea
+                if autoGenerateFromIdea {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        if !aiGenerating, aiIdea.trimmingCharacters(in: .whitespacesAndNewlines) == initialIdea.trimmingCharacters(in: .whitespacesAndNewlines) {
+                            generateWithAI()
+                        }
+                    }
+                }
             }
         }
     }

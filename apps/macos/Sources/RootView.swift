@@ -45,6 +45,10 @@ struct RootView: View {
             WorkDocumentsHistoryView()
                 .environmentObject(app)
         }
+        .sheet(item: $app.workbenchGeneration) { request in
+            WorkbenchGenerationSheet(request: request)
+                .environmentObject(app)
+        }
         .alert("无法查看原文", isPresented: Binding(
             get: { app.articleNotice != nil },
             set: { if !$0 { app.articleNotice = nil } }

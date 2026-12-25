@@ -147,11 +147,13 @@ private struct ContractTemplateCard: View {
     }
 }
 
-private struct ContractComposeSheet: View {
+struct ContractComposeSheet: View {
     let template: ContractTemplate
+    var initialBrief: String = ""
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
 
+    @State private var extraInstructions: String = ""
     @State private var values: [String: String] = [:]
     @State private var reference = ""
     @State private var draft = ""
@@ -186,6 +188,7 @@ private struct ContractComposeSheet: View {
             .environmentObject(app)
         }
         .onAppear {
+            if extraInstructions.isEmpty { extraInstructions = initialBrief }
             if clientID.isEmpty { clientID = app.contacts.first?.id ?? "" }
             if reference.isEmpty {
                 let formatter = DateFormatter()
@@ -273,6 +276,29 @@ private struct ContractComposeSheet: View {
                             .scaledFont(size: 9.5)
                             .foregroundStyle(Theme.muted)
                     }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("律师补充要求（可修改）")
+                        .scaledFont(size: 10.5, weight: .medium)
+                        .foregroundStyle(Theme.secondary)
+                    ZStack(alignment: .topLeading) {
+                        if extraInstructions.isEmpty {
+                            Text("例如：我方是买方，重点关注交付验收与违约责任；来自工作台的输入会自动带入此处")
+                                .scaledFont(size: 10)
+                                .foregroundStyle(Theme.muted.opacity(0.75))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 7)
+                                .allowsHitTesting(false)
+                        }
+                        TextEditor(text: $extraInstructions)
+                            .scaledFont(size: 11)
+                            .scrollContentBackground(.hidden)
+                            .padding(4)
+                            .frame(minHeight: 62, maxHeight: 92)
+                    }
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.panelAlt))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.border, lineWidth: 1))
                 }
 
                 Text("填写要素")
@@ -464,6 +490,7 @@ private struct ContractComposeSheet: View {
                     values: values,
                     reference: reference,
                     settings: app.settings,
+                    instructions: extraInstructions,
                     clientName: client.name,
                     clientCompany: client.company
                 )

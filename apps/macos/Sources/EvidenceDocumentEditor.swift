@@ -348,6 +348,26 @@ final class EvidenceEditorBridge {
         textView?.undoManager?.redo()
     }
 
+    /// 快速跳转到文档指定段落：滚动并选中该段标题/首行作为定位锚点。
+    func jump(toSection range: NSRange, anchor: NSRange) {
+        guard let textView, let storage = textView.textStorage else { return }
+        let total = storage.length
+        let safeRange = clamp(range, total: total)
+        let safeAnchor = clamp(anchor, total: total)
+        if let window = textView.window {
+            window.makeFirstResponder(textView)
+        }
+        textView.setSelectedRange(safeAnchor)
+        textView.scrollRangeToVisible(safeRange)
+        textView.showFindIndicator(for: safeAnchor.length > 0 ? safeAnchor : safeRange)
+    }
+
+    private func clamp(_ range: NSRange, total: Int) -> NSRange {
+        let location = min(max(0, range.location), total)
+        let length = min(max(0, range.length), max(0, total - location))
+        return NSRange(location: location, length: length)
+    }
+
     private func toggleTrait(_ trait: NSFontTraitMask) {
         guard let textView, let storage = textView.textStorage else { return }
         let range = textView.selectedRange()

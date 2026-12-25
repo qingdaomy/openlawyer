@@ -341,6 +341,18 @@ struct CaseSearchPanel: View {
         .sheet(item: $articleSheet) { data in
             CaseArticleSheet(title: data.title, text: data.text)
         }
+        .onAppear { applySeedIfNeeded() }
+        .onChange(of: app.caseSearchSeed) { _, _ in applySeedIfNeeded() }
+    }
+
+    private func applySeedIfNeeded() {
+        guard let seed = app.caseSearchSeed?.trimmingCharacters(in: .whitespacesAndNewlines), !seed.isEmpty else { return }
+        app.caseSearchSeed = nil
+        query = seed
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            if !loading { runSearch() }
+        }
     }
 
     private var loadingCard: some View {

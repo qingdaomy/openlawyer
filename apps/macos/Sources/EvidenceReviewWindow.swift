@@ -155,6 +155,12 @@ enum EvidenceReviewFollowUp {
         \(skills.isEmpty ? "" : "律师为本次阅卷选择的技能/专家规范如下，后续更新必须继续遵守：\n" + skills + "\n")
         你必须严格基于律师提供的证据材料、案情说明和现有阅卷报告进行更新，不得编造证据、人物、时间、金额、法条、案号、案例或裁判结论；无法确认处标注【待核实：需核对原件】。
         输出要求：只输出更新后的完整阅卷分析报告（简体中文 Markdown），保留原有的正确结构并把律师本次追问的修改合并进去；不要只输出差异片段，不要寒暄，不要解释过程。
+
+        结构指令解析（必须严格执行）：
+        1. 当律师要求“添加 / 增加 / 补充 / 整理 / 生成 / 列一条 / 做一份”时间轴、时间线、时间表、大事记、表格、清单、目录、对比表、争议焦点、证据清单、待核实清单等结构化内容时，必须在完整报告中真正新增或完善对应的结构化章节与组件（Markdown 标题 + 表格或分条列表），并保留原有正确内容；不得只把原文改写成按时间顺序叙述的段落，不得仅从时间角度描述，也不得声称已添加却未输出对应结构化内容。
+        2. 例如律师说“添加时间轴”“增加时间线”“整理一条时间线索”“把时间节点列出来”：必须输出 `## 时间轴`（或 `## 时间线索`）章节，使用 Markdown 表格（列：时间｜事件｜证据/依据｜备注/待核实），按时间先后逐项列出材料中可确认的时间节点；时间不确定的写【时间待核实】。不得用“2012年……之后……”这类散文式顺序描述替代时间轴表格。
+        3. 律师只要求调整某一部分时，其余部分保持原有结构与内容，不得擅自删除已有章节；只有明确要求“只保留/删除/重写全文”时才删除或整体重写。
+        4. 追问中出现“给一个时间……”“整理清楚一点”等口语表达时，要结合上下文识别其真实结构需求（如时间轴、时间线、清单、表格），并落到对应的结构化章节与可读格式中。
         """
     }
 
@@ -177,6 +183,7 @@ enum EvidenceReviewFollowUp {
         \(question)
 
         请按本次追问更新完整阅卷分析报告，并严格保持\(record.caseTypeTitle)的案件类型边界。
+        如本次追问要求添加时间轴/时间线/清单/表格/对比表等结构化内容，必须在完整报告中新增或完善对应章节，并以 Markdown 表格或分条列表实际输出，不得仅用按时间顺序的叙述代替。
         """
     }
 }
@@ -197,7 +204,7 @@ final class EvidenceReviewWindowPresenter: NSObject, NSWindowDelegate {
             .environmentObject(app)
         let hosting = NSHostingView(rootView: root)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1180, height: 860),
+            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -206,7 +213,7 @@ final class EvidenceReviewWindowPresenter: NSObject, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 920, height: 640)
+        window.minSize = NSSize(width: 1040, height: 640)
         window.contentView = hosting
         window.delegate = self
         window.center()
@@ -240,7 +247,8 @@ struct EvidenceReviewWindowView: View {
     @State private var loadedRecordUpdatedAt: Date?
     @State private var editRevision = 0
     @State private var savedRevision = 0
-    @State private var showVersions = true
+    @State private var showVersionHistory = false
+    @State private var activeSectionID: String?
     @State private var statusMessage = ""
     @State private var showDocumentDrafting = false
     @State private var editorBridge = EvidenceEditorBridge()
@@ -253,13 +261,9 @@ struct EvidenceReviewWindowView: View {
                     Divider().overlay(Theme.border)
                     HStack(spacing: 0) {
                         editorArea(record)
-                        if showVersions {
-                            Divider().overlay(Theme.border)
-                            versionSidebar(record)
-                        }
+                        Divider().overlay(Theme.border)
+                        rightAnalysisPanel(record)
                     }
-                    Divider().overlay(Theme.border)
-                    followUpBox(record)
                 }
                 .sheet(isPresented: $showDocumentDrafting) {
                     DocumentDraftingSheet(reviewRecord: app.evidenceReview ?? record)
@@ -296,7 +300,7 @@ struct EvidenceReviewWindowView: View {
                 .background(Theme.bg)
             }
         }
-        .frame(minWidth: 920, minHeight: 640)
+        .frame(minWidth: 1040, minHeight: 640)
         .background(Theme.bg)
     }
 
@@ -406,17 +410,18 @@ struct EvidenceReviewWindowView: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                Text("可直接在文档中编辑，保存后纳入版本管理与工作文档")
-                    .scaledFont(size: 9.5)
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(1)
                 Button {
-                    showVersions.toggle()
+                    showVersionHistory.toggle()
                 } label: {
                     Label("版本记录（\(record.versionList.count)）", systemImage: "clock.arrow.circlepath")
                         .scaledFont(size: 11, weight: .medium)
                 }
                 .buttonStyle(GhostButtonStyle())
+                .popover(isPresented: $showVersionHistory, arrowEdge: .bottom) {
+                    versionHistoryPopover(app.evidenceReview ?? record)
+                        .environmentObject(app)
+                }
+                .help("查看历史版本、恢复版本；当前版本与修改内容会保存在本机并同步到工作文档")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
@@ -453,7 +458,7 @@ struct EvidenceReviewWindowView: View {
         .help(help)
     }
 
-    private func versionSidebar(_ record: EvidenceReviewRecord) -> some View {
+    private func versionHistoryPopover(_ record: EvidenceReviewRecord) -> some View {
         let versions = record.versionList
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
@@ -467,6 +472,14 @@ struct EvidenceReviewWindowView: View {
                     .scaledMono(8.5)
                     .foregroundStyle(Theme.muted)
                 Spacer()
+                Button {
+                    showVersionHistory = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .scaledFont(size: 10, weight: .semibold)
+                        .foregroundStyle(Theme.muted)
+                }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
@@ -488,8 +501,8 @@ struct EvidenceReviewWindowView: View {
                 }
             }
         }
-        .frame(width: 272)
-        .background(Theme.panel)
+        .frame(width: 330, height: 520)
+        .background(Theme.bg)
     }
 
     private func versionCard(_ version: EvidenceReviewVersion, number: Int, total: Int, record: EvidenceReviewRecord) -> some View {
@@ -554,9 +567,150 @@ struct EvidenceReviewWindowView: View {
         )
     }
 
+    // MARK: - 右侧：段落分析与跳转 + 底部追问
+
+    private func rightAnalysisPanel(_ record: EvidenceReviewRecord) -> some View {
+        VStack(spacing: 0) {
+            paragraphAnalysisPanel(record)
+            Divider().overlay(Theme.border)
+            followUpBox(record)
+        }
+        .frame(width: 390)
+        .background(Theme.panel)
+    }
+
+    private func paragraphAnalysisPanel(_ record: EvidenceReviewRecord) -> some View {
+        let changed = currentRedRanges(record)
+        let sections = EvidenceDocumentAnalyzer.sections(from: draftText, changedRanges: changed)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Theme.accent.opacity(0.13))
+                    Image(systemName: "list.bullet.indent")
+                        .scaledFont(size: 11, weight: .semibold)
+                        .foregroundStyle(Theme.accent)
+                }
+                .frame(width: 28, height: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("段落分析与跳转")
+                        .scaledFont(size: 12.5, weight: .semibold)
+                        .foregroundStyle(Theme.text)
+                    Text("点击段落可快速定位左侧 Word 对应内容")
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                Text("\(sections.count) 节")
+                    .scaledMono(8.5)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Theme.panelAlt))
+                    .foregroundStyle(Theme.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            Divider().overlay(Theme.border)
+            if sections.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "list.bullet.rectangle")
+                        .scaledFont(size: 24, weight: .light)
+                        .foregroundStyle(Theme.muted)
+                    Text("暂无段落分析")
+                        .scaledFont(size: 12, weight: .semibold)
+                        .foregroundStyle(Theme.secondary)
+                    Text("左侧文档有正文后，这里会自动按章节/段落生成要点总结与快速跳转目录。")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.muted)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(20)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(sections) { section in
+                            sectionSummaryRow(section)
+                        }
+                    }
+                    .padding(12)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.bg)
+    }
+
+    private func sectionSummaryRow(_ section: EvidenceSectionSummary) -> some View {
+        let isActive = activeSectionID == section.id
+        return Button {
+            activeSectionID = section.id
+            editorBridge.jump(toSection: section.range, anchor: section.anchorRange)
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .top, spacing: 6) {
+                    Text("\(section.index)")
+                        .scaledMono(8)
+                        .foregroundStyle(isActive ? Theme.onAccent : Theme.accent)
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(isActive ? Theme.accent : Theme.accent.opacity(0.12)))
+                    Text(section.title)
+                        .scaledFont(size: 11.5, weight: .semibold)
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    if section.hasChanges {
+                        Text("已修改")
+                            .scaledMono(7.5)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(EvidenceColor.changedText.opacity(0.12)))
+                            .foregroundStyle(EvidenceColor.changedText)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: isActive ? "location.fill" : "arrow.turn.down.right")
+                        .scaledFont(size: 9, weight: .semibold)
+                        .foregroundStyle(isActive ? Theme.accent : Theme.muted)
+                        .padding(.top, 2)
+                }
+                Text(section.summary)
+                    .scaledFont(size: 10)
+                    .foregroundStyle(Theme.secondary)
+                    .lineSpacing(2.5)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 7) {
+                    Text("第 \(section.paragraphCount) 段 · \(section.charCount) 字")
+                        .scaledMono(8)
+                        .foregroundStyle(Theme.muted)
+                    Spacer()
+                    if isActive {
+                        Text("当前定位")
+                            .scaledMono(8)
+                            .foregroundStyle(Theme.accent)
+                    }
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isActive ? Theme.accent.opacity(0.09) : Theme.panel)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(isActive ? Theme.accent.opacity(0.45) : Theme.border, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .help("点击跳转到左侧文档对应段落")
+    }
+
     private func followUpBox(_ record: EvidenceReviewRecord) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Image(systemName: "text.bubble.fill")
                     .scaledFont(size: 11, weight: .semibold)
                     .foregroundStyle(Theme.accent)
@@ -564,28 +718,39 @@ struct EvidenceReviewWindowView: View {
                     .scaledFont(size: 12, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Spacer()
-                if let last = record.followUps.last {
-                    Text("已完成 \(record.followUps.count) 次追问 · 最近：\(String(last.question.prefix(26)))")
+                if app.evidenceFollowUpRunning {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            if let last = record.followUps.last {
+                Text("已完成 \(record.followUps.count) 次追问 · 最近：\(String(last.question.prefix(36)))")
+                    .scaledFont(size: 9.5)
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(2)
+            }
+            TextField("输入追问，例如：添加时间轴 / 补充争议焦点 / 把第三部分展开 / 只保留对我方有利的证据…", text: $question, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(3...6)
+                .onSubmit { sendFollowUp(record) }
+            HStack(alignment: .center, spacing: 8) {
+                if isDirty(record) {
+                    Text("当前文档有未保存修改，请先保存版本后再追问，避免修改被覆盖。")
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.amber)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("追问会更新左侧完整文档并保留历史版本")
                         .scaledFont(size: 9.5)
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)
                 }
-            }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("输入追问，例如：补充争议焦点 / 把第三部分展开 / 只保留对我方有利的证据…", text: $question, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
-                    .lineLimit(2...4)
-                    .onSubmit { sendFollowUp(record) }
+                Spacer(minLength: 4)
                 Button(app.evidenceFollowUpRunning ? "更新中…" : "追问并更新") {
                     sendFollowUp(record)
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(app.evidenceFollowUpRunning || isDirty(record) || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            if isDirty(record) {
-                Text("当前文档有未保存修改，请先点击右上角「保存版本」后再继续追问，避免修改被覆盖。")
-                    .scaledFont(size: 10)
-                    .foregroundStyle(Theme.amber)
             }
             if app.evidenceFollowUpRunning {
                 HStack(spacing: 6) {
@@ -593,6 +758,7 @@ struct EvidenceReviewWindowView: View {
                     Text(app.evidenceFollowUpStatus.isEmpty ? "正在根据追问更新阅卷结果…" : app.evidenceFollowUpStatus)
                         .scaledFont(size: 10)
                         .foregroundStyle(Theme.secondary)
+                        .lineLimit(2)
                 }
             }
             if let error = app.evidenceFollowUpError, !error.isEmpty {
@@ -602,8 +768,7 @@ struct EvidenceReviewWindowView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(14)
         .background(Theme.panel)
     }
 
@@ -636,6 +801,7 @@ struct EvidenceReviewWindowView: View {
         editRevision = 0
         savedRevision = 0
         statusMessage = ""
+        activeSectionID = EvidenceDocumentAnalyzer.sections(from: normalized.result).first?.id
     }
 
     private func saveCurrentVersion(_ record: EvidenceReviewRecord) {
@@ -654,7 +820,7 @@ struct EvidenceReviewWindowView: View {
         let attributed = EvidenceDocumentRenderer.plainAttributed(version.text)
         let rtf = EvidenceDocumentRenderer.cleanRTF(from: attributed)
         let summary = "恢复到第 \(number) 版（\(version.sourceLabel)）"
-        commitVersion(record: record, text: version.text, rtfBase64: rtf, source: "restored", summary: summary, reloadEditor: true)
+        commitVersion(record: app.evidenceReview ?? record, text: version.text, rtfBase64: rtf, source: "restored", summary: summary, reloadEditor: true)
     }
 
     private func commitVersion(
@@ -714,6 +880,7 @@ struct EvidenceReviewWindowView: View {
             reloadToken = UUID().uuidString
             editRevision = 0
             savedRevision = 0
+            activeSectionID = EvidenceDocumentAnalyzer.sections(from: text).first?.id
         } else {
             editorSourceText = text
             editorSourceRTF = updated.documentRTF
