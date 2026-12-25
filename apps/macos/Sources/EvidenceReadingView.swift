@@ -331,7 +331,7 @@ private enum DeepEvidenceReviewer {
         caseType: EvidenceCaseType,
         facts: String,
         settings: AppSettings,
-        progress: @escaping @MainActor (String) -> Void
+        progress: @escaping @MainActor (Double, String) -> Void
     ) async throws -> String {
         let identity = lawyerIdentity(settings: settings)
         let combined = files.enumerated().map { index, file in
@@ -351,7 +351,7 @@ private enum DeepEvidenceReviewer {
         case .civil: roleLabel = "民商事诉讼律师"
         case .admin: roleLabel = "行政案件代理律师"
         }
-        await progress("共 \(totalChars) 字材料，启动 \(groupCount) 组子 Agent 分组全覆盖阅卷…")
+        await progress(0.01, "准备深度阅卷：共 \(totalChars) 字材料，将启动 \(groupCount) 组子 Agent 分组全覆盖阅卷…")
 
         var summaries = Array(repeating: "", count: groupCount)
         var failures: [String] = []
@@ -360,7 +360,8 @@ private enum DeepEvidenceReviewer {
         for start in stride(from: 0, to: groupCount, by: batchSize) {
             try Task.checkCancellation()
             let end = min(groupCount, start + batchSize)
-            await progress("子 Agent 阅卷中（第 \(start + 1)-\(end) 组 / 共 \(groupCount) 组）…")
+            let batchFraction = 0.04 + 0.54 * Double(start) / Double(max(1, groupCount))
+            await progress(batchFraction, "子 Agent 分组阅卷中：第 \(start + 1)–\(end) 组 / 共 \(groupCount) 组（每批最多 4 组并行），已完成 \(start) 组，共 \(totalChars) 字材料")
             await withTaskGroup(of: (Int, Result<String, Error>).self) { group in
                 for index in start..<end {
                     let chunk = chunks[index]
@@ -399,12 +400,18 @@ private enum DeepEvidenceReviewer {
                         }
                     }
                 }
+                var finishedInBatch = 0
                 for await (index, result) in group {
+                    finishedInBatch += 1
                     switch result {
                     case .success(let text):
                         summaries[index] = text
+                        let fraction = 0.04 + 0.54 * Double(start + finishedInBatch) / Double(max(1, groupCount))
+                        await progress(fraction, "第 \(index + 1)/\(groupCount) 组子 Agent 阅卷完成（本组约 \(chunks[index].count) 字），已完成 \(start + finishedInBatch)/\(groupCount) 组")
                     case .failure(let error):
                         failures.append("第 \(index + 1) 组：\(error.localizedDescription)")
+                        let fraction = 0.04 + 0.54 * Double(start + finishedInBatch) / Double(max(1, groupCount))
+                        await progress(fraction, "第 \(index + 1)/\(groupCount) 组子 Agent 失败：\(error.localizedDescription)，已完成 \(start + finishedInBatch)/\(groupCount) 组")
                     }
                 }
             }
@@ -421,7 +428,7 @@ private enum DeepEvidenceReviewer {
         }.joined(separator: "\n\n")
 
         try Task.checkCancellation()
-        await progress("汇总 \(usable.count) 组子 Agent 阅卷结果…")
+        await progress(0.60, "\(groupCount) 组子 Agent 分组阅卷完成（成功 \(usable.count) 组\(failures.isEmpty ? "" : "，失败 \(failures.count) 组")），正在汇总全部结果…")
         let aggregateSystem = """
         你是\(identity)，一位经验丰富的\(roleLabel)和阅卷主办律师。
         你只能依据子 Agent 对真实证据材料的摘要进行汇总，不得补写材料中没有的证据、人物、日期、金额、法条或程序节点；摘要不足的地方写【待核实：需核对原件】。用简体中文 Markdown，直接输出，不要寒暄。
@@ -445,6 +452,7 @@ private enum DeepEvidenceReviewer {
         如果某组阅卷失败，在报告末尾明确注明未覆盖范围，不得凭空补齐。
         """
         try Task.checkCancellation()
+        await progress(0.64, "正在汇总生成《阅卷分析报告》（依据 \(usable.count) 组子 Agent 摘要）…")
         let aggregated = try await LLMClient().complete(
             settings: settings,
             system: aggregateSystem,
@@ -456,7 +464,7 @@ private enum DeepEvidenceReviewer {
         }
 
         try Task.checkCancellation()
-        await progress("正在起草辩护文书（辩护词 / 质证意见 / 法庭辩论意见）…")
+        await progress(0.76, "阅卷分析报告已生成，正在并行起草 3 份文书：辩护词/代理词、证据质证意见、法庭辩论意见…")
         let defenseTitle: String
         switch caseType {
         case .criminal: defenseTitle = "辩护词"
@@ -552,17 +560,23 @@ private enum DeepEvidenceReviewer {
                     }
                 }
             }
+            var finishedDrafts = 0
             for await (key, result) in group {
+                finishedDrafts += 1
                 switch result {
                 case .success(let text):
                     draftResults[key] = text
+                    let names = draftResults.keys.sorted().joined(separator: "、")
+                    await progress(0.78 + 0.14 * Double(finishedDrafts) / 3.0, "文书起草进度：\(finishedDrafts)/3 份已完成（\(names)）…")
                 case .failure(let error):
                     draftErrors.append("\(key)：\(error.localizedDescription)")
+                    await progress(0.78 + 0.14 * Double(finishedDrafts) / 3.0, "文书起草进度：\(finishedDrafts)/3 份已返回，其中 \(key) 失败…")
                 }
             }
         }
 
         try Task.checkCancellation()
+        await progress(0.95, "正在整理阅卷分析、质证意见与法庭辩论意见…")
         guard let defense = draftResults["defense"],
               let evidence = draftResults["evidence"],
               let debate = draftResults["debate"] else {
@@ -578,6 +592,7 @@ private enum DeepEvidenceReviewer {
         parts.append("# 二、\(defenseTitle)\n\n\(defense)")
         parts.append("# 三、证据质证意见\n\n\(evidence)")
         parts.append("# 四、法庭辩论意见\n\n\(debate)")
+        await progress(1.0, "深度阅卷完成，正在输出结果…")
         return parts.joined(separator: "\n\n---\n\n")
     }
 }
@@ -1201,6 +1216,7 @@ struct EvidenceReadingView: View {
     @State private var isDropTargeted = false
     @State private var generating = false
     @State private var deepStatus = ""
+    @State private var deepProgress: Double = 0
     @State private var showCancelLoadingConfirm = false
     @State private var loadTasks: [UUID: Task<Void, Never>] = [:]
     @State private var loadTokens: [UUID: EvidenceLoadToken] = [:]
@@ -1301,6 +1317,33 @@ struct EvidenceReadingView: View {
                 .panel(padding: 16)
             }
 
+            if generating, deepProgress > 0 || !deepStatus.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "doc.text.magnifyingglass")
+                            .scaledFont(size: 12, weight: .semibold)
+                            .foregroundStyle(Theme.accent)
+                        Text("深度阅卷进度")
+                            .scaledFont(size: 12, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                        Spacer()
+                        Text("\(Int((deepProgress * 100).rounded()))%")
+                            .scaledMono(10)
+                            .foregroundStyle(Theme.accent)
+                    }
+                    ProgressView(value: min(1, max(0, deepProgress)))
+                        .tint(Theme.accent)
+                    if !deepStatus.isEmpty {
+                        Text(deepStatus)
+                            .scaledFont(size: 10.5)
+                            .foregroundStyle(Theme.secondary)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .panel(padding: 12)
+            }
+
             HStack(spacing: 12) {
                 Button {
                     generate()
@@ -1333,7 +1376,7 @@ struct EvidenceReadingView: View {
                     .help("取消本次大量证据内容的解析/OCR 加载或正在进行的阅卷分析")
                 }
 
-                if generating, !deepStatus.isEmpty {
+                if generating, !deepStatus.isEmpty, deepProgress <= 0 {
                     Text(deepStatus)
                         .scaledFont(size: 10.5)
                         .foregroundStyle(Theme.accent)
@@ -1495,6 +1538,7 @@ struct EvidenceReadingView: View {
         if wasGenerating {
             generating = false
             deepStatus = ""
+            deepProgress = 0
         }
         // 取消所有文件解析/OCR 任务与加密重试任务。
         for token in loadTokens.values { token.cancel() }
@@ -2275,7 +2319,8 @@ struct EvidenceReadingView: View {
         let runID = UUID()
         reviewRunID = runID
         generating = true
-        deepStatus = useDeepReview ? (deepMode ? "准备深度阅卷…" : "材料较长（\(totalEvidenceChars) 字），自动切换分组深度阅卷…") : ""
+        deepProgress = useDeepReview ? 0.01 : 0
+        deepStatus = useDeepReview ? (deepMode ? "准备深度阅卷：正在准备分组材料…" : "材料较长（\(totalEvidenceChars) 字），自动切换分组深度阅卷…") : ""
         result = ""
         let task = Task { @MainActor in
             if !effectivePassword.isEmpty {
@@ -2292,6 +2337,8 @@ struct EvidenceReadingView: View {
             let lockedCount = files.filter { $0.status.needsPasswordRetry }.count
             if lockedCount > 0 {
                 generating = false
+                deepStatus = ""
+                deepProgress = 0
                 errorMessage = effectivePassword.isEmpty
                     ? "检测到 \(lockedCount) 个加密 PDF，请在上方填写 PDF 密码，或直接在案情里写“密码是XXXX”，系统会自动解锁。"
                     : "还有 \(lockedCount) 个加密 PDF 未能解锁，请核对密码后重试。"
@@ -2303,6 +2350,8 @@ struct EvidenceReadingView: View {
             }
             guard !readableFiles.isEmpty else {
                 generating = false
+                deepStatus = ""
+                deepProgress = 0
                 errorMessage = "请先等待文件解析完成，或添加可读取的证据文件。"
                 return
             }
@@ -2313,14 +2362,17 @@ struct EvidenceReadingView: View {
                         caseType: effectiveCaseType,
                         facts: sanitizedFacts,
                         settings: settings,
-                        progress: { message in
-                            if reviewRunID == runID { deepStatus = message }
+                        progress: { fraction, message in
+                            guard reviewRunID == runID else { return }
+                            deepProgress = min(1, max(0, fraction))
+                            deepStatus = message
                         }
                     )
                     guard reviewRunID == runID, !Task.isCancelled else { return }
                     result = output.trimmingCharacters(in: .whitespacesAndNewlines)
                     generating = false
                     deepStatus = ""
+                    deepProgress = 0
                     if result.isEmpty {
                         errorMessage = "模型没有返回阅卷结果，请重试。"
                     }
@@ -2328,6 +2380,7 @@ struct EvidenceReadingView: View {
                     guard reviewRunID == runID, !Task.isCancelled else { return }
                     generating = false
                     deepStatus = ""
+                    deepProgress = 0
                     errorMessage = "深度阅卷失败：\(error.localizedDescription)"
                 }
                 return
@@ -2426,6 +2479,8 @@ struct EvidenceReadingView: View {
                     result = reply
                 }
                 generating = false
+                deepStatus = ""
+                deepProgress = 0
                 if result.isEmpty {
                     errorMessage = "模型没有返回阅卷结果，请重试。"
                 }
@@ -2433,6 +2488,7 @@ struct EvidenceReadingView: View {
                 guard reviewRunID == runID, !Task.isCancelled else { return }
                 generating = false
                 deepStatus = ""
+                deepProgress = 0
                 errorMessage = "阅卷分析失败：\(error.localizedDescription)"
             }
         }
