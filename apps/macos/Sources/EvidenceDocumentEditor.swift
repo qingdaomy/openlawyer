@@ -1,0 +1,709 @@
+import SwiftUI
+import AppKit
+import OpenLawyerCore
+
+// MARK: - 阅卷文档版本
+
+struct EvidenceDocumentRange: Codable, Hashable {
+    var location: Int
+    var length: Int
+
+    var nsRange: NSRange { NSRange(location: location, length: length) }
+
+    init(_ range: NSRange) {
+        self.location = range.location
+        self.length = range.length
+    }
+}
+
+struct EvidenceReviewVersion: Codable, Hashable, Identifiable {
+    var id: String = UUID().uuidString
+    var timestamp: Date = Date()
+    var text: String
+    var summary: String
+    /// generated / followup / manual / restored
+    var source: String = "generated"
+    var changedRanges: [EvidenceDocumentRange] = []
+
+    var sourceLabel: String {
+        switch source {
+        case "generated": return "AI 生成"
+        case "followup": return "追问更新"
+        case "manual": return "律师保存"
+        case "restored": return "恢复历史"
+        default: return "版本"
+        }
+    }
+
+    var changedCount: Int {
+        changedRanges.reduce(0) { $0 + $1.length }
+    }
+}
+
+// MARK: - Word 风格富文本文档渲染 / 差异定位
+
+enum EvidenceDocumentRenderer {
+    static let changedTextColor = NSColor(srgbRed: 0.82, green: 0.08, blue: 0.08, alpha: 1)
+    static let changedBackgroundColor = NSColor(srgbRed: 0.82, green: 0.08, blue: 0.08, alpha: 0.08)
+    static let bodyFont: NSFont = NSFont(name: "Songti SC", size: 16)
+        ?? NSFont(name: "STSong", size: 16)
+        ?? NSFont.systemFont(ofSize: 16)
+
+    static func boldBodyFont(size: CGFloat = 16) -> NSFont {
+        let base = NSFont(name: "Songti SC", size: size) ?? NSFont.systemFont(ofSize: size)
+        return NSFontManager.shared.convert(base, toHaveTrait: .boldFontMask)
+    }
+
+    private static func bodyParagraphStyle(firstLineIndent: CGFloat) -> NSMutableParagraphStyle {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 8
+        paragraph.paragraphSpacing = 8
+        paragraph.firstLineHeadIndent = firstLineIndent
+        paragraph.lineBreakMode = .byWordWrapping
+        return paragraph
+    }
+
+    /// 把模型输出的 Markdown 转成 Word 风格的富文本（直接写入字面项目符号，保证 RTF 往返一致）。
+    static func markdownAttributed(_ markdown: String) -> NSAttributedString {
+        let blocks = LegalMarkdownParser.parse(markdown)
+        guard !blocks.isEmpty else { return plainAttributed(markdown) }
+        let result = NSMutableAttributedString()
+        let body = bodyFont
+        let bodyBold = boldBodyFont(size: 16)
+
+        func appendParagraph(
+            _ text: String,
+            font: NSFont,
+            color: NSColor = .black,
+            paragraph: NSParagraphStyle,
+            inlineBold: Bool = true
+        ) {
+            let piece = NSMutableAttributedString()
+            appendInline(to: piece, text: text, baseFont: font, boldFont: inlineBold ? boldBodyFont(size: font.pointSize) : font, color: color)
+            if piece.length > 0 {
+                piece.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: piece.length))
+            }
+            result.append(piece)
+            result.append(NSAttributedString(string: "\n", attributes: [.font: font, .paragraphStyle: paragraph]))
+        }
+
+        for (index, block) in blocks.enumerated() {
+            switch block {
+            case .heading(let level, let text):
+                let size: CGFloat = level <= 1 ? 21 : (level == 2 ? 18 : 16)
+                let paragraph = bodyParagraphStyle(firstLineIndent: 0)
+                paragraph.paragraphSpacingBefore = index == 0 ? 0 : 12
+                paragraph.paragraphSpacing = 6
+                appendParagraph(text, font: boldBodyFont(size: size), paragraph: paragraph, inlineBold: false)
+            case .paragraph(let text):
+                appendParagraph(text, font: body, paragraph: bodyParagraphStyle(firstLineIndent: 32))
+            case .list(let items):
+                for item in items {
+                    let prefix = (item.marker.isEmpty || item.marker == "•") ? "- " : "\(item.marker) "
+                    let paragraph = bodyParagraphStyle(firstLineIndent: 0)
+                    paragraph.headIndent = 26
+                    paragraph.firstLineHeadIndent = 10
+                    paragraph.paragraphSpacing = 4
+                    appendParagraph(prefix + item.text, font: body, paragraph: paragraph)
+                }
+            case .quote(let text):
+                let paragraph = bodyParagraphStyle(firstLineIndent: 0)
+                paragraph.headIndent = 24
+                paragraph.firstLineHeadIndent = 24
+                appendParagraph(text, font: body, color: NSColor(white: 0.25, alpha: 1), paragraph: paragraph)
+            case .code(let code):
+                let mono = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+                let lines = code.components(separatedBy: "\n")
+                for line in lines {
+                    let paragraph = bodyParagraphStyle(firstLineIndent: 0)
+                    paragraph.headIndent = 18
+                    paragraph.firstLineHeadIndent = 18
+                    paragraph.paragraphSpacing = 3
+                    appendParagraph(line.isEmpty ? " " : line, font: mono, color: NSColor(white: 0.2, alpha: 1), paragraph: paragraph, inlineBold: false)
+                }
+            case .table(let rows):
+                guard !rows.isEmpty else { continue }
+                for (rowIndex, row) in rows.enumerated() {
+                    let line = row.joined(separator: "  |  ")
+                    let paragraph = bodyParagraphStyle(firstLineIndent: 0)
+                    paragraph.headIndent = 8
+                    paragraph.firstLineHeadIndent = 8
+                    paragraph.paragraphSpacing = 3
+                    appendParagraph(
+                        line,
+                        font: rowIndex == 0 ? bodyBold : body,
+                        paragraph: paragraph,
+                        inlineBold: rowIndex != 0
+                    )
+                }
+            case .divider:
+                let paragraph = bodyParagraphStyle(firstLineIndent: 0)
+                appendParagraph("────────────────────────", font: body, color: NSColor(white: 0.55, alpha: 1), paragraph: paragraph, inlineBold: false)
+            }
+        }
+        // 去掉最后一个多余换行，保证编辑器纯文本与版本记录一致。
+        if result.string.hasSuffix("\n") {
+            result.deleteCharacters(in: NSRange(location: result.length - 1, length: 1))
+        }
+        return result
+    }
+
+    private static func appendInline(
+        to attributed: NSMutableAttributedString,
+        text: String,
+        baseFont: NSFont,
+        boldFont: NSFont,
+        color: NSColor
+    ) {
+        var cleaned = text
+        cleaned = cleaned.replacingOccurrences(of: "\\[([^\\]]+)\\]\\(([^\\)]+)\\)", with: "$1", options: .regularExpression)
+        cleaned = cleaned.replacingOccurrences(of: "`", with: "")
+        let parts = cleaned.components(separatedBy: "**")
+        for (index, part) in parts.enumerated() where !part.isEmpty {
+            let isBold = index % 2 == 1
+            attributed.append(NSAttributedString(
+                string: part,
+                attributes: [
+                    .font: isBold ? boldFont : baseFont,
+                    .foregroundColor: color
+                ]
+            ))
+        }
+        if parts.allSatisfy({ $0.isEmpty }), !text.isEmpty {
+            attributed.append(NSAttributedString(string: text, attributes: [.font: baseFont, .foregroundColor: color]))
+        }
+    }
+
+    static func plainAttributed(_ text: String) -> NSAttributedString {
+        let paragraph = bodyParagraphStyle(firstLineIndent: 32)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: bodyFont,
+            .foregroundColor: NSColor.black,
+            .paragraphStyle: paragraph
+        ]
+        return NSAttributedString(string: text, attributes: attributes)
+    }
+
+    static func attributed(for record: EvidenceReviewRecord) -> NSAttributedString {
+        if let rtf = record.documentRTF, let decoded = decodeRTF(rtf), decoded.length > 0 {
+            return decoded
+        }
+        if MarkdownDocumentExporter.looksLikeMarkdown(record.result) {
+            return markdownAttributed(record.result)
+        }
+        return plainAttributed(record.result)
+    }
+
+    static func encodeRTF(_ attributed: NSAttributedString) -> String? {
+        guard attributed.length > 0 else { return nil }
+        let range = NSRange(location: 0, length: attributed.length)
+        guard let data = try? attributed.data(
+            from: range,
+            documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+        ) else { return nil }
+        return data.base64EncodedString()
+    }
+
+    static func decodeRTF(_ base64: String) -> NSAttributedString? {
+        guard let data = Data(base64Encoded: base64) else { return nil }
+        guard let decoded = try? NSAttributedString(
+            rtf: data,
+            documentAttributes: nil
+        ) else { return nil }
+        let trimmed = decoded.string.trimmingCharacters(in: .newlines)
+        if decoded.string != trimmed, trimmed == decoded.string.trimmingCharacters(in: .whitespacesAndNewlines) {
+            let mutable = NSMutableAttributedString(attributedString: decoded)
+            while mutable.length > 0, let last = mutable.string.last, last == "\n" {
+                mutable.deleteCharacters(in: NSRange(location: mutable.length - 1, length: 1))
+            }
+            return mutable
+        }
+        return decoded
+    }
+
+    /// 保存快照前清除“改动红色”等临时视觉属性，只保留律师字体/段落格式。
+    static func cleanCopy(_ attributed: NSAttributedString) -> NSAttributedString {
+        let copy = NSMutableAttributedString(attributedString: attributed)
+        let full = NSRange(location: 0, length: copy.length)
+        guard full.length > 0 else { return copy }
+        copy.beginEditing()
+        copy.enumerateAttributes(in: full, options: []) { attributes, range, _ in
+            if let color = attributes[.foregroundColor] as? NSColor,
+               color.usingColorSpace(.sRGB)?.redComponent ?? 0 > 0.55,
+               color.usingColorSpace(.sRGB)?.greenComponent ?? 1 < 0.35 {
+                copy.addAttribute(.foregroundColor, value: NSColor.black, range: range)
+            }
+            if attributes[.backgroundColor] != nil {
+                copy.removeAttribute(.backgroundColor, range: range)
+            }
+        }
+        copy.addAttribute(.foregroundColor, value: NSColor.black, range: full)
+        copy.removeAttribute(.backgroundColor, range: full)
+        copy.endEditing()
+        return copy
+    }
+
+    static func cleanRTF(from attributed: NSAttributedString) -> String? {
+        encodeRTF(cleanCopy(attributed))
+    }
+
+    static func text(fromMarkdown markdown: String) -> String {
+        let attr = markdownAttributed(markdown)
+        let plain = attr.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        return plain.isEmpty ? markdown.trimmingCharacters(in: .whitespacesAndNewlines) : plain
+    }
+
+    /// 对比上一个版本与当前文档，返回当前文档中新增/改写文字对应的 UTF-16 范围。
+    static func changedRanges(from old: String, to new: String) -> [NSRange] {
+        guard !old.isEmpty, old != new else { return [] }
+        let difference = new.difference(from: old)
+        var insertedCharacterOffsets = IndexSet()
+        for change in difference {
+            if case .insert(let offset, _, _) = change {
+                insertedCharacterOffsets.insert(offset)
+            }
+        }
+        guard !insertedCharacterOffsets.isEmpty else { return [] }
+
+        var utf16Offsets: [Int] = []
+        utf16Offsets.reserveCapacity(new.count + 1)
+        var cursor = 0
+        for character in new {
+            utf16Offsets.append(cursor)
+            cursor += character.utf16.count
+        }
+        utf16Offsets.append(cursor)
+
+        var ranges: [NSRange] = []
+        var start: Int?
+        var previous: Int?
+        func appendRange(_ first: Int, _ last: Int) {
+            guard first < utf16Offsets.count, last + 1 < utf16Offsets.count else { return }
+            let location = utf16Offsets[first]
+            let end = utf16Offsets[last + 1]
+            if end > location {
+                ranges.append(NSRange(location: location, length: end - location))
+            }
+        }
+        for index in insertedCharacterOffsets {
+            if let prev = previous, index == prev + 1 {
+                previous = index
+                continue
+            }
+            if let first = start, let last = previous {
+                appendRange(first, last)
+            }
+            start = index
+            previous = index
+        }
+        if let first = start, let last = previous {
+            appendRange(first, last)
+        }
+        return ranges
+    }
+
+    static func storedRanges(from old: String, to new: String) -> [EvidenceDocumentRange] {
+        changedRanges(from: old, to: new).map(EvidenceDocumentRange.init)
+    }
+}
+
+// MARK: - 编辑桥（工具栏格式 / 保存快照）
+
+@MainActor
+final class EvidenceEditorBridge {
+    weak var textView: NSTextView?
+    var onEdit: (() -> Void)?
+
+    func cleanRTF() -> String? {
+        guard let textView, let storage = textView.textStorage else { return nil }
+        return EvidenceDocumentRenderer.cleanRTF(from: storage)
+    }
+
+    func toggleBold() { toggleTrait(.boldFontMask) }
+    func toggleItalic() { toggleTrait(.italicFontMask) }
+
+    func toggleUnderline() {
+        guard let textView, let storage = textView.textStorage else { return }
+        let range = textView.selectedRange()
+        if range.length == 0 {
+            let current = textView.typingAttributes[.underlineStyle] as? Int ?? 0
+            textView.typingAttributes[.underlineStyle] = current == 0 ? NSUnderlineStyle.single.rawValue : 0
+            onEdit?()
+            return
+        }
+        let current = storage.attribute(.underlineStyle, at: range.location, effectiveRange: nil) as? Int ?? 0
+        let next = current == 0 ? NSUnderlineStyle.single.rawValue : 0
+        storage.beginEditing()
+        storage.addAttribute(.underlineStyle, value: next, range: range)
+        storage.endEditing()
+        textView.didChangeText()
+        onEdit?()
+    }
+
+    func undo() {
+        textView?.undoManager?.undo()
+    }
+
+    func redo() {
+        textView?.undoManager?.redo()
+    }
+
+    private func toggleTrait(_ trait: NSFontTraitMask) {
+        guard let textView, let storage = textView.textStorage else { return }
+        let range = textView.selectedRange()
+        let manager = NSFontManager.shared
+        if range.length == 0 {
+            let current = (textView.typingAttributes[.font] as? NSFont) ?? EvidenceDocumentRenderer.bodyFont
+            let has = manager.traits(of: current).contains(trait)
+            let converted = has
+                ? manager.convert(current, toNotHaveTrait: trait)
+                : manager.convert(current, toHaveTrait: trait)
+            textView.typingAttributes[.font] = converted
+            onEdit?()
+            return
+        }
+        storage.beginEditing()
+        storage.enumerateAttribute(.font, in: range, options: []) { value, subrange, _ in
+            let font = (value as? NSFont) ?? EvidenceDocumentRenderer.bodyFont
+            let has = manager.traits(of: font).contains(trait)
+            let converted = has
+                ? manager.convert(font, toNotHaveTrait: trait)
+                : manager.convert(font, toHaveTrait: trait)
+            storage.addAttribute(.font, value: converted, range: subrange)
+        }
+        storage.endEditing()
+        textView.didChangeText()
+        onEdit?()
+    }
+}
+
+// MARK: - Word 风格可编辑文本视图
+
+struct EvidenceDocumentEditor: NSViewRepresentable {
+    @Binding var text: String
+    let baselineText: String
+    let sourceText: String
+    let sourceRTF: String?
+    let isMarkdownSource: Bool
+    let reloadToken: String
+    let bridge: EvidenceEditorBridge
+    let onEdit: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = NSColor(calibratedWhite: 0.93, alpha: 1)
+        scrollView.borderType = .noBorder
+
+        let initialSize = NSSize(width: 760, height: 600)
+        let textView = NSTextView(frame: NSRect(origin: .zero, size: initialSize))
+        textView.minSize = NSSize(width: 0, height: initialSize.height)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.containerSize = NSSize(width: initialSize.width, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = true
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.isRichText = true
+        textView.allowsUndo = true
+        textView.drawsBackground = true
+        textView.backgroundColor = .white
+        textView.textContainerInset = NSSize(width: 48, height: 38)
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticLinkDetectionEnabled = false
+        textView.isContinuousSpellCheckingEnabled = false
+        textView.isGrammarCheckingEnabled = false
+        textView.font = EvidenceDocumentRenderer.bodyFont
+        textView.textColor = .black
+        textView.insertionPointColor = .black
+        textView.selectedTextAttributes = [
+            .backgroundColor: NSColor.selectedTextBackgroundColor
+        ]
+        textView.delegate = context.coordinator
+
+        scrollView.documentView = textView
+        context.coordinator.textView = textView
+        bridge.textView = textView
+        bridge.onEdit = onEdit
+        context.coordinator.load(sourceText: sourceText, sourceRTF: sourceRTF, isMarkdownSource: isMarkdownSource, token: reloadToken)
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.baselineText = baselineText
+        bridge.onEdit = onEdit
+        if let textView = context.coordinator.textView {
+            let targetWidth = max(320, scrollView.contentSize.width)
+            if abs(textView.frame.width - targetWidth) > 1 {
+                var frame = textView.frame
+                frame.size.width = targetWidth
+                textView.frame = frame
+                textView.textContainer?.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+            }
+        }
+        if context.coordinator.loadedToken != reloadToken {
+            context.coordinator.load(
+                sourceText: sourceText,
+                sourceRTF: sourceRTF,
+                isMarkdownSource: isMarkdownSource,
+                token: reloadToken
+            )
+        } else {
+            context.coordinator.applyHighlightsIfNeeded()
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: EvidenceDocumentEditor
+        weak var textView: NSTextView?
+        var baselineText: String = ""
+        var loadedToken: String = ""
+        private var lastHighlightSignature: String = ""
+        private var isApplying = false
+
+        init(_ parent: EvidenceDocumentEditor) {
+            self.parent = parent
+        }
+
+        func load(sourceText: String, sourceRTF: String?, isMarkdownSource: Bool, token: String) {
+            guard let textView, let storage = textView.textStorage else { return }
+            isApplying = true
+            defer { isApplying = false }
+            let attributed: NSAttributedString
+            if let sourceRTF, let decoded = EvidenceDocumentRenderer.decodeRTF(sourceRTF), decoded.length > 0 {
+                attributed = decoded
+            } else if isMarkdownSource {
+                attributed = EvidenceDocumentRenderer.markdownAttributed(sourceText)
+            } else {
+                attributed = EvidenceDocumentRenderer.plainAttributed(sourceText)
+            }
+            storage.beginEditing()
+            storage.setAttributedString(attributed)
+            storage.endEditing()
+            textView.typingAttributes = [
+                .font: EvidenceDocumentRenderer.bodyFont,
+                .foregroundColor: NSColor.black
+            ]
+            textView.undoManager?.removeAllActions()
+            textView.setSelectedRange(NSRange(location: 0, length: 0))
+            textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
+            loadedToken = token
+            lastHighlightSignature = ""
+            if textView.string != parent.text {
+                parent.text = textView.string
+            }
+            applyHighlights(force: true)
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard !isApplying, let textView else { return }
+            parent.text = textView.string
+            parent.onEdit()
+            applyHighlights()
+        }
+
+        func applyHighlightsIfNeeded() {
+            applyHighlights(force: false)
+        }
+
+        private func applyHighlights(force: Bool = false) {
+            guard let textView, let storage = textView.textStorage else { return }
+            if textView.hasMarkedText() { return }
+            let current = textView.string
+            let ranges = EvidenceDocumentRenderer.changedRanges(from: baselineText, to: current)
+            let signature = "\(loadedToken)|\(baselineText.count)|\(current.count)|\(ranges.map { "\($0.location)-\($0.length)" }.joined(separator: ","))"
+            if !force && signature == lastHighlightSignature { return }
+            lastHighlightSignature = signature
+            let full = NSRange(location: 0, length: storage.length)
+            guard full.length > 0 else { return }
+            let selections = textView.selectedRanges
+            isApplying = true
+            storage.beginEditing()
+            storage.addAttribute(.foregroundColor, value: NSColor.black, range: full)
+            storage.removeAttribute(.backgroundColor, range: full)
+            for range in ranges {
+                guard range.location >= 0, range.location + range.length <= storage.length, range.length > 0 else { continue }
+                storage.addAttributes([
+                    .foregroundColor: EvidenceDocumentRenderer.changedTextColor,
+                    .backgroundColor: EvidenceDocumentRenderer.changedBackgroundColor
+                ], range: range)
+            }
+            storage.endEditing()
+            if !selections.isEmpty {
+                textView.setSelectedRanges(selections, affinity: .downstream, stillSelecting: false)
+            }
+            isApplying = false
+        }
+    }
+}
+
+// MARK: - 自动匹配阅卷技能 / 专家
+
+enum EvidenceSkillMatcher {
+    private struct Rule {
+        let keywords: [String]
+        let kind: String
+        let id: String
+        let weight: Int
+    }
+
+    private static let rules: [Rule] = [
+        Rule(keywords: ["合同", "协议", "买卖", "租赁", "借款", "欠款", "违约", "货款", "工程款", "欠条"], kind: "expert", id: "expert-contract-case", weight: 6),
+        Rule(keywords: ["合同", "协议", "条款", "违约"], kind: "skill", id: "nonlit-review-contract", weight: 4),
+        Rule(keywords: ["合同", "借款", "欠款", "货款", "违约金"], kind: "skill", id: "lit-analyze-claim-basis", weight: 3),
+        Rule(keywords: ["劳动", "工资", "加班", "辞退", "解除劳动", "社保", "工伤", "竞业", "经济补偿"], kind: "expert", id: "expert-labor", weight: 6),
+        Rule(keywords: ["劳动仲裁", "经济补偿", "赔偿金", "违法解除", "二倍工资"], kind: "skill", id: "lit-labor-dispute", weight: 4),
+        Rule(keywords: ["离婚", "抚养", "婚姻", "彩礼", "继承", "遗产"], kind: "skill", id: "legal-divorce-agreement", weight: 5),
+        Rule(keywords: ["交通事故", "侵权", "人身损害", "医疗", "伤残", "赔偿"], kind: "skill", id: "legal-damages-calc", weight: 4),
+        Rule(keywords: ["交通事故", "侵权", "人身损害", "医疗", "损害赔偿"], kind: "skill", id: "lit-analyze-claim-basis", weight: 3),
+        Rule(keywords: ["公司", "股权", "股东", "出资", "章程", "分红", "知情权", "股权转让"], kind: "expert", id: "expert-shareholder", weight: 6),
+        Rule(keywords: ["破产", "重整", "清算", "债权申报"], kind: "expert", id: "expert-bankruptcy", weight: 5),
+        Rule(keywords: ["执行", "强制执行", "失信", "老赖", "财产线索", "终本"], kind: "expert", id: "expert-enforcement", weight: 5),
+        Rule(keywords: ["行政", "处罚", "复议", "许可", "征收", "拆迁", "政府"], kind: "expert", id: "expert-administrative", weight: 6),
+        Rule(keywords: ["行政诉讼", "行政复议", "拆除", "征收"], kind: "skill", id: "lit-administrative-remedy", weight: 3),
+        Rule(keywords: ["刑事", "辩护", "取保", "逮捕", "批捕", "认罪认罚", "量刑", "公诉", "侦查", "罪名"], kind: "expert", id: "expert-criminal-defense", weight: 6),
+        Rule(keywords: ["刑事", "辩护", "取保", "批捕", "审查起诉"], kind: "skill", id: "lit-criminal-defense", weight: 4),
+        Rule(keywords: ["量刑", "自首", "立功", "缓刑", "退赃"], kind: "skill", id: "lit-criminal-sentencing-calibration", weight: 3),
+        Rule(keywords: ["质证", "三性", "对方证据", "证据交换"], kind: "skill", id: "lit-cross-examination", weight: 5),
+        Rule(keywords: ["证据", "举证", "证明", "卷宗", "阅卷", "待证事实"], kind: "expert", id: "expert-evidence", weight: 5),
+        Rule(keywords: ["证据", "举证", "证明", "证据清单"], kind: "skill", id: "lit-build-evidence-list", weight: 3),
+        Rule(keywords: ["时间轴", "可视化", "事实梳理", "事件经过"], kind: "skill", id: "lit-build-timeline", weight: 3),
+        Rule(keywords: ["诉讼时效", "时效"], kind: "skill", id: "lit-analyze-limitation", weight: 3),
+        Rule(keywords: ["管辖", "法院"], kind: "skill", id: "lit-analyze-jurisdiction", weight: 2),
+        Rule(keywords: ["起诉状", "答辩状", "代理词", "上诉", "再审", "法律文书"], kind: "expert", id: "expert-litigation-drafting", weight: 5),
+        Rule(keywords: ["类案", "判例", "裁判规则", "类案检索"], kind: "skill", id: "lit-search-similar-cases", weight: 4),
+        Rule(keywords: ["争议焦点", "胜败", "诉讼策略", "风险评估"], kind: "expert", id: "expert-litigation-strategy", weight: 4),
+        Rule(keywords: ["数据合规", "个人信息", "隐私", "数据出境", "算法备案"], kind: "expert", id: "expert-data-compliance", weight: 5),
+        Rule(keywords: ["股权激励", "期权"], kind: "skill", id: "nonlit-equity-incentive", weight: 4),
+        Rule(keywords: ["尽职调查", "并购", "投融资", "IPO", "上市", "增资"], kind: "expert", id: "expert-dd-transaction", weight: 5),
+        Rule(keywords: ["阅卷", "卷宗", "证据材料"], kind: "skill", id: "legal-evidence-review-notes", weight: 3)
+    ]
+
+    static func match(
+        caseType: EvidenceCaseType,
+        facts: String,
+        fileNames: [String],
+        textSample: String = "",
+        customSkills: [CustomSkill] = []
+    ) -> [EvidenceSkillRef] {
+        let context = ([facts, fileNames.joined(separator: " "), String(textSample.prefix(4_000))])
+            .joined(separator: "\n")
+            .lowercased()
+        guard !context.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+
+        var scores: [String: Int] = [:]
+        var matchedKeywords = Set<String>()
+
+        func add(kind: String, id: String, weight: Int) {
+            scores["\(kind):\(id)", default: 0] += weight
+        }
+
+        switch caseType {
+        case .civil:
+            add(kind: "expert", id: "expert-evidence", weight: 1)
+        case .criminal:
+            add(kind: "expert", id: "expert-criminal-defense", weight: 2)
+            add(kind: "skill", id: "lit-criminal-defense", weight: 1)
+        case .admin:
+            add(kind: "expert", id: "expert-administrative", weight: 2)
+            add(kind: "skill", id: "lit-administrative-remedy", weight: 1)
+        }
+
+        for rule in rules {
+            var hits = 0
+            for keyword in rule.keywords where context.contains(keyword.lowercased()) {
+                hits += 1
+                matchedKeywords.insert(keyword)
+            }
+            if hits > 0 {
+                add(kind: rule.kind, id: rule.id, weight: rule.weight + min(2, hits - 1))
+            }
+        }
+
+        // 自定义技能：名称/摘要命中案情中的法律关键词时优先纳入。
+        var customScores: [(CustomSkill, Int)] = []
+        for skill in customSkills {
+            let haystack = "\(skill.name)\n\(skill.summary)".lowercased()
+            let score = matchedKeywords.reduce(0) { partial, keyword in
+                partial + (haystack.contains(keyword.lowercased()) ? 1 : 0)
+            }
+            if score > 0 {
+                customScores.append((skill, score))
+            }
+        }
+        customScores.sort { lhs, rhs in
+            if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
+            return lhs.0.updatedAt > rhs.0.updatedAt
+        }
+
+        var selected: [EvidenceSkillRef] = []
+        let ranked = scores.sorted { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value > rhs.value }
+            return lhs.key < rhs.key
+        }
+
+        // 最多自动匹配 3 项：1 位专家 + 1~2 项技能，且优先选择得分最高者。
+        var pickedExpert = false
+        var pickedSkillCount = 0
+        for (key, score) in ranked where score > 0 {
+            guard selected.count < 3 else { break }
+            let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            let kind = parts[0]
+            let refId = parts[1]
+            if kind == "expert" {
+                guard !pickedExpert, let expert = LegalSkillLibrary.expert(id: refId) else { continue }
+                selected.append(EvidenceSkillRef(
+                    kind: "expert",
+                    refId: expert.id,
+                    name: expert.name,
+                    summary: expert.summary,
+                    autoMatched: true
+                ))
+                pickedExpert = true
+            } else if kind == "skill" {
+                guard pickedSkillCount < 2, let skill = LegalSkillLibrary.skill(id: refId) else { continue }
+                selected.append(EvidenceSkillRef(
+                    kind: "skill",
+                    refId: skill.id,
+                    name: skill.name,
+                    summary: skill.summary,
+                    autoMatched: true
+                ))
+                pickedSkillCount += 1
+            }
+        }
+
+        if let bestCustom = customScores.first, selected.count < 3 {
+            let skill = bestCustom.0
+            selected.append(EvidenceSkillRef(
+                kind: "custom",
+                refId: skill.id,
+                name: skill.name,
+                summary: skill.summary,
+                autoMatched: true
+            ))
+        }
+
+        if selected.isEmpty {
+            if let expert = LegalSkillLibrary.expert(id: "expert-evidence") {
+                selected.append(EvidenceSkillRef(kind: "expert", refId: expert.id, name: expert.name, summary: expert.summary, autoMatched: true))
+            }
+            if let skill = LegalSkillLibrary.skill(id: "legal-evidence-review-notes") {
+                selected.append(EvidenceSkillRef(kind: "skill", refId: skill.id, name: skill.name, summary: skill.summary, autoMatched: true))
+            }
+        }
+        return selected
+    }
+}

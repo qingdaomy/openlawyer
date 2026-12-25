@@ -27,10 +27,24 @@ enum MarkdownDocumentExporter {
     }
 
     /// 写入可编辑的 Word 文档到指定位置（律师可用 Word 打开修改，保存后工作目录会自动记录新版本）。
+    /// redRanges 用于把律师修改过的文字在 Word 中标记为醒目的红色。
     @discardableResult
-    static func writeWord(title: String, body: String, lawyerName: String = "", firmName: String = "", to url: URL) -> Bool {
+    static func writeWord(
+        title: String,
+        body: String,
+        lawyerName: String = "",
+        firmName: String = "",
+        to url: URL,
+        redRanges: [NSRange] = []
+    ) -> Bool {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let docx = WordDocumentComposer.buildDOCX(title: title, body: body, lawyerName: lawyerName, firmName: firmName),
+        if let docx = WordDocumentComposer.buildDOCX(
+            title: title,
+            body: body,
+            lawyerName: lawyerName,
+            firmName: firmName,
+            redRanges: redRanges
+        ),
            (try? docx.write(to: url)) != nil {
             return true
         }
@@ -96,7 +110,13 @@ enum MarkdownDocumentExporter {
         return FileManager.default.fileExists(atPath: url.path)
     }
 
-    static func exportWord(title: String, body: String, lawyerName: String = "", firmName: String = "") -> URL? {
+    static func exportWord(
+        title: String,
+        body: String,
+        lawyerName: String = "",
+        firmName: String = "",
+        redRanges: [NSRange] = []
+    ) -> URL? {
         WorkDocumentsFolder.prepare()
         let safeName = safeFileName(title)
         let stamp = Int(Date().timeIntervalSince1970)
@@ -106,7 +126,8 @@ enum MarkdownDocumentExporter {
             title: title,
             body: body,
             lawyerName: lawyerName,
-            firmName: firmName
+            firmName: firmName,
+            redRanges: redRanges
         ) {
             let url = dir.appendingPathComponent("\(safeName)-\(stamp).docx")
             if (try? docx.write(to: url)) != nil {
@@ -199,6 +220,62 @@ enum MarkdownDocumentExporter {
         return html.joined(separator: "\n")
     }
 
+    /// 把阅卷结果 Markdown 转成 Word 风格的富文本，用于应用内直接编辑。
+    static func styledDocument(markdown: String) -> NSAttributedString? {
+        guard Thread.isMainThread else { return nil }
+        let bodyHTML: String
+        let plain = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        if looksLikeMarkdown(markdown) {
+            bodyHTML = markdownToHTML(markdown)
+        } else {
+            let paragraphs = plain
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .components(separatedBy: "\n")
+            bodyHTML = paragraphs.map { line in
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                return trimmed.isEmpty ? "<p>&nbsp;</p>" : "<p>\(inlineHTML(trimmed))</p>"
+            }.joined(separator: "\n")
+        }
+        let html = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+        <meta charset="utf-8"/>
+        <style>
+        body { font-family: "Songti SC", "STSong", SimSun, serif; font-size: 12pt; line-height: 1.75; color: #111111; margin: 0; }
+        h1 { font-family: "Songti SC", "STSong", SimSun, serif; font-size: 17pt; font-weight: 700; color: #111111; margin: 10pt 0 8pt 0; text-align: left; }
+        h2 { font-family: "Songti SC", "STSong", SimSun, serif; font-size: 15pt; font-weight: 700; color: #111111; margin: 10pt 0 6pt 0; }
+        h3, h4 { font-family: "Songti SC", "STSong", SimSun, serif; font-size: 13.5pt; font-weight: 700; color: #111111; margin: 8pt 0 4pt 0; }
+        p { font-family: "Songti SC", "STSong", SimSun, serif; font-size: 12pt; margin: 0 0 8pt 0; text-align: justify; line-height: 1.75; }
+        ul, ol { margin: 4pt 0 8pt 0; padding-left: 24pt; font-family: "Songti SC", "STSong", SimSun, serif; font-size: 12pt; }
+        li { font-family: "Songti SC", "STSong", SimSun, serif; font-size: 12pt; margin-bottom: 4pt; line-height: 1.7; }
+        strong { font-weight: 700; color: #111111; }
+        blockquote { font-family: "Songti SC", "STSong", SimSun, serif; font-size: 12pt; margin: 6pt 0; padding: 4pt 10pt; border-left: 2pt solid #999999; color: #333333; }
+        table { border-collapse: collapse; width: 100%; margin: 8pt 0 10pt 0; font-family: "Songti SC", "STSong", SimSun, serif; font-size: 11pt; }
+        th, td { font-family: "Songti SC", "STSong", SimSun, serif; border: 0.6pt solid #999999; padding: 5pt 6pt; vertical-align: top; text-align: left; line-height: 1.5; font-size: 11pt; }
+        th { background: #F2F2F2; font-weight: 700; }
+        code, pre { font-family: "Songti SC", "STSong", SimSun, serif; font-size: 11pt; background: #F5F5F5; }
+        pre { padding: 6pt; white-space: pre-wrap; }
+        hr { border: none; border-top: 1pt solid #CCCCCC; margin: 10pt 0; }
+        </style>
+        </head>
+        <body>
+        \(bodyHTML)
+        </body>
+        </html>
+        """
+        guard let data = html.data(using: .utf8) else { return nil }
+        return try? NSAttributedString(
+            html: data,
+            options: [
+                .documentType: NSAttributedString.DocumentType.html,
+                .characterEncoding: String.Encoding.utf8.rawValue
+            ],
+            documentAttributes: nil
+        )
+    }
+
     private static func buildHTML(title: String, body: String, lawyerName: String, firmName: String) -> String {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "分析文档" : title
         let bodyHTML: String
@@ -262,8 +339,14 @@ private enum WordDocumentComposer {
     private static let firstLineTwips = 640 // 16pt × 2 字符 × 20 twips/pt
     private static let fontAttributes = "w:ascii=\"SimSun\" w:hAnsi=\"SimSun\" w:eastAsia=\"宋体\" w:cs=\"SimSun\""
 
-    static func buildDOCX(title: String, body: String, lawyerName: String, firmName: String) -> Data? {
-        let documentXML = buildDocumentXML(title: title, body: body, lawyerName: lawyerName, firmName: firmName)
+    static func buildDOCX(
+        title: String,
+        body: String,
+        lawyerName: String,
+        firmName: String,
+        redRanges: [NSRange] = []
+    ) -> Data? {
+        let documentXML = buildDocumentXML(title: title, body: body, lawyerName: lawyerName, firmName: firmName, redRanges: redRanges)
         let files: [(String, String)] = [
             ("[Content_Types].xml", contentTypesXML),
             ("_rels/.rels", rootRelsXML),
@@ -306,7 +389,13 @@ private enum WordDocumentComposer {
         }
     }
 
-    private static func buildDocumentXML(title: String, body: String, lawyerName: String, firmName: String) -> String {
+    private static func buildDocumentXML(
+        title: String,
+        body: String,
+        lawyerName: String,
+        firmName: String,
+        redRanges: [NSRange] = []
+    ) -> String {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "分析文档" : title.trimmingCharacters(in: .whitespacesAndNewlines)
         var bodyXML = titleParagraph(cleanTitle)
 
@@ -328,6 +417,30 @@ private enum WordDocumentComposer {
         }
 
         var skippedDuplicateTitle = false
+        if !redRanges.isEmpty {
+            let normalized = body
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+            let lines = normalized.components(separatedBy: "\n")
+            var offset = 0
+            for (lineIndex, raw) in lines.enumerated() {
+                let lineLength = (raw as NSString).length
+                if !raw.trimmingCharacters(in: .whitespaces).isEmpty {
+                    let runs = highlightedRuns(line: raw, lineStart: offset, redRanges: redRanges)
+                    bodyXML += paragraphXML(runs: runs, size: bodySize)
+                }
+                offset += lineLength + (lineIndex < lines.count - 1 ? 1 : 0)
+            }
+            let section = """
+            <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1800" w:bottom="1440" w:left="1800" w:header="851" w:footer="992" w:gutter="0"/></w:sectPr>
+            """
+            return """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+            <w:body>\(bodyXML)\(section)</w:body>
+            </w:document>
+            """
+        }
         if MarkdownDocumentExporter.looksLikeMarkdown(body) {
             let blocks = LegalMarkdownParser.parse(body)
             for block in blocks {
@@ -414,13 +527,56 @@ private enum WordDocumentComposer {
         return "<w:p>\(pPr)\(runs)</w:p>"
     }
 
-    private static func runXML(_ text: String, bold: Bool = false, size: Int = bodySize) -> String {
+    private static func runXML(_ text: String, bold: Bool = false, size: Int = bodySize, colorHex: String? = nil) -> String {
         let escaped = xmlEscape(text)
             .replacingOccurrences(of: "\r\n", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
         let boldXML = bold ? "<w:b/>" : ""
-        let rPr = "<w:rPr><w:rFonts \(fontAttributes)/>\(boldXML)<w:sz w:val=\"\(size)\"/><w:szCs w:val=\"\(size)\"/></w:rPr>"
+        let colorXML = colorHex.map { "<w:color w:val=\"\($0)\"/>" } ?? ""
+        let rPr = "<w:rPr><w:rFonts \(fontAttributes)/>\(boldXML)\(colorXML)<w:sz w:val=\"\(size)\"/><w:szCs w:val=\"\(size)\"/></w:rPr>"
         return "<w:r>\(rPr)<w:t xml:space=\"preserve\">\(escaped)</w:t></w:r>"
+    }
+
+    /// 把一行文本按红色修改范围切分成多个 Word run，改动处用红色加粗醒目提示。
+    private static func highlightedRuns(line: String, lineStart: Int, redRanges: [NSRange]) -> String {
+        let nsLine = line as NSString
+        let lineLength = nsLine.length
+        guard lineLength > 0 else { return runXML(" ") }
+        var localRanges: [(Int, Int)] = []
+        for range in redRanges {
+            let rangeStart = range.location
+            let rangeEnd = range.location + range.length
+            let lineEnd = lineStart + lineLength
+            let start = max(rangeStart, lineStart)
+            let end = min(rangeEnd, lineEnd)
+            if end > start {
+                localRanges.append((start - lineStart, end - start))
+            }
+        }
+        localRanges.sort { $0.0 < $1.0 }
+        guard !localRanges.isEmpty else { return runXML(line) }
+
+        var runs: [String] = []
+        var cursor = 0
+        for (start, length) in localRanges {
+            let end = min(lineLength, start + length)
+            if start > cursor {
+                let segment = nsLine.substring(with: NSRange(location: cursor, length: start - cursor))
+                if !segment.isEmpty { runs.append(runXML(segment, colorHex: nil)) }
+            }
+            if end > cursor {
+                let changedStart = max(cursor, start)
+                let segment = nsLine.substring(with: NSRange(location: changedStart, length: end - changedStart))
+                if !segment.isEmpty { runs.append(runXML(segment, bold: true, colorHex: "C00000")) }
+                cursor = end
+            }
+        }
+        if cursor < lineLength {
+            let segment = nsLine.substring(with: NSRange(location: cursor, length: lineLength - cursor))
+            if !segment.isEmpty { runs.append(runXML(segment, colorHex: nil)) }
+        }
+        if runs.isEmpty { return runXML(line) }
+        return runs.joined()
     }
 
     private static func inlineRuns(_ text: String, boldAll: Bool = false) -> String {

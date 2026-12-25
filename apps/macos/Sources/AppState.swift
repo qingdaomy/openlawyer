@@ -200,6 +200,11 @@ final class AppState: ObservableObject {
     @Published var quickActions: [QuickActionItem] = QuickActionsStore.load()
     @Published var contentRequest: String?
     @Published var evidenceSeedRequest: String?
+    @Published var evidenceReview: EvidenceReviewRecord? = EvidenceReviewStore.load()
+    @Published var evidenceFollowUpRunning = false
+    @Published var evidenceFollowUpError: String?
+    @Published var evidenceFollowUpStatus = ""
+    private var evidenceFollowUpRunID = UUID()
     @Published var knowledgeSearchSeed: String?
     @Published var showWorkDocuments = false
     @Published var openCalendarRequested = false
@@ -3909,12 +3914,13 @@ final class AppState: ObservableObject {
         showToast("PDF 已导出到工作文档")
     }
 
-    func exportWord(title: String, body: String) {
+    func exportWord(title: String, body: String, redRanges: [NSRange] = []) {
         if let url = MarkdownDocumentExporter.exportWord(
             title: title,
             body: body,
             lawyerName: settings.lawyerName,
-            firmName: settings.firmName
+            firmName: settings.firmName,
+            redRanges: redRanges
         ) {
             WorkDocumentHistoryStore.shared.scanNow()
             NSWorkspace.shared.open(url)
@@ -4519,6 +4525,148 @@ final class AppState: ObservableObject {
     func completeOnboarding() {
         onboardingComplete = true
         UserDefaults.standard.set(true, forKey: "openlawyer.onboarding_complete")
+    }
+
+    // MARK: - Evidence review persistence & follow-up
+
+    func saveEvidenceReview(_ record: EvidenceReviewRecord?) {
+        evidenceReview = record
+        EvidenceReviewStore.save(record)
+        if record == nil {
+            evidenceFollowUpError = nil
+            evidenceFollowUpStatus = ""
+        }
+    }
+
+    /// 对已生成的阅卷分析结果继续追问，并返回/保存更新后的完整报告。
+    func followUpEvidenceReview(question: String) {
+        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !evidenceFollowUpRunning, let current = evidenceReview else { return }
+        let snapshot = settings
+        guard snapshot.isModelConfigured else {
+            evidenceFollowUpError = "模型尚未配置，请先到 设置 → 模型 填写接口地址、模型名称和 API Key。"
+            return
+        }
+        evidenceFollowUpRunning = true
+        evidenceFollowUpError = nil
+        evidenceFollowUpStatus = "正在根据追问更新阅卷结果…"
+        let runID = UUID()
+        evidenceFollowUpRunID = runID
+        let skillContext = (current.skillRefs ?? [])
+            .compactMap { skillPromptContext(kind: $0.kind, id: $0.refId) }
+            .joined(separator: "\n\n")
+        let system = EvidenceReviewFollowUp.systemPrompt(record: current, skillContext: skillContext)
+        let user = EvidenceReviewFollowUp.userPrompt(record: current, question: trimmed)
+        Task { @MainActor in
+            let outcome = await Self.performEvidenceFollowUp(
+                settings: snapshot,
+                system: system,
+                user: user,
+                timeout: 120
+            )
+            guard evidenceFollowUpRunID == runID else { return }
+            evidenceFollowUpRunning = false
+            switch outcome {
+            case .success(let raw):
+                let cleaned = DocumentTextCleaner.clean(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+                let finalText = cleaned.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
+                guard !finalText.isEmpty else {
+                    evidenceFollowUpStatus = ""
+                    evidenceFollowUpError = "追问更新失败：模型返回为空，请重试。"
+                    return
+                }
+                guard var latest = evidenceReview, latest.id == current.id else {
+                    evidenceFollowUpStatus = ""
+                    return
+                }
+                let previousText = latest.latestVersion?.text ?? latest.result
+                let attributed = EvidenceDocumentRenderer.markdownAttributed(finalText)
+                let plain = attributed.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                let docText = plain.isEmpty ? finalText : plain
+                let rtf = EvidenceDocumentRenderer.cleanRTF(from: attributed)
+                let ranges = EvidenceDocumentRenderer.storedRanges(from: previousText, to: docText)
+                var versions = latest.versionList
+                if versions.isEmpty, !latest.result.isEmpty {
+                    versions = [
+                        EvidenceReviewVersion(
+                            timestamp: latest.createdAt,
+                            text: latest.result,
+                            summary: "AI 生成阅卷分析报告",
+                            source: "generated"
+                        )
+                    ]
+                }
+                versions.append(
+                    EvidenceReviewVersion(
+                        timestamp: Date(),
+                        text: docText,
+                        summary: "追问更新：\(String(trimmed.prefix(30)))",
+                        source: "followup",
+                        changedRanges: ranges
+                    )
+                )
+                latest.result = docText
+                latest.documentRTF = rtf
+                latest.versions = versions
+                latest.updatedAt = Date()
+                latest.followUps.append(EvidenceFollowUpEntry(question: trimmed, createdAt: Date()))
+                if latest.documentFileName == nil {
+                    latest.documentFileName = EvidenceReviewDocumentStore.defaultFileName(for: latest)
+                }
+                let synced = EvidenceReviewDocumentStore.syncWord(
+                    record: latest,
+                    lawyerName: snapshot.lawyerName,
+                    firmName: snapshot.firmName,
+                    redRanges: ranges.map(\.nsRange)
+                )
+                evidenceReview = latest
+                EvidenceReviewStore.save(latest)
+                evidenceFollowUpStatus = synced == nil ? "已按追问更新阅卷结果" : "已按追问更新阅卷结果并同步到工作文档"
+                evidenceFollowUpError = nil
+            case .failure(let error):
+                evidenceFollowUpStatus = ""
+                evidenceFollowUpError = "追问更新失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    nonisolated private static func performEvidenceFollowUp(
+        settings: AppSettings,
+        system: String,
+        user: String,
+        timeout: TimeInterval
+    ) async -> Result<String, Error> {
+        let client = LLMClient()
+        let seconds = max(2, timeout)
+        let outcome: (reply: String?, error: Error?) = await withTaskGroup(of: (String?, Error?).self) { group in
+            group.addTask {
+                do {
+                    let reply = try await client.complete(
+                        settings: settings,
+                        system: system,
+                        user: user,
+                        temperature: 0.25,
+                        maxTokens: 8192,
+                        allowReasoningFallback: false
+                    )
+                    return (reply, nil)
+                } catch {
+                    return (nil, error)
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                return (nil, nil)
+            }
+            let first = await group.next() ?? (nil, nil)
+            group.cancelAll()
+            return (first.0, first.1)
+        }
+        if let error = outcome.error { return .failure(error) }
+        guard let reply = outcome.reply else {
+            return .failure(NSError(domain: "OpenLawyer", code: -1, userInfo: [NSLocalizedDescriptionKey: "追问更新超时，请稍后重试"]))
+        }
+        return .success(reply)
     }
 
     // MARK: - Toast
