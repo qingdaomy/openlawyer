@@ -129,6 +129,7 @@ final class VisualizationTaskRunner: ObservableObject {
                         case .message(let text): message = text
                         case .passwordRequired: message = "PDF 需要密码，请先解锁或粘贴文字"
                         case .wrongPassword: message = "PDF 密码错误"
+                        case .cancelled: message = "已取消读取"
                         }
                         fileLogs.append("读取文件失败 \(file.lastPathComponent)：\(message)")
                     }

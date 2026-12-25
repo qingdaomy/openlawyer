@@ -111,6 +111,23 @@ private struct EvidenceReadingFile: Identifiable {
     }
 }
 
+final class EvidenceLoadToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+}
+
 enum EvidenceFileReader {
     static var allowedTypes: [UTType] {
         var types: [UTType] = ContractFileImporter.allowedTypes
@@ -123,18 +140,22 @@ enum EvidenceFileReader {
         "png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "bmp", "gif", "webp"
     ]
 
-    static func read(url: URL, password: String? = nil) -> Result<(String, Bool), EvidenceReadError> {
+    static func read(url: URL, password: String? = nil, isCancelled: @escaping () -> Bool = { false }) -> Result<(String, Bool), EvidenceReadError> {
+        if isCancelled() { return .failure(.cancelled) }
         let ext = url.pathExtension.lowercased()
         if imageExtensions.contains(ext) {
+            if isCancelled() { return .failure(.cancelled) }
             guard let text = ocrImage(url), text.count >= 2 else {
+                if isCancelled() { return .failure(.cancelled) }
                 return .failure(.message("未能从图片中识别到文字，请确认图片清晰或换一张"))
             }
+            if isCancelled() { return .failure(.cancelled) }
             let limit = 300_000
             let truncated = text.count > limit
             return .success((String(text.prefix(limit)), truncated))
         }
         if ext == "pdf" {
-            switch ContractFileImporter.readPDF(url, password: password) {
+            switch ContractFileImporter.readPDF(url, password: password, isCancelled: isCancelled) {
             case .success(let text):
                 let limit = 1_000_000
                 let truncated = text.count > limit
@@ -143,6 +164,8 @@ enum EvidenceFileReader {
                 return .failure(.passwordRequired)
             case .wrongPassword:
                 return .failure(.wrongPassword)
+            case .cancelled:
+                return .failure(.cancelled)
             case .noText:
                 // 加密 PDF、扫描件或只有水印文字层的 PDF，自动按页 OCR（长文件处理至 400 页、100 万字）。
                 guard let document = unlockedPDF(url, password: password) else {
@@ -150,7 +173,8 @@ enum EvidenceFileReader {
                 }
                 let maxPages = 400
                 let charLimit = 1_000_000
-                let ocrText = ocrPDF(document, maxPages: maxPages)
+                let ocrText = ocrPDF(document, maxPages: maxPages, isCancelled: isCancelled)
+                if isCancelled() { return .failure(.cancelled) }
                 guard let ocrText, ocrText.count >= 2 else {
                     return .failure(.message("PDF 已解锁，但未识别出文字；可能是空白扫描件或清晰度不足"))
                 }
@@ -161,11 +185,13 @@ enum EvidenceFileReader {
                 return .failure(.message("PDF 无法打开，请确认文件未损坏"))
             }
         }
-        if let text = ContractFileImporter.read(url) {
+        if let text = ContractFileImporter.read(url, isCancelled: isCancelled) {
+            if isCancelled() { return .failure(.cancelled) }
             let limit = 1_000_000
             let truncated = text.count > limit
             return .success((String(text.prefix(limit)), truncated))
         }
+        if isCancelled() { return .failure(.cancelled) }
         return .failure(.message("无法解析该文件，请确认文件未损坏或转换为 PDF / Word 后重试"))
     }
 
@@ -179,12 +205,13 @@ enum EvidenceFileReader {
         return document
     }
 
-    private static func ocrPDF(_ document: PDFDocument, maxPages: Int) -> String? {
+    private static func ocrPDF(_ document: PDFDocument, maxPages: Int, isCancelled: () -> Bool = { false }) -> String? {
         let pageCount = min(document.pageCount, maxPages)
         guard pageCount > 0 else { return nil }
         var pageTexts: [String] = []
         var total = 0
         for index in 0..<pageCount {
+            if isCancelled() { return nil }
             guard let page = document.page(at: index) else { continue }
             let bounds = page.bounds(for: .mediaBox)
             guard bounds.width > 1, bounds.height > 1 else { continue }
@@ -233,6 +260,7 @@ enum EvidenceReadError: Error {
     case message(String)
     case passwordRequired
     case wrongPassword
+    case cancelled
 }
 
 /// 16 组子 Agent 深度阅卷：先分组并行阅卷，再汇总阅卷分析，最后起草辩护词、
@@ -1164,6 +1192,9 @@ struct EvidenceReadingView: View {
     @State private var isDropTargeted = false
     @State private var generating = false
     @State private var deepStatus = ""
+    @State private var showCancelLoadingConfirm = false
+    @State private var loadTasks: [UUID: Task<Void, Never>] = [:]
+    @State private var loadTokens: [UUID: EvidenceLoadToken] = [:]
     @State private var showWorkDirectoryPicker = false
     @State private var result = ""
     @State private var errorMessage = ""
@@ -1273,6 +1304,14 @@ struct EvidenceReadingView: View {
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(generating || files.isEmpty || !hasReadableFile)
+
+                if shouldShowCancelReview {
+                    Button("取消阅卷") {
+                        showCancelLoadingConfirm = true
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                    .help("取消本次多文件解析/OCR 内容加载；已读取完成的文件会保留")
+                }
 
                 if generating, !deepStatus.isEmpty {
                     Text(deepStatus)
@@ -1393,6 +1432,47 @@ struct EvidenceReadingView: View {
         } message: {
             Text(passwordPromptMessage)
         }
+        .alert("取消阅卷", isPresented: $showCancelLoadingConfirm) {
+            Button("继续加载", role: .cancel) {}
+            Button("确认取消", role: .destructive) {
+                cancelContentLoading()
+            }
+        } message: {
+            Text("当前有 \(readingFiles.count) 个文件正在本地解析/OCR，确认取消本次阅卷内容加载？已读取完成的文件会保留。")
+        }
+    }
+
+    private var readingFiles: [EvidenceReadingFile] {
+        files.filter { file in
+            if case .reading = file.status { return true }
+            return false
+        }
+    }
+
+    /// 默认不显示；只有正在批量加载多个文件、单个大文件或列表较长时才出现“取消阅卷”。
+    private var shouldShowCancelReview: Bool {
+        let loading = readingFiles
+        guard !loading.isEmpty else { return false }
+        let loadingBytes = loading.reduce(Int64(0)) { $0 + $1.size }
+        return loading.count >= 2 || loadingBytes >= 1_000_000 || (files.count >= 3 && !loading.isEmpty)
+    }
+
+    private func cancelContentLoading() {
+        for token in loadTokens.values { token.cancel() }
+        for task in loadTasks.values { task.cancel() }
+        loadTasks.removeAll()
+        loadTokens.removeAll()
+        passwordRetryTask?.cancel()
+        passwordPromptCancelled = true
+        showPasswordPrompt = false
+        passwordPromptInput = ""
+        // 仅移除尚未解析完成的文件；已经读取完成的证据内容保留，方便直接继续阅卷。
+        files.removeAll { file in
+            if case .reading = file.status { return true }
+            return false
+        }
+        errorMessage = "已取消本次阅卷内容加载，已读取完成的文件已保留。"
+        app.showToast("已取消本次阅卷内容加载")
     }
 
     private var hasReadableFile: Bool {
@@ -1654,7 +1734,7 @@ struct EvidenceReadingView: View {
                     .lineLimit(1)
                 switch file.status {
                 case .reading:
-                    Text("正在本地解析/OCR（\(file.sizeText)，大文件请稍候）…")
+                    Text(readingStatusText(for: file))
                         .scaledMono(8.5)
                         .foregroundStyle(Theme.muted)
                 case .ready(let count, let truncated):
@@ -1695,6 +1775,20 @@ struct EvidenceReadingView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panelAlt))
+    }
+
+    private func readingStatusText(for file: EvidenceReadingFile) -> String {
+        let ext = file.url.pathExtension.lowercased()
+        if ext == "doc" || ext == "docx" {
+            return "正在本地解析 Word 文档（\(file.sizeText)）…"
+        }
+        if ext == "pdf" {
+            return "正在本地解析/OCR（\(file.sizeText)，大文件请稍候）…"
+        }
+        if ["png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "bmp", "gif", "webp"].contains(ext) {
+            return "正在本地 OCR 识别图片（\(file.sizeText)）…"
+        }
+        return "正在本地解析（\(file.sizeText)）…"
     }
 
     private func icon(for url: URL) -> String {
@@ -1832,11 +1926,18 @@ struct EvidenceReadingView: View {
             var file = EvidenceReadingFile(url: url, name: url.lastPathComponent, size: size)
             file.status = .reading
             files.append(file)
-            let id = file.id
-            Task { @MainActor in
-                await loadFile(id: id, url: url, password: initialPassword)
-            }
+            startLoadingFile(id: file.id, url: url, password: initialPassword)
         }
+    }
+
+    @MainActor
+    private func startLoadingFile(id: UUID, url: URL, password: String?) {
+        loadTasks[id]?.cancel()
+        let task = Task { @MainActor in
+            await loadFile(id: id, url: url, password: password)
+            loadTasks.removeValue(forKey: id)
+        }
+        loadTasks[id] = task
     }
 
     private func detectedPassword(from text: String) -> String? {
@@ -1868,21 +1969,31 @@ struct EvidenceReadingView: View {
 
     @MainActor
     private func loadFile(id: UUID, url: URL, password: String?) async {
+        let token = EvidenceLoadToken()
+        loadTokens[id]?.cancel()
+        loadTokens[id] = token
         let outcome = await Task.detached(priority: .userInitiated) {
-            EvidenceFileReader.read(url: url, password: password)
+            EvidenceFileReader.read(url: url, password: password, isCancelled: { token.isCancelled })
         }.value
-        applyOutcome(outcome, to: id)
+        if !token.isCancelled, let current = loadTokens[id], current === token {
+            applyOutcome(outcome, to: id, token: token)
+        }
+        if let current = loadTokens[id], current === token {
+            loadTokens.removeValue(forKey: id)
+        }
     }
 
     @MainActor
-    private func applyOutcome(_ outcome: Result<(String, Bool), EvidenceReadError>, to id: UUID) {
-        guard let index = files.firstIndex(where: { $0.id == id }) else { return }
+    private func applyOutcome(_ outcome: Result<(String, Bool), EvidenceReadError>, to id: UUID, token: EvidenceLoadToken) {
+        guard !token.isCancelled, let index = files.firstIndex(where: { $0.id == id }) else { return }
         switch outcome {
         case .success(let (text, truncated)):
             files[index].text = text
             files[index].status = .ready(characterCount: text.count, truncated: truncated)
         case .failure(let error):
             switch error {
+            case .cancelled:
+                return
             case .message(let message):
                 files[index].status = .failed(message)
             case .passwordRequired:
@@ -1891,9 +2002,7 @@ struct EvidenceReadingView: View {
                 if !known.isEmpty {
                     let url = files[index].url
                     files[index].status = .reading
-                    Task { @MainActor in
-                        await loadFile(id: id, url: url, password: known)
-                    }
+                    startLoadingFile(id: id, url: url, password: known)
                 } else {
                     queuePasswordPrompt()
                 }
