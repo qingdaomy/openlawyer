@@ -176,7 +176,7 @@ struct CaseSearchPanel: View {
     @State private var activeSearchLabel = ""
 
     private let loadingStages = [
-        "打开你已登录的浏览器会话",
+        "打开 OpenLawyer 内置浏览器会话",
         "清空旧条件并提交高级检索",
         "等待裁判文书网返回结果",
         "解析结果并翻页收集文书",

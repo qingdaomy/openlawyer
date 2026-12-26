@@ -42,9 +42,57 @@ struct EvidenceReviewVersion: Codable, Hashable, Identifiable {
 
 // MARK: - Word 风格富文本文档渲染 / 差异定位
 
+enum EvidenceDiffKind: Equatable {
+    case added
+    case modified
+}
+
+struct EvidenceDiffChange: Equatable {
+    let kind: EvidenceDiffKind
+    let newRange: NSRange?
+    let deletedText: String?
+    let newText: String?
+    /// 新文本中的 UTF-16 偏移：新增/修改为范围起点；纯删除为插入删除标记的位置。
+    let location: Int
+}
+
+struct EvidenceDiffResult: Equatable {
+    let changes: [EvidenceDiffChange]
+
+    var addedRanges: [NSRange] {
+        changes.compactMap { $0.kind == .added ? $0.newRange : nil }
+    }
+
+    var modifiedRanges: [NSRange] {
+        changes.compactMap { $0.kind == .modified ? $0.newRange : nil }
+    }
+
+    var allNewRanges: [NSRange] {
+        changes.compactMap { $0.newRange }
+    }
+
+    var addedCount: Int {
+        changes.filter { $0.kind == .added }.reduce(0) { $0 + ($1.newText?.count ?? 0) }
+    }
+
+    var modifiedCount: Int {
+        changes.filter { $0.kind == .modified }.reduce(0) { $0 + ($1.newText?.count ?? 0) }
+    }
+
+    var deletedCount: Int {
+        changes.reduce(0) { $0 + ($1.deletedText?.count ?? 0) }
+    }
+
+    var hasChanges: Bool { !changes.isEmpty }
+}
+
 enum EvidenceDocumentRenderer {
     static let changedTextColor = NSColor(srgbRed: 0.82, green: 0.08, blue: 0.08, alpha: 1)
     static let changedBackgroundColor = NSColor(srgbRed: 0.82, green: 0.08, blue: 0.08, alpha: 0.08)
+    static let addedTextColor = NSColor(srgbRed: 0.08, green: 0.56, blue: 0.28, alpha: 1)
+    static let addedBackgroundColor = NSColor(srgbRed: 0.08, green: 0.56, blue: 0.28, alpha: 0.10)
+    static let deletedTextColor = NSColor(srgbRed: 0.46, green: 0.48, blue: 0.52, alpha: 1)
+    static let deletedBackgroundColor = NSColor(srgbRed: 0.46, green: 0.48, blue: 0.52, alpha: 0.12)
     static let bodyFont: NSFont = NSFont(name: "Songti SC", size: 16)
         ?? NSFont(name: "STSong", size: 16)
         ?? NSFont.systemFont(ofSize: 16)
@@ -302,6 +350,130 @@ enum EvidenceDocumentRenderer {
         return ranges
     }
 
+    /// 细粒度差异：区分纯新增（绿）、替换修改（红）与删除（灰色删除线）。
+    static func diff(from old: String, to new: String) -> EvidenceDiffResult {
+        guard !old.isEmpty, old != new else { return EvidenceDiffResult(changes: []) }
+        let oldChars = Array(old)
+        let newChars = Array(new)
+        guard !newChars.isEmpty else {
+            return EvidenceDiffResult(changes: [
+                EvidenceDiffChange(kind: .modified, newRange: nil, deletedText: old, newText: nil, location: 0)
+            ])
+        }
+        let difference = new.difference(from: old)
+        var removedOld = Set<Int>()
+        var insertedNew = Set<Int>()
+        for change in difference {
+            switch change {
+            case .remove(let offset, _, _): removedOld.insert(offset)
+            case .insert(let offset, _, _): insertedNew.insert(offset)
+            }
+        }
+        var utf16New: [Int] = []
+        utf16New.reserveCapacity(newChars.count + 1)
+        var cursor = 0
+        for ch in newChars {
+            utf16New.append(cursor)
+            cursor += ch.utf16.count
+        }
+        utf16New.append(cursor)
+
+        let newNS = new as NSString
+        func isPureNewParagraphOrLine(location: Int, text: String) -> Bool {
+            if text.contains("\n") { return true }
+            if location == 0 { return true }
+            guard location <= newNS.length else { return false }
+            let previous = newNS.character(at: location - 1)
+            let newline = 10 as unichar
+            return previous == newline
+        }
+
+        var changes: [EvidenceDiffChange] = []
+        var oi = 0
+        var ni = 0
+        while oi < oldChars.count || ni < newChars.count {
+            let newStart = ni
+            var deleted = ""
+            var added = ""
+            while oi < oldChars.count, removedOld.contains(oi) {
+                deleted.append(oldChars[oi])
+                oi += 1
+            }
+            while ni < newChars.count, insertedNew.contains(ni) {
+                added.append(newChars[ni])
+                ni += 1
+            }
+            if !deleted.isEmpty || !added.isEmpty {
+                let startUTF16 = utf16New[min(newStart, utf16New.count - 1)]
+                let endUTF16 = utf16New[ni]
+                let range: NSRange? = added.isEmpty ? nil : NSRange(location: startUTF16, length: max(0, endUTF16 - startUTF16))
+                if !deleted.isEmpty && !added.isEmpty {
+                    changes.append(EvidenceDiffChange(kind: .modified, newRange: range, deletedText: deleted, newText: added, location: startUTF16))
+                } else if !added.isEmpty {
+                    let isAddition = isPureNewParagraphOrLine(location: startUTF16, text: added)
+                    changes.append(EvidenceDiffChange(kind: isAddition ? .added : .modified, newRange: range, deletedText: nil, newText: added, location: startUTF16))
+                } else {
+                    // 纯删除：修订对比中显示为灰色删除线；不改变新文本内容。
+                    changes.append(EvidenceDiffChange(kind: .modified, newRange: nil, deletedText: deleted, newText: nil, location: startUTF16))
+                }
+                continue
+            }
+            if oi < oldChars.count && ni < newChars.count {
+                oi += 1
+                ni += 1
+            } else if oi < oldChars.count {
+                oi += 1
+            } else if ni < newChars.count {
+                ni += 1
+            }
+        }
+        return EvidenceDiffResult(changes: changes)
+    }
+
+    /// 生成修订对比视图文本：删除内容灰色+删除线，新增绿色，修改红色。
+    static func redlineAttributed(base: NSAttributedString, old: String, new: String) -> NSAttributedString {
+        let diff = diff(from: old, to: new)
+        let newLength = (new as NSString).length
+        let copy = NSMutableAttributedString(attributedString: cleanCopy(base))
+        if copy.length != newLength {
+            copy.setAttributedString(plainAttributed(new))
+        }
+        copy.beginEditing()
+        for change in diff.changes {
+            guard let range = change.newRange, range.length > 0, range.location >= 0, range.location + range.length <= copy.length else { continue }
+            let isAdded = change.kind == .added
+            copy.addAttributes([
+                .foregroundColor: isAdded ? addedTextColor : changedTextColor,
+                .backgroundColor: isAdded ? addedBackgroundColor : changedBackgroundColor
+            ], range: range)
+        }
+        let deletions = diff.changes
+            .filter { !($0.deletedText ?? "").isEmpty }
+            .sorted { $0.location > $1.location }
+        for deletion in deletions {
+            guard let text = deletion.deletedText, !text.isEmpty else { continue }
+            let loc = min(max(0, deletion.location), copy.length)
+            let font: NSFont
+            if copy.length > 0, loc < copy.length {
+                font = (copy.attribute(.font, at: loc, effectiveRange: nil) as? NSFont) ?? bodyFont
+            } else if copy.length > 0 {
+                font = (copy.attribute(.font, at: copy.length - 1, effectiveRange: nil) as? NSFont) ?? bodyFont
+            } else {
+                font = bodyFont
+            }
+            let mark = NSAttributedString(string: text, attributes: [
+                .font: font,
+                .foregroundColor: deletedTextColor,
+                .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                .strikethroughColor: deletedTextColor,
+                .backgroundColor: deletedBackgroundColor
+            ])
+            copy.insert(mark, at: loc)
+        }
+        copy.endEditing()
+        return copy
+    }
+
     static func storedRanges(from old: String, to new: String) -> [EvidenceDocumentRange] {
         changedRanges(from: old, to: new).map(EvidenceDocumentRange.init)
     }
@@ -317,6 +489,12 @@ final class EvidenceEditorBridge {
     func cleanRTF() -> String? {
         guard let textView, let storage = textView.textStorage else { return nil }
         return EvidenceDocumentRenderer.cleanRTF(from: storage)
+    }
+
+    func redlineRTF(old: String, new: String) -> String? {
+        guard let textView, let storage = textView.textStorage else { return nil }
+        let redline = EvidenceDocumentRenderer.redlineAttributed(base: storage, old: old, new: new)
+        return EvidenceDocumentRenderer.encodeRTF(redline)
     }
 
     func toggleBold() { toggleTrait(.boldFontMask) }
@@ -541,8 +719,8 @@ struct EvidenceDocumentEditor: NSViewRepresentable {
             guard let textView, let storage = textView.textStorage else { return }
             if textView.hasMarkedText() { return }
             let current = textView.string
-            let ranges = EvidenceDocumentRenderer.changedRanges(from: baselineText, to: current)
-            let signature = "\(loadedToken)|\(baselineText.count)|\(current.count)|\(ranges.map { "\($0.location)-\($0.length)" }.joined(separator: ","))"
+            let diff = EvidenceDocumentRenderer.diff(from: baselineText, to: current)
+            let signature = "\(loadedToken)|\(baselineText.count)|\(current.count)|\(diff.changes.map { "\($0.location)-\($0.newRange?.length ?? 0)-\($0.kind == .added ? "a" : "m")" }.joined(separator: ","))"
             if !force && signature == lastHighlightSignature { return }
             lastHighlightSignature = signature
             let full = NSRange(location: 0, length: storage.length)
@@ -552,11 +730,12 @@ struct EvidenceDocumentEditor: NSViewRepresentable {
             storage.beginEditing()
             storage.addAttribute(.foregroundColor, value: NSColor.black, range: full)
             storage.removeAttribute(.backgroundColor, range: full)
-            for range in ranges {
-                guard range.location >= 0, range.location + range.length <= storage.length, range.length > 0 else { continue }
+            for change in diff.changes {
+                guard let range = change.newRange, range.length > 0, range.location >= 0, range.location + range.length <= storage.length else { continue }
+                let isAdded = change.kind == .added
                 storage.addAttributes([
-                    .foregroundColor: EvidenceDocumentRenderer.changedTextColor,
-                    .backgroundColor: EvidenceDocumentRenderer.changedBackgroundColor
+                    .foregroundColor: isAdded ? EvidenceDocumentRenderer.addedTextColor : EvidenceDocumentRenderer.changedTextColor,
+                    .backgroundColor: isAdded ? EvidenceDocumentRenderer.addedBackgroundColor : EvidenceDocumentRenderer.changedBackgroundColor
                 ], range: range)
             }
             storage.endEditing()
@@ -725,5 +904,85 @@ enum EvidenceSkillMatcher {
             }
         }
         return selected
+    }
+}
+
+
+// MARK: - 修订对比只读视图（支持删除灰色删除线、新增绿色、修改红色）
+
+struct EvidenceReadOnlyDocumentView: NSViewRepresentable {
+    let rtfBase64: String?
+    let fallbackText: String
+    let reloadToken: String
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = NSColor(calibratedWhite: 0.93, alpha: 1)
+        scrollView.borderType = .noBorder
+
+        let initialSize = NSSize(width: 760, height: 600)
+        let textView = NSTextView(frame: NSRect(origin: .zero, size: initialSize))
+        textView.minSize = NSSize(width: 0, height: initialSize.height)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.containerSize = NSSize(width: initialSize.width, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = true
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isRichText = true
+        textView.drawsBackground = true
+        textView.backgroundColor = .white
+        textView.textContainerInset = NSSize(width: 48, height: 38)
+        textView.isAutomaticLinkDetectionEnabled = false
+        textView.isContinuousSpellCheckingEnabled = false
+        scrollView.documentView = textView
+        context.coordinator.textView = textView
+        context.coordinator.loadedToken = ""
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        if let textView = context.coordinator.textView {
+            let targetWidth = max(320, scrollView.contentSize.width)
+            if abs(textView.frame.width - targetWidth) > 1 {
+                var frame = textView.frame
+                frame.size.width = targetWidth
+                textView.frame = frame
+                textView.textContainer?.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+            }
+        }
+        if context.coordinator.loadedToken != reloadToken {
+            context.coordinator.load(rtfBase64: rtfBase64, fallbackText: fallbackText, token: reloadToken)
+        }
+    }
+
+    final class Coordinator {
+        weak var textView: NSTextView?
+        var loadedToken: String = ""
+
+        func load(rtfBase64: String?, fallbackText: String, token: String) {
+            guard let textView, let storage = textView.textStorage else { return }
+            let attributed: NSAttributedString
+            if let rtfBase64, let decoded = EvidenceDocumentRenderer.decodeRTF(rtfBase64), decoded.length > 0 {
+                attributed = decoded
+            } else {
+                attributed = EvidenceDocumentRenderer.plainAttributed(fallbackText)
+            }
+            storage.beginEditing()
+            storage.setAttributedString(attributed)
+            storage.endEditing()
+            loadedToken = token
+            textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
+        }
     }
 }

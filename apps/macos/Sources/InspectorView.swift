@@ -514,6 +514,10 @@ struct InspectorView: View {
 
             Divider().overlay(Theme.border)
 
+            builtInBrowserEntry
+
+            Divider().overlay(Theme.border)
+
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("快捷动作")
@@ -576,6 +580,57 @@ struct InspectorView: View {
         } message: {
             Text("确认从右侧快捷动作中删除「\(quickActionToDelete?.title ?? "")」？")
         }
+    }
+
+    private var builtInBrowserEntry: some View {
+        Button {
+            BuiltInTabbedBrowserController.shared.openCurrent()
+        } label: {
+            HStack(spacing: 9) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Theme.teal.opacity(0.18))
+                    Image(systemName: "globe")
+                        .scaledFont(size: 13, weight: .semibold)
+                        .foregroundStyle(Theme.teal)
+                }
+                .frame(width: 32, height: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text("内置浏览器")
+                            .scaledFont(size: 11, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                        Text("5 个平台")
+                            .scaledMono(8)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Theme.teal.opacity(0.14)))
+                            .foregroundStyle(Theme.teal)
+                    }
+                    Text("裁判文书网 · 抖音 · 视频号 · 小红书 · 快手")
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .scaledFont(size: 10, weight: .semibold)
+                    .foregroundStyle(Theme.teal)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Theme.teal.opacity(0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Theme.teal.opacity(0.28), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("打开内置浏览器：在同一个窗口切换裁判文书网、抖音、视频号、小红书、快手")
     }
 
     private var workDocumentFooter: some View {

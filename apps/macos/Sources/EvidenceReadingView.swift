@@ -51,11 +51,11 @@ enum EvidenceCaseType: String, CaseIterable, Identifiable {
     var scopeRule: String {
         switch self {
         case .civil:
-            return "本案已选择【民商事案件】。全部分析必须严格限定在民商事诉讼框架内（民商事法律关系、请求权基础、举证责任、证据三性/证明力、争议焦点、责任承担、诉讼请求等）；绝对不得出现刑事罪名、犯罪嫌疑人/被告人、辩护人、辩护词、定罪量刑、公诉人、侦查/审查起诉、取保候审等任何刑事内容。"
+            return "本案已选择【民商事案件】。全部分析（含标题、摘要、正文、表格、脚注与文书标题）只能使用民商事法律概念、诉讼程序与文书体例，围绕民商事法律关系、请求权基础、举证责任、证据三性/证明力、争议焦点、责任承担与诉讼请求展开；严禁出现任何其他案件类型的专有名词、程序阶段、强制措施、法律责任或审查表述，也不得引用其他案件类型的程序法条文。"
         case .criminal:
-            return "本案已选择【刑事案件】，按刑事辩护阅卷框架分析，严格区分罪与非罪、证据合法性与证明标准。"
+            return "本案已选择【刑事案件】。全部分析（含标题、摘要、正文、表格、脚注与文书标题）只能使用刑事辩护的法律概念、程序与文书体例，围绕犯罪构成、证据合法性、证明标准、罪与非罪、此罪与彼罪、量刑情节与辩护意见展开；严禁出现任何其他案件类型的专有名词、请求权基础、交易与合同责任表述或审查表述，也不得引用其他案件类型的程序法条文。"
         case .admin:
-            return "本案已选择【行政案件】。全部分析必须限定在行政争议与行政行为合法性审查框架内（主体职权、事实证据、法定程序、法律适用、裁量明显不当、被告举证责任等）；不得出现刑事罪名、辩护、量刑、公诉人等刑事内容。"
+            return "本案已选择【行政案件】。全部分析（含标题、摘要、正文、表格、脚注与文书标题）只能使用行政争议与行政行为合法性审查的法律概念、程序与文书体例，围绕主体职权、事实证据、法定程序、法律适用、裁量明显不当、被告举证责任等展开；严禁出现任何其他案件类型的专有名词、刑事责任与辩护表述、民商事请求权或交易责任表述，也不得引用其他案件类型的程序法条文。"
         }
     }
 }
@@ -395,7 +395,7 @@ private enum DeepEvidenceReviewer {
         let favorableText: String
         switch caseType {
         case .civil:
-            evidenceKindText = "3. 取证来源、证据种类、合法性/真实性/关联性疑点（重点审查合同、转账凭证、收据、聊天记录、电子数据、证人证言、鉴定意见等民商事证据，不涉及刑事侦查或公诉程序）"
+            evidenceKindText = "3. 取证来源、证据种类、合法性/真实性/关联性疑点（重点审查合同、转账凭证、收据、聊天记录、电子数据、证人证言、鉴定意见等民商事证据）"
             favorableText = "5. 对代理有利与不利的要点"
         case .criminal:
             evidenceKindText = "3. 取证来源、法定证据种类、合法性/真实性/关联性疑点（重点：笔录、鉴定意见、电子数据、搜查扣押、辨认笔录、到案经过等）"
@@ -443,11 +443,13 @@ private enum DeepEvidenceReviewer {
                         6. 需打开原件或补充核实的事项
                         """
                         do {
-                            let reply = try await LLMClient().complete(
+                            let reply = try await LLMClient().completeLong(
                                 settings: settings,
                                 system: system,
                                 user: user,
-                                temperature: 0.15
+                                temperature: 0.15,
+                                maxTokens: 8192,
+                                maxRounds: 3
                             )
                             return (index, .success(reply.trimmingCharacters(in: .whitespacesAndNewlines)))
                         } catch {
@@ -493,7 +495,7 @@ private enum DeepEvidenceReviewer {
             请汇总为一份可直接用于起草民商事代理文书的《阅卷分析报告》，至少包括：
             1. 案件材料与证据清单概览（按证据/文件分组，注明来源组号/文件名）
             2. 事实时间线（时间 | 事件 | 证据依据 | 争议/待核实）
-            3. 诉辩双方主张与争议焦点（仅限民商事法律关系，不得写刑事争议）
+            3. 诉辩双方主张与争议焦点（仅限民商事法律关系，聚焦合同、侵权、公司等民商事争议）
             4. 各类证据的三性审查与证明力分析（重点：合同、转账凭证、收据、聊天记录、电子数据、证人证言、鉴定意见等）
             5. 对我方有利/不利的证据与事实，证据链缺口或瑕疵线索
             6. 法律适用与责任承担的初步分析（请求权基础、抗辩事由、诉讼请求能否成立；只写有把握的现行法条，不虚构条文与案例；不确定标注【待核实】）
@@ -545,15 +547,38 @@ private enum DeepEvidenceReviewer {
         """
         try Task.checkCancellation()
         await progress(0.64, "正在汇总生成《阅卷分析报告》（依据 \(usable.count) 组子 Agent 摘要）…")
-        let aggregated = try await LLMClient().complete(
+        var aggregated = try await LLMClient().completeLong(
             settings: settings,
             system: aggregateSystem,
             user: aggregateUser,
-            temperature: 0.2
+            temperature: 0.2,
+            maxTokens: 8192,
+            maxRounds: 8
         ).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !aggregated.isEmpty else {
             throw Failure(message: "汇总阅卷没有返回内容")
         }
+        var aggregateCheck = EvidenceReviewCompleteness.assessAggregate(aggregated, caseType: caseType.rawValue)
+        if !aggregateCheck.isComplete {
+            await progress(0.67, "汇总报告完整性检查提示：\(aggregateCheck.summary)，正在自动补全缺失内容…")
+            let repairSystem = aggregateSystem + "\n特别注意：上一次输出存在不完整风险（\(aggregateCheck.missingSections.isEmpty ? "可能被截断" : "缺失：" + aggregateCheck.missingSections.joined(separator: "、"))）。请输出完整、无删减、包含全部要求章节的《阅卷分析报告》，不得中途停止或省略。"
+            let repairUser = aggregateUser + "\n\n上一次不完整输出（仅供参考，不要因此缩短；请输出补全后的完整版）：\n" + String(aggregated.prefix(30_000))
+            if let repaired = try? await LLMClient().completeLong(
+                settings: settings,
+                system: repairSystem,
+                user: repairUser,
+                temperature: 0.2,
+                maxTokens: 8192,
+                maxRounds: 8
+            ).trimmingCharacters(in: .whitespacesAndNewlines) {
+                let repairedCheck = EvidenceReviewCompleteness.assessAggregate(repaired, caseType: caseType.rawValue)
+                if !repaired.isEmpty && (repairedCheck.isComplete || repaired.count > aggregated.count) {
+                    aggregated = repaired
+                    aggregateCheck = repairedCheck
+                }
+            }
+        }
+        await progress(0.69, "阅卷汇总内容校验：\(aggregateCheck.isComplete ? "内容完整" : "已尽力补全，仍建议核对")（\(aggregateCheck.summary)）…")
 
         let defenseTitle: String
         switch caseType {
@@ -591,7 +616,7 @@ private enum DeepEvidenceReviewer {
             - 以律师本人第一人称，使用真实律师信息（\(identity)）；若材料显示委托人姓名则使用，未显示写【委托人姓名待核实】；
             - 结构：标题、致送法庭称谓（“审判长、审判员：”）、前言（依法接受委托担任诉讼代理人）、事实与理由、争议焦点与代理意见（围绕诉讼请求、请求权基础、证据采信、责任承担分点展开）、结论、落款（\(identity)及日期）；
             - 每一组代理意见尽量对应具体证据文件和阅卷汇总中的依据；没有原文支撑的细节写【待核实：需核对原件】，不要补写；
-            - 不得出现刑事辩护、定罪量刑、公诉人、侦查/审查起诉等任何刑事内容。
+            - 严格保持民商事案件边界，仅使用民商事诉讼程序与代理文书表述。
             """
             evidenceInstruction = """
             请起草一份《证据质证意见》。
@@ -599,14 +624,14 @@ private enum DeepEvidenceReviewer {
             - 先以简明表格列证据总览（证据名称/来源 | 证据种类 | 证明目的 | 合法性 | 真实性 | 关联性 | 证明力与初步意见）；
             - 然后按证据组逐项展开质证意见，重点关注合同、转账凭证、收据、聊天记录、电子数据、证人证言、鉴定意见等民商事证据的来源、形式与证明力；
             - 结合阅卷汇总指出瑕疵、矛盾、缺口以及可申请补正、调取原件、通知证人/鉴定人出庭等事项；
-            - 不得出现刑事侦查/公诉/辩护等刑事内容；不得编造证据内容或页码，未核实的写【待核实：需核对原件】，落款为\(identity)及日期。
+            - 严格保持民商事案件边界；不得编造证据内容或页码，未核实的写【待核实：需核对原件】，落款为\(identity)及日期。
             """
             debateInstruction = """
             请起草一份《法庭辩论意见》。
             要求：
             - 围绕事实认定、证据采信、法律适用、责任承担以及诉讼请求是否成立展开，回应对方当事人/代理人可能提出的观点；
             - 末尾必须附一节“模拟庭审交锋（对方可能观点与我方回应）”，用 Markdown 表格列出：对方可能观点 | 我方回应依据与要点；把\(roleLabel)在庭审中可能被追问的问题和回应准备写具体；
-            - 不得出现刑事公诉、定罪量刑、辩护等刑事内容；不得编造证据、法条或程序节点，未核实内容写【待核实：需核对原件】，落款为\(identity)及日期。
+            - 严格保持民商事案件边界；不得编造证据、法条或程序节点，未核实内容写【待核实：需核对原件】，落款为\(identity)及日期。
             """
         case .criminal:
             defenseInstruction = """
@@ -639,7 +664,7 @@ private enum DeepEvidenceReviewer {
             - 以律师本人第一人称，使用真实律师信息（\(identity)）；若材料显示原告/第三人姓名则使用，未显示写【原告/第三人姓名待核实】；
             - 结构：标题、致送法庭称谓（“审判长、审判员：”）、前言（依法接受委托担任诉讼代理人）、诉讼请求与事实理由、行政行为合法性审查代理意见（主体职权、事实与证据、法定程序、法律适用、裁量是否明显不当）、结论、落款（\(identity)及日期）；
             - 重点回应被告对行政行为合法性的举证责任；没有原文支撑的细节写【待核实：需核对原件】，不要补写；
-            - 不得出现刑事辩护、定罪量刑、公诉人等刑事内容。
+            - 严格保持行政案件边界，仅使用行政争议与行政诉讼程序表述。
             """
             evidenceInstruction = """
             请起草一份《证据质证意见》。
@@ -647,14 +672,14 @@ private enum DeepEvidenceReviewer {
             - 先以简明表格列证据总览（证据名称/来源 | 证据种类 | 证明目的 | 合法性 | 真实性 | 关联性 | 证明力与初步意见）；
             - 重点审查被告作出行政行为的职权依据、程序证据、事实证据、法律适用依据及原告举证情况；
             - 结合阅卷汇总指出程序瑕疵、证据缺口以及可申请调取证据、通知证人/鉴定人出庭等事项；
-            - 不得出现刑事侦查/公诉/辩护等刑事内容；不得编造证据内容或页码，未核实写【待核实：需核对原件】，落款为\(identity)及日期。
+            - 严格保持行政案件边界；不得编造证据内容或页码，未核实写【待核实：需核对原件】，落款为\(identity)及日期。
             """
             debateInstruction = """
             请起草一份《法庭辩论意见》。
             要求：
             - 围绕行政行为合法性审查（主体职权、事实证据、法定程序、法律适用、裁量明显不当）展开，回应行政机关/第三人可能提出的观点；
             - 末尾必须附一节“模拟庭审交锋（行政机关/第三人可能观点与我方回应）”，用 Markdown 表格列出：对方可能观点 | 我方回应依据与要点；
-            - 不得出现刑事公诉、定罪量刑、辩护等刑事内容；不得编造证据、法条或程序节点，未核实内容写【待核实：需核对原件】，落款为\(identity)及日期。
+            - 严格保持行政案件边界；不得编造证据、法条或程序节点，未核实内容写【待核实：需核对原件】，落款为\(identity)及日期。
             """
         }
         let specs: [DraftSpec] = [
@@ -685,11 +710,13 @@ private enum DeepEvidenceReviewer {
                     \(spec.instruction)
                     """
                     do {
-                        let reply = try await LLMClient().complete(
+                        let reply = try await LLMClient().completeLong(
                             settings: settings,
                             system: system,
                             user: user,
-                            temperature: 0.3
+                            temperature: 0.3,
+                            maxTokens: 8192,
+                            maxRounds: 5
                         )
                         let trimmed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
                         if trimmed.isEmpty { throw Failure(message: "返回为空") }
@@ -2888,8 +2915,28 @@ struct EvidenceReadingView: View {
                     }
                     Spacer()
                 }
+                if !review.followUps.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(review.followUps.reversed()) { entry in
+                                HStack(spacing: 4) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .scaledFont(size: 8.5)
+                                        .foregroundStyle(Theme.green)
+                                    Text(entry.question)
+                                        .scaledFont(size: 9.5)
+                                        .foregroundStyle(Theme.secondary)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.panelAlt.opacity(0.8)))
+                            }
+                        }
+                    }
+                }
                 HStack(alignment: .bottom, spacing: 8) {
-                    TextField("输入追问，例如：补充争议焦点 / 把第三部分展开 / 只保留对我方有利的证据…", text: $followUpQuestion, axis: .vertical)
+                    TextField("请输入你对报告的追问或修改要求，AI 会保留原文并追加更新…", text: $followUpQuestion, axis: .vertical)
                         .textFieldStyle(.roundedBorder)
                         .lineLimit(2...4)
                         .onSubmit { sendFollowUpFromMain() }
@@ -2900,12 +2947,27 @@ struct EvidenceReadingView: View {
                     .disabled(app.evidenceFollowUpRunning || followUpQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 if app.evidenceFollowUpRunning {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.mini)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text("正在处理：\(app.evidenceFollowUpCurrentQuestion)")
+                                .scaledFont(size: 10, weight: .medium)
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(2)
+                            Spacer()
+                            Text("\(Int((min(1, max(0, app.evidenceFollowUpProgress)) * 100).rounded()))%")
+                                .scaledMono(9)
+                                .foregroundStyle(Theme.accent)
+                        }
+                        ProgressView(value: min(1, max(0, app.evidenceFollowUpProgress)))
+                            .tint(Theme.accent)
                         Text(app.evidenceFollowUpStatus.isEmpty ? "正在根据追问更新阅卷结果…" : app.evidenceFollowUpStatus)
-                            .scaledFont(size: 10)
+                            .scaledFont(size: 9.5)
                             .foregroundStyle(Theme.secondary)
+                            .lineLimit(2)
                     }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.accent.opacity(0.06)))
                 }
                 if let error = app.evidenceFollowUpError, !error.isEmpty {
                     Text(error)
@@ -3155,11 +3217,13 @@ struct EvidenceReadingView: View {
         """
 
             do {
-                let reply = try await LLMClient().complete(
+                var reply = try await LLMClient().completeLong(
                     settings: settings,
                     system: systemPrompt,
                     user: userPrompt,
-                    temperature: 0.2
+                    temperature: 0.2,
+                    maxTokens: 8192,
+                    maxRounds: 6
                 )
                 guard reviewRunID == runID, !Task.isCancelled else { return }
                 var cleaned = DocumentTextCleaner.clean(reply)
@@ -3167,6 +3231,31 @@ struct EvidenceReadingView: View {
                     cleaned = reply
                 }
                 cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+                var check = EvidenceReviewCompleteness.assessAggregate(cleaned, caseType: effectiveCaseType.rawValue)
+                if !check.isComplete, reviewRunID == runID, !Task.isCancelled {
+                    deepStatus = "阅卷结果完整性检查：\(check.summary)，正在补全…"
+                    let repairSystem = systemPrompt + "\n特别注意：上一次输出存在不完整风险（\(check.missingSections.isEmpty ? "可能被截断" : "缺失：" + check.missingSections.joined(separator: "、"))）。请重新输出完整、无删减的阅卷分析报告，必须包含全部要求内容。"
+                    let repairUser = userPrompt + "\n\n上一次不完整输出（仅供参考，请输出补全后的完整版）：\n" + String(cleaned.prefix(30_000))
+                    if let repairedReply = try? await LLMClient().completeLong(
+                        settings: settings,
+                        system: repairSystem,
+                        user: repairUser,
+                        temperature: 0.2,
+                        maxTokens: 8192,
+                        maxRounds: 6
+                    ) {
+                        guard reviewRunID == runID, !Task.isCancelled else { return }
+                        var repaired = DocumentTextCleaner.clean(repairedReply).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if repaired.isEmpty { repaired = repairedReply.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        let repairedCheck = EvidenceReviewCompleteness.assessAggregate(repaired, caseType: effectiveCaseType.rawValue)
+                        if !repaired.isEmpty, repairedCheck.isComplete || repaired.count > cleaned.count {
+                            cleaned = repaired
+                            check = repairedCheck
+                            reply = repairedReply
+                        }
+                    }
+                }
+                _ = reply
                 generating = false
                 showProcessPopup = false
                 deepStatus = ""

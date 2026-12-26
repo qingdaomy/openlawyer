@@ -30,7 +30,7 @@ struct DocumentTrackSwitcher: View {
                             .foregroundStyle(selected ? Theme.text : Theme.secondary)
                     }
                     .padding(.horizontal, 15)
-                    .padding(.vertical, 8)
+                    .frame(height: 34)
                     .background(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .fill(selected ? Theme.panel : Color.clear)
@@ -46,6 +46,7 @@ struct DocumentTrackSwitcher: View {
             }
         }
         .padding(4)
+        .frame(height: 42)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.panelAlt))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.border, lineWidth: 1))
     }
@@ -122,15 +123,9 @@ struct LegalDocumentsSection: View {
     private var headerPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("文书模板与起草")
-                        .scaledFont(size: 12.5, weight: .medium)
-                        .foregroundStyle(Theme.text)
-                    Text("已直接内置国内公开标准文书模板，含最高人民法院 2025 年 113 份要素式示范文本，无需手动导入；支持导入律师自有模板文件、查询模板，并按 AI 智能文书 / 要素式文书两大分类选择模板起草。")
-                        .scaledFont(size: 10.5)
-                        .foregroundStyle(Theme.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text("文书模板与起草")
+                    .scaledFont(size: 12.5, weight: .medium)
+                    .foregroundStyle(Theme.text)
                 Spacer()
                 Button {
                     pickTemplateFiles()
@@ -140,16 +135,12 @@ struct LegalDocumentsSection: View {
                 }
                 .buttonStyle(GhostButtonStyle())
                 .disabled(importing)
-                .help("支持 PDF、Word、RTF、TXT、Markdown 文书模板，本地解析，不上传原文件")
+                .help("已直接内置国内公开标准文书模板，含最高人民法院 2025 年 113 份要素式示范文本，无需手动导入；支持导入律师自有模板文件（PDF、Word、RTF、TXT、Markdown，本地解析不上传原文件）、查询模板，并按 AI 智能文书 / 要素式文书两大分类选择模板起草。")
 
             }
 
             HStack(spacing: 10) {
                 DocumentTrackSwitcher(track: $track)
-                Text(track.subtitle)
-                    .scaledFont(size: 9.5)
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(2)
                 Spacer(minLength: 0)
             }
 
@@ -229,10 +220,11 @@ struct LegalDocumentsSection: View {
                                         .scaledFont(size: 9)
                                 }
                                 Text(item)
-                                    .scaledFont(size: 10.5, weight: selected ? .semibold : .medium)
+                                    .scaledFont(size: 10.5, weight: .medium)
+                                    .lineLimit(1)
                             }
                             .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
+                            .frame(height: 28)
                             .background(
                                 Capsule().fill(selected ? Theme.accent.opacity(0.16) : Theme.panelAlt.opacity(0.75))
                             )
@@ -240,18 +232,37 @@ struct LegalDocumentsSection: View {
                             .overlay(
                                 Capsule().stroke(selected ? Theme.accent.opacity(0.45) : Theme.border.opacity(0.7), lineWidth: 1)
                             )
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                     Spacer(minLength: 0)
                 }
+                .frame(height: 28)
             }
+            .frame(height: 28)
         }
         .panel(padding: 14)
     }
 
     private var gridPanel: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: track.icon)
+                    .scaledFont(size: 11, weight: .semibold)
+                    .foregroundStyle(track == .smart ? Theme.amber : Theme.purple)
+                Text(track.title)
+                    .scaledFont(size: 12, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                Text("\(filteredTemplates.count)")
+                    .scaledMono(9)
+                    .foregroundStyle(Theme.muted)
+                    .help("导入模板保存在本机；模板仅提供文书结构与体例，不替代律师核验")
+                Spacer()
+            }
+            .frame(height: 20)
+
             if filteredTemplates.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: app.documentTemplates.isEmpty ? "doc.badge.plus" : "doc.text.magnifyingglass")
@@ -274,26 +285,10 @@ struct LegalDocumentsSection: View {
                         }
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 42)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .panel(padding: 16)
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: track.icon)
-                            .scaledFont(size: 11, weight: .semibold)
-                            .foregroundStyle(track == .smart ? Theme.amber : Theme.purple)
-                        Text(track.title)
-                            .scaledFont(size: 12, weight: .semibold)
-                            .foregroundStyle(Theme.text)
-                        Text("\(filteredTemplates.count)")
-                            .scaledMono(9)
-                            .foregroundStyle(Theme.muted)
-                        Spacer()
-                        Text("导入模板保存在本机；模板仅提供文书结构与体例，不替代律师核验")
-                            .scaledFont(size: 9.5)
-                            .foregroundStyle(Theme.muted)
-                    }
+                ScrollView {
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 310), spacing: 12, alignment: .top)],
                         alignment: .leading,
@@ -307,9 +302,14 @@ struct LegalDocumentsSection: View {
                             }
                         }
                     }
+                    .padding(.vertical, 2)
                 }
+                .id("\(track.rawValue)|\(selectedCategory)|\(query)")
             }
         }
+        // 固定结果区域高度：切换一审/二审等分类时列表在内部滚动，不改变办案页面高度，避免 ScrollView 被夹紧导致整页上下错位。
+        .frame(height: 560, alignment: .topLeading)
+        .clipped()
     }
 
     // MARK: - 导入模板文件
@@ -828,10 +828,6 @@ struct DocumentDraftingSheet: View {
 
             HStack(spacing: 10) {
                 DocumentTrackSwitcher(track: $track)
-                Text(track == .smart ? "全部标准文书按办案阶段与用途分类" : "最高法 2025 要素式示范文本按纠纷领域分类")
-                    .scaledFont(size: 9.5)
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(1)
                 Spacer(minLength: 0)
             }
 
@@ -872,18 +868,23 @@ struct DocumentDraftingSheet: View {
                             category = item
                         } label: {
                             Text(item)
-                                .scaledFont(size: 10, weight: selected ? .semibold : .medium)
+                                .scaledFont(size: 10, weight: .medium)
+                                .lineLimit(1)
                                 .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
+                                .frame(height: 26)
                                 .background(Capsule().fill(selected ? Theme.accent.opacity(0.16) : Theme.panelAlt.opacity(0.75)))
                                 .foregroundStyle(selected ? Theme.accent : Theme.secondary)
                                 .overlay(Capsule().stroke(selected ? Theme.accent.opacity(0.45) : Theme.border.opacity(0.7), lineWidth: 1))
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                     Spacer(minLength: 0)
                 }
+                .frame(height: 26)
             }
+            .frame(height: 26)
 
             if importing {
                 HStack(spacing: 6) {

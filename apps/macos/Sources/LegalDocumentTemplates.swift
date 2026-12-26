@@ -1673,12 +1673,13 @@ enum LegalDocumentDrafter {
         let outcome: (reply: String?, error: Error?) = await withTaskGroup(of: (String?, Error?).self) { group in
             group.addTask {
                 do {
-                    let reply = try await client.complete(
+                    let reply = try await client.completeLong(
                         settings: settings,
                         system: system,
                         user: user,
                         temperature: 0.25,
                         maxTokens: 8192,
+                        maxRounds: 6,
                         allowReasoningFallback: false
                     )
                     return (reply, nil)

@@ -208,6 +208,8 @@ final class AppState: ObservableObject {
     @Published var evidenceFollowUpRunning = false
     @Published var evidenceFollowUpError: String?
     @Published var evidenceFollowUpStatus = ""
+    @Published var evidenceFollowUpCurrentQuestion = ""
+    @Published var evidenceFollowUpProgress: Double = 0
     private var evidenceFollowUpRunID = UUID()
     @Published var knowledgeSearchSeed: String?
     @Published var showWorkDocuments = false
@@ -281,7 +283,11 @@ final class AppState: ObservableObject {
         LegalKnowledge.ensureInstalled()
         installHubContractHandlers()
         startHub()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            BuiltInBrowserController.shared.prewarm()
+            DouyinBridgeRuntime.shared.prewarm()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
             self?.refreshPlatformSessions()
         }
         Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
@@ -289,7 +295,7 @@ final class AppState: ObservableObject {
                 self?.refreshPlatformSessions()
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
             self?.collectSocialMetrics(interactive: false)
         }
         Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
@@ -417,12 +423,10 @@ final class AppState: ObservableObject {
         socialCollectInFlight = true
         if interactive {
             socialCollecting = true
-            socialMetricsStatus = "正在准备浏览器会话并采集数据（首次会自动安装依赖）…"
+            socialMetricsStatus = "正在通过内置浏览器会话采集平台数据…"
         }
         Task {
-            let result = await Task.detached(priority: .utility) {
-                SocialMetricsCollector.collect(interactive: interactive)
-            }.value
+            let result = await SocialMetricsCollector.collect(interactive: interactive)
             await MainActor.run {
                 self.socialCollectInFlight = false
                 if interactive {
@@ -465,6 +469,7 @@ final class AppState: ObservableObject {
 
     func refreshPlatformSessions(interactive: Bool = false) {
         guard !platformChecking else { return }
+        if !interactive, BuiltInBrowserController.shared.hasVisibleLoginWindow { return }
         platformChecking = true
         Task {
             let result = await PlatformSessionChecker.checkAll(interactive: interactive)
@@ -2355,43 +2360,11 @@ final class AppState: ObservableObject {
     }
 
     nonisolated private static func runWenshuScript(_ request: CaseSearchRequest) async -> CaseSearchResponse {
-        let script = Toolbox.path("publisher/wenshu-case.mjs")
-            ?? FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Desktop/OpenLawyer/tools/publisher/wenshu-case.mjs").path
-        guard FileManager.default.fileExists(atPath: script) else {
-            return CaseSearchResponse(ok: false, message: "裁判文书网检索脚本未安装")
-        }
-        guard let data = try? JSONEncoder().encode(request),
-              let json = String(data: data, encoding: .utf8) else {
-            return CaseSearchResponse(ok: false, message: "检索条件格式错误")
-        }
-        let result = await Task.detached(priority: .userInitiated) {
-            runNodeCapture(script: script, arguments: ["--params", json])
-        }.value
-        return parseCaseSearchOutput(result)
+        await BuiltInWenshu.search(request)
     }
 
     nonisolated private static func fetchWenshuArticle(url: String) async -> CaseArticleResponse {
-        let script = Toolbox.path("publisher/wenshu-case.mjs")
-            ?? FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Desktop/OpenLawyer/tools/publisher/wenshu-case.mjs").path
-        guard FileManager.default.fileExists(atPath: script) else {
-            return CaseArticleResponse(ok: false, message: "裁判文书网检索脚本未安装")
-        }
-        let result = await Task.detached(priority: .userInitiated) {
-            runNodeCapture(script: script, arguments: ["--browser", Self.wenshuBrowserKey(), "--article", url])
-        }.value
-        let lines = result.stdout.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        for line in lines.reversed() where line.hasPrefix("{") {
-            if let data = line.data(using: .utf8),
-               let decoded = try? JSONDecoder().decode(CaseArticleResponse.self, from: data) {
-                return decoded
-            }
-        }
-        let detail = result.stderr.isEmpty ? result.stdout : result.stderr
-        return CaseArticleResponse(ok: false, message: detail.isEmpty ? "原文加载失败" : String(detail.prefix(200)))
+        await BuiltInWenshu.fetchArticle(url: url)
     }
 
     nonisolated private static func parseCaseSearchOutput(
@@ -4469,32 +4442,8 @@ final class AppState: ObservableObject {
     }
 
     func openWenshuLogin() {
-        let script = Toolbox.path("publisher/wenshu-case.mjs")
-            ?? FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Desktop/OpenLawyer/tools/publisher/wenshu-case.mjs").path
-        guard FileManager.default.fileExists(atPath: script) else {
-            showToast("裁判文书网检索脚本未安装")
-            return
-        }
-        let browser = wenshuBrowser
-        Task {
-            let result = await Task.detached(priority: .userInitiated) {
-                Self.runNodeCapture(script: script, arguments: ["--browser", browser, "--open"])
-            }.value
-            await MainActor.run {
-                let line = result.stdout.components(separatedBy: .newlines)
-                    .last { $0.trimmingCharacters(in: .whitespaces).hasPrefix("{") }
-                let payload = line.flatMap { $0.data(using: .utf8) }
-                    .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-                if result.status == 0, result.stdout.contains("\"ok\":true") {
-                    self.showToast("已打开中国裁判文书网，请完成登录后回到对话检索")
-                } else if let message = payload?["message"] as? String, !message.isEmpty {
-                    self.showToast(message)
-                } else {
-                    self.showToast("打开裁判文书网失败：\(result.stderr.prefix(80))")
-                }
-            }
-        }
+        BuiltInWenshu.openLogin()
+        showToast("已打开内置浏览器，请完成中国裁判文书网登录；后续检索会自动复用登录态")
     }
 
     private func deliverableScript(_ name: String) -> String? {
@@ -4634,10 +4583,12 @@ final class AppState: ObservableObject {
         if record == nil {
             evidenceFollowUpError = nil
             evidenceFollowUpStatus = ""
+            evidenceFollowUpCurrentQuestion = ""
+            evidenceFollowUpProgress = 0
         }
     }
 
-    /// 对已生成的阅卷分析结果继续追问，并返回/保存更新后的完整报告。
+    /// 对已生成的阅卷分析结果继续追问：在保留原报告的基础上追加/最小修改，并保存为新版本。
     func followUpEvidenceReview(question: String) {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !evidenceFollowUpRunning, let current = evidenceReview else { return }
@@ -4648,36 +4599,118 @@ final class AppState: ObservableObject {
         }
         evidenceFollowUpRunning = true
         evidenceFollowUpError = nil
-        evidenceFollowUpStatus = "正在根据追问更新阅卷结果…"
+        evidenceFollowUpCurrentQuestion = trimmed
+        evidenceFollowUpProgress = 0.06
+        evidenceFollowUpStatus = "正在提交追问并读取原报告…"
         let runID = UUID()
         evidenceFollowUpRunID = runID
+        let baseText = current.result
         let skillContext = (current.skillRefs ?? [])
             .compactMap { skillPromptContext(kind: $0.kind, id: $0.refId) }
             .joined(separator: "\n\n")
-        let system = EvidenceReviewFollowUp.systemPrompt(record: current, skillContext: skillContext)
-        let user = EvidenceReviewFollowUp.userPrompt(record: current, question: trimmed)
+        let isAdditive = EvidenceReviewFollowUp.isAdditiveRequest(trimmed) && !EvidenceReviewCompleteness.allowsDestructiveRewrite(question: trimmed)
+        let system = isAdditive
+            ? EvidenceReviewFollowUp.additiveSystemPrompt(record: current, skillContext: skillContext)
+            : EvidenceReviewFollowUp.systemPrompt(record: current, skillContext: skillContext)
+        let user = isAdditive
+            ? EvidenceReviewFollowUp.additiveUserPrompt(record: current, question: trimmed)
+            : EvidenceReviewFollowUp.userPrompt(record: current, question: trimmed)
         Task { @MainActor in
+            let ticker = Task { @MainActor in
+                var tick = 0
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 800_000_000)
+                    guard !Task.isCancelled else { return }
+                    guard evidenceFollowUpRunning, evidenceFollowUpRunID == runID else { return }
+                    tick += 1
+                    let next = min(0.86, max(evidenceFollowUpProgress + 0.045, 0.12))
+                    evidenceFollowUpProgress = next
+                    if next < 0.32 {
+                        evidenceFollowUpStatus = "正在发送追问并读取原报告…"
+                    } else if next < 0.70 {
+                        evidenceFollowUpStatus = "AI 正在保留原报告并追加本次追问内容…（\(Int(next * 100))%）"
+                    } else {
+                        evidenceFollowUpStatus = "正在整理新增内容并生成新版本…（\(Int(next * 100))%）"
+                    }
+                }
+            }
             let outcome = await Self.performEvidenceFollowUp(
                 settings: snapshot,
                 system: system,
                 user: user,
-                timeout: 120
+                timeout: 240
             )
+            ticker.cancel()
             guard evidenceFollowUpRunID == runID else { return }
-            evidenceFollowUpRunning = false
             switch outcome {
             case .success(let raw):
-                let cleaned = DocumentTextCleaner.clean(raw).trimmingCharacters(in: .whitespacesAndNewlines)
-                let finalText = cleaned.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
+                var cleaned = DocumentTextCleaner.clean(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+                var finalText = cleaned.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
+                if isAdditive, !finalText.isEmpty {
+                    // 纯追加模式：程序化把 AI 新增章节追加到原报告全文后，确保原报告一字不丢。
+                    var addition = finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if addition.hasPrefix("```") {
+                        addition = addition
+                            .replacingOccurrences(of: #"^```(?:markdown|md)?\s*"#, with: "", options: .regularExpression)
+                            .replacingOccurrences(of: #"\s*```$"#, with: "", options: .regularExpression)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    let base = baseText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    finalText = base + "\n\n" + addition
+                }
                 guard !finalText.isEmpty else {
+                    evidenceFollowUpRunning = false
+                    evidenceFollowUpProgress = 0
                     evidenceFollowUpStatus = ""
                     evidenceFollowUpError = "追问更新失败：模型返回为空，请重试。"
                     return
                 }
+                let allowDestructive = EvidenceReviewCompleteness.allowsDestructiveRewrite(question: trimmed)
+                var check = EvidenceReviewCompleteness.preservation(of: baseText, in: finalText)
+                if !check.isPreserved, !allowDestructive, !isAdditive {
+                    evidenceFollowUpStatus = "检测到原报告内容可能被改写，正在重新生成：保留原文并追加本次追问内容…"
+                    evidenceFollowUpProgress = max(evidenceFollowUpProgress, 0.88)
+                    let retrySystem = system + "\n\n" + EvidenceReviewFollowUp.incrementalReminder
+                    let retryUser = user + """
+
+                    上一次输出（丢失了原报告部分内容，不能直接采用）：
+                    \(String(finalText.prefix(20_000)))
+
+                    请重新输出：原报告全文原样保留 + 律师本次追问新增/修改内容。输出前自检原报告每个章节是否仍然存在。
+                    """ + "\n\n" + EvidenceReviewFollowUp.incrementalReminder
+                    if case .success(let raw2) = await Self.performEvidenceFollowUp(
+                        settings: snapshot,
+                        system: retrySystem,
+                        user: retryUser,
+                        timeout: 240
+                    ) {
+                        guard evidenceFollowUpRunID == runID else { return }
+                        let cleaned2 = DocumentTextCleaner.clean(raw2).trimmingCharacters(in: .whitespacesAndNewlines)
+                        let candidate2 = cleaned2.isEmpty ? raw2.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned2
+                        if !candidate2.isEmpty {
+                            let check2 = EvidenceReviewCompleteness.preservation(of: baseText, in: candidate2)
+                            if check2.isPreserved || (!check.isPreserved && check2.lineRatio + check2.headingRatio > check.lineRatio + check.headingRatio) {
+                                finalText = candidate2
+                                check = check2
+                                cleaned = candidate2
+                            }
+                        }
+                    }
+                }
+                // 若两次仍未保留原报告，则采用确定性的“原文 + 新增内容”合并，绝不覆盖丢失原报告。
+                if !check.isPreserved, !allowDestructive, !isAdditive, (check.headingRatio < 0.5 || check.lineRatio < 0.5) {
+                    let combined = baseText.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n" + finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    finalText = combined
+                    check = EvidenceReviewCompleteness.preservation(of: baseText, in: finalText)
+                }
                 guard var latest = evidenceReview, latest.id == current.id else {
+                    evidenceFollowUpRunning = false
+                    evidenceFollowUpProgress = 0
                     evidenceFollowUpStatus = ""
                     return
                 }
+                evidenceFollowUpProgress = 0.96
+                evidenceFollowUpStatus = "正在保存新版本并同步到工作文档…"
                 let previousText = latest.latestVersion?.text ?? latest.result
                 let attributed = EvidenceDocumentRenderer.markdownAttributed(finalText)
                 let plain = attributed.string.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4720,9 +4753,16 @@ final class AppState: ObservableObject {
                 )
                 evidenceReview = latest
                 EvidenceReviewStore.save(latest)
-                evidenceFollowUpStatus = synced == nil ? "已按追问更新阅卷结果" : "已按追问更新阅卷结果并同步到工作文档"
+                evidenceFollowUpRunning = false
+                evidenceFollowUpProgress = 1.0
+                evidenceFollowUpCurrentQuestion = ""
+                evidenceFollowUpStatus = synced == nil
+                    ? "已按追问追加更新并保存新版本（原报告内容已保留）"
+                    : "已按追问追加更新、保存新版本并同步到工作文档"
                 evidenceFollowUpError = nil
             case .failure(let error):
+                evidenceFollowUpRunning = false
+                evidenceFollowUpProgress = 0
                 evidenceFollowUpStatus = ""
                 evidenceFollowUpError = "追问更新失败：\(error.localizedDescription)"
             }
@@ -4740,12 +4780,13 @@ final class AppState: ObservableObject {
         let outcome: (reply: String?, error: Error?) = await withTaskGroup(of: (String?, Error?).self) { group in
             group.addTask {
                 do {
-                    let reply = try await client.complete(
+                    let reply = try await client.completeLong(
                         settings: settings,
                         system: system,
                         user: user,
                         temperature: 0.25,
                         maxTokens: 8192,
+                        maxRounds: 8,
                         allowReasoningFallback: false
                     )
                     return (reply, nil)

@@ -155,7 +155,7 @@ struct DouyinBindSheet: View {
                             .scaledFont(size: 11)
                             .foregroundStyle(Theme.green)
                     } else {
-                        Text("浏览器会话登录后即可用于发布、评论管理与平台数据采集")
+                        Text("内置浏览器登录后即可用于发布、评论管理与平台数据采集")
                             .scaledFont(size: 11)
                             .foregroundStyle(Theme.secondary)
                     }
@@ -194,7 +194,7 @@ struct DouyinBindSheet: View {
                         .scaledFont(size: 11)
                         .foregroundStyle(Theme.secondary)
                         .lineSpacing(3)
-                    Text("发布视频与平台数据采集都使用同一浏览器会话，不需要额外安装本地 CLI 或扫码登录。登录态保存在本机独立配置目录，关闭窗口后下次自动恢复。")
+                    Text("发布视频与平台数据采集都使用同一浏览器会话，不需要额外安装本地 CLI 或扫码登录。登录态保存在本机内置浏览器会话，关闭窗口后下次自动恢复。")
                         .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                         .lineSpacing(3)
@@ -324,7 +324,7 @@ struct DouyinBindSheet: View {
             return "等待扫码确认… \(elapsed)s / 240s\n请在抖音 App 中点击「确认登录」。"
         }
         if status.isEmpty {
-            return "点上方「打开创作者中心」使用专用浏览器会话登录，或直接用抖音 App 扫描二维码。"
+            return "点上方「打开创作者中心」使用内置浏览器会话登录，或直接用抖音 App 扫描二维码。"
         }
         return status
     }
@@ -332,12 +332,12 @@ struct DouyinBindSheet: View {
     private func openCreator() {
         guard !opening else { return }
         opening = true
-        bridgeStatus = "正在打开专用浏览器会话…"
+        bridgeStatus = "正在打开内置浏览器会话…"
         Task {
             let result = await PlatformAdapter.open(.douyin)
             await MainActor.run {
                 opening = false
-                bridgeStatus = result.ok ? "已打开浏览器窗口，请完成抖音登录后点「检测登录」" : result.message
+                bridgeStatus = result.ok ? "已在内置浏览器中打开，请完成抖音登录后点「检测登录」" : result.message
             }
         }
     }
@@ -367,16 +367,14 @@ struct DouyinBindSheet: View {
                 return
             }
             switch session.reason {
-            case "browser_unavailable", "browser_not_running":
-                bridgeStatus = "浏览器会话未启动，请先点「打开创作者中心」"
-            case "browser_not_installed":
-                bridgeStatus = "未检测到可用浏览器，请先安装 Edge 或 Chrome"
-            case "environment_not_ready":
-                bridgeStatus = "采集环境准备失败，请稍后重试"
+            case "browser_unavailable":
+                bridgeStatus = "内置浏览器加载失败，请稍后重试"
+            case "creator_ui_not_ready":
+                bridgeStatus = "抖音后台尚未加载完成，请在内置浏览器中刷新页面后重试"
             case "login_required":
-                bridgeStatus = "未检测到登录，请在打开的浏览器窗口完成抖音登录后重试"
+                bridgeStatus = "未检测到登录，请在内置浏览器中完成抖音登录后重试"
             default:
-                bridgeStatus = "未检测到登录，请在浏览器窗口完成抖音登录后重试"
+                bridgeStatus = "未检测到登录，请在内置浏览器中完成抖音登录后重试"
             }
         }
     }

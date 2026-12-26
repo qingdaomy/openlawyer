@@ -133,53 +133,26 @@ enum PlatformAdapter {
     }
 
     static func open(_ target: PlatformTarget) async -> (ok: Bool, message: String) {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let result = Toolbox.runPublisherScript(
-                    "open-platform.mjs",
-                    arguments: ["--platform", target.rawValue, "--browser", PlatformBrowserSettings.browserKey],
-                    timeout: 120
-                )
-                let line = result.output.components(separatedBy: .newlines)
-                    .last { $0.trimmingCharacters(in: .whitespaces).hasPrefix("{") }
-                let json = line.flatMap { $0.data(using: .utf8) }
-                    .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-                let ok = result.status == 0 && (json?["ok"] as? Bool ?? false)
-                let message = (json?["message"] as? String)
-                    ?? (ok ? "已打开浏览器会话" : result.output.trimmingCharacters(in: .whitespacesAndNewlines))
-                continuation.resume(returning: (ok, message.isEmpty ? "打开浏览器会话失败" : message))
-            }
+        await MainActor.run {
+            BuiltInSocial.openLogin(target)
         }
     }
 
     static func check(_ target: PlatformTarget, interactive: Bool = true) async -> String {
-        guard let key = target.adapterKey else { return "抖音请使用官方授权或浏览器接管登录" }
-        let result = await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: run(arguments: ["--platform", key, "--check"], noLaunch: !interactive, timeout: 150))
-            }
+        let session = await BuiltInSocial.checkLogin(target, interactive: interactive)
+        if session.loggedIn {
+            return "已登录：\(target.name) 内置浏览器会话可用"
         }
-        if let json = lastJSON(result.output) {
-            if let loggedIn = json["loggedIn"] as? Bool {
-                if loggedIn { return "已登录：\(target.name) 浏览器会话可用" }
-                switch json["reason"] as? String ?? "" {
-                case "login_required": return "未登录：请在打开的 \(target.name) 浏览器窗口完成登录后重试"
-                case "creator_ui_not_ready": return "\(target.name)后台尚未加载完成，请在该浏览器窗口刷新页面后重试"
-                case "browser_unavailable", "browser_not_running":
-                    return "浏览器会话未启动，请先点「打开创作者中心」完成登录"
-                case "browser_not_installed":
-                    return json["message"] as? String ?? "未检测到可用浏览器，请先安装 Edge 或 Chrome"
-                default:
-                    return (json["message"] as? String) ?? "未检测到登录，请在浏览器窗口完成登录后重试"
-                }
-            }
-            if let message = json["message"] as? String, !message.isEmpty { return message }
+        switch session.reason {
+        case "login_required":
+            return "未登录：请点「打开创作者中心」在内置浏览器中完成\(target.name)登录后重试"
+        case "creator_ui_not_ready":
+            return "\(target.name)后台尚未加载完成，请在内置浏览器中刷新页面后重试"
+        case "browser_unavailable":
+            return "内置浏览器加载失败，请稍后重试"
+        default:
+            return "未检测到登录，请在内置浏览器中完成\(target.name)登录后重试"
         }
-        let text = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
-        if result.code != 0 || text.isEmpty {
-            return text.isEmpty ? "检测浏览器会话失败" : String(text.prefix(220))
-        }
-        return "未检测到登录，请在浏览器窗口完成登录后重试"
     }
 
     static func publishOnly(_ target: PlatformTarget) async -> (ok: Bool, message: String) {
@@ -237,7 +210,7 @@ struct PlatformBindSheet: View {
                     Text("绑定\(target.name)")
                         .scaledFont(size: 16, weight: .semibold)
                         .foregroundStyle(Theme.text)
-                    Text("与抖音一致：独立浏览器会话 + 人工确认发布")
+                    Text("OpenLawyer 内置浏览器会话 + 人工确认发布")
                         .scaledFont(size: 10)
                         .foregroundStyle(Theme.muted)
                 }
@@ -250,13 +223,13 @@ struct PlatformBindSheet: View {
                 HStack(spacing: 8) {
                     Button(opening ? "正在打开…" : "打开创作者中心") {
                         opening = true
-                        status = "正在打开专用浏览器会话…"
+                        status = "正在打开内置浏览器…"
                         Task {
                             let result = await PlatformAdapter.open(target)
                             await MainActor.run {
                                 opening = false
                                 status = result.ok
-                                    ? "已打开浏览器窗口，请完成\(target.name)登录后点「检测浏览器」"
+                                    ? "已在内置浏览器中打开，请完成\(target.name)登录后点「检测浏览器」"
                                     : result.message
                             }
                         }
@@ -329,7 +302,7 @@ struct PlatformBindSheet: View {
                 }
             }
 
-            Text("平台登录与验证在浏览器完成，OpenLawyer 不保存账号密码。")
+            Text("平台登录与验证在 OpenLawyer 内置浏览器完成，后续自动复用登录态；OpenLawyer 不保存账号密码。")
                 .scaledFont(size: 9.5)
                 .foregroundStyle(Theme.muted)
         }

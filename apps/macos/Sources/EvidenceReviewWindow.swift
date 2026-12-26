@@ -147,6 +147,14 @@ enum EvidenceReviewDocumentStore {
 }
 
 enum EvidenceReviewFollowUp {
+    static let incrementalReminder = """
+    【增量追加原则（最高优先级）】
+    1. 本次是对现有《阅卷分析报告》的增量补充，不是重写全文。必须逐字保留原报告已有的全部标题、段落、编号、表格、句子与结论，并保持原有顺序；不得压缩、概括、合并、删减或改写未被要求修改的原有内容。
+    2. 只允许两类改动：① 在合适位置新增律师本次要求的章节/表格/清单（可追加在报告末尾或对应章节之后）；② 对律师明确指定的局部内容做最小修改。其他内容原样保留。
+    3. 如果律师要求“添加/补充/整理”时间轴、时间线、清单、表格等：必须真正新增对应结构化章节（如 `## 时间轴` + Markdown 表格：时间｜事件｜证据/依据｜备注/待核实），同时原报告全部内容必须完整保留，不得以新内容替换旧报告。
+    4. 输出前必须自检：原报告的每一个一级/二级标题、表格和关键段落是否仍然全部存在？如有缺失立即补回。只有律师明确说“删除/只保留/重写全文”时才允许删除或重写。
+    """
+
     static func systemPrompt(record: EvidenceReviewRecord, skillContext: String = "") -> String {
         let skills = skillContext.trimmingCharacters(in: .whitespacesAndNewlines)
         return """
@@ -154,13 +162,59 @@ enum EvidenceReviewFollowUp {
         \(record.caseType.scopeRule)
         \(skills.isEmpty ? "" : "律师为本次阅卷选择的技能/专家规范如下，后续更新必须继续遵守：\n" + skills + "\n")
         你必须严格基于律师提供的证据材料、案情说明和现有阅卷报告进行更新，不得编造证据、人物、时间、金额、法条、案号、案例或裁判结论；无法确认处标注【待核实：需核对原件】。
-        输出要求：只输出更新后的完整阅卷分析报告（简体中文 Markdown），保留原有的正确结构并把律师本次追问的修改合并进去；不要只输出差异片段，不要寒暄，不要解释过程。
+        输出要求：只输出“原有报告全文（原样保留）+ 本次追问新增/修改内容”合并后的完整阅卷分析报告（简体中文 Markdown）；不要只输出差异片段，不要寒暄，不要解释过程。
+
+        \(incrementalReminder)
 
         结构指令解析（必须严格执行）：
-        1. 当律师要求“添加 / 增加 / 补充 / 整理 / 生成 / 列一条 / 做一份”时间轴、时间线、时间表、大事记、表格、清单、目录、对比表、争议焦点、证据清单、待核实清单等结构化内容时，必须在完整报告中真正新增或完善对应的结构化章节与组件（Markdown 标题 + 表格或分条列表），并保留原有正确内容；不得只把原文改写成按时间顺序叙述的段落，不得仅从时间角度描述，也不得声称已添加却未输出对应结构化内容。
-        2. 例如律师说“添加时间轴”“增加时间线”“整理一条时间线索”“把时间节点列出来”：必须输出 `## 时间轴`（或 `## 时间线索`）章节，使用 Markdown 表格（列：时间｜事件｜证据/依据｜备注/待核实），按时间先后逐项列出材料中可确认的时间节点；时间不确定的写【时间待核实】。不得用“2012年……之后……”这类散文式顺序描述替代时间轴表格。
-        3. 律师只要求调整某一部分时，其余部分保持原有结构与内容，不得擅自删除已有章节；只有明确要求“只保留/删除/重写全文”时才删除或整体重写。
-        4. 追问中出现“给一个时间……”“整理清楚一点”等口语表达时，要结合上下文识别其真实结构需求（如时间轴、时间线、清单、表格），并落到对应的结构化章节与可读格式中。
+        1. 当律师要求“添加 / 增加 / 补充 / 整理 / 生成 / 列一条 / 做一份”时间轴、时间线、时间表、大事记、表格、清单、目录、对比表、争议焦点、证据清单、待核实清单等结构化内容时，必须在完整报告中真正新增或完善对应的结构化章节与组件（Markdown 标题 + 表格或分条列表），并保留原有全部内容；不得只把原文改写成按时间顺序叙述的段落，也不得声称已添加却未输出对应结构化内容。
+        2. 当律师要求时间轴/时间线/时间线索时：必须新增 `## 时间轴`（或 `## 时间线索`）章节，使用 Markdown 表格（列：时间｜事件｜证据/依据｜备注/待核实），按时间先后逐项列出材料中可确认的时间节点；时间不确定的写【时间待核实】。不得用散文式顺序描述替代时间轴表格，更不得删除原报告其他章节。
+        3. 追问中出现“给一个时间……”“整理清楚一点”等口语表达时，要结合上下文识别其真实结构需求（如时间轴、时间线、清单、表格），并落到对应的结构化章节与可读格式中。
+        """
+    }
+
+    /// 判断是否为追加型请求（仅新增章节/表格/清单，不要求修改或删除原文）。
+    static func isAdditiveRequest(_ question: String) -> Bool {
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        let additiveWords = ["添加", "增加", "追加", "补充", "新增", "加一个", "加个", "加上", "再列", "列一个", "列一条", "整理出", "列出", "给出", "附上"]
+        let modifyWords = ["修改", "改写", "重写", "调整", "删除", "删掉", "只保留", "只留下", "精简", "压缩", "展开", "缩短", "改一下", "重新整理全文"]
+        guard additiveWords.contains(where: { q.contains($0) }) else { return false }
+        guard !modifyWords.contains(where: { q.contains($0) }) else { return false }
+        return true
+    }
+
+    static func additiveSystemPrompt(record: EvidenceReviewRecord, skillContext: String = "") -> String {
+        let skills = skillContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        return """
+        你是一名严谨的中国执业律师证据阅卷助手。律师希望在现有《阅卷分析报告》中追加新的章节/表格/清单。
+        \(record.caseType.scopeRule)
+        \(skills.isEmpty ? "" : "律师为本次阅卷选择的技能/专家规范如下，请继续遵守：\n" + skills + "\n")
+        本次为【纯追加模式】：
+        1. 只输出律师本次要求新增的章节内容（简体中文 Markdown，从新章节标题开始），不要输出原报告全文，不要重复、改写或删减原报告的任何内容；系统会自动把你的输出追加到原报告全文之后。
+        2. 不得编造证据、人物、时间、金额、法条、案号、案例或裁判结论；无法确认处标注【待核实：需核对原件】。
+        3. 如果要求添加时间轴/时间线：只输出 `## 时间轴`（或 `## 时间线索`）及 Markdown 表格（时间｜事件｜证据/依据｜备注/待核实），不要解释过程，不要寒暄。
+        """
+    }
+
+    static func additiveUserPrompt(record: EvidenceReviewRecord, question: String) -> String {
+        let skills = (record.skillRefs ?? []).map(\.name).joined(separator: "、")
+        return """
+        案件类型：\(record.caseTypeTitle)
+        已选材料：\(record.materialTitles.joined(separator: " · "))\(skills.isEmpty ? "" : "\n已选技能/专家：\(skills)")
+
+        律师案情说明：
+        \(record.facts.isEmpty ? "（未填写额外说明）" : String(record.facts.prefix(4000)))
+
+        现有阅卷分析报告（仅供理解结构与事实，不要重复输出）：
+        \(String(record.result.prefix(30_000)))
+
+        证据材料摘录：
+        \(String(record.evidenceContext.prefix(80_000)))
+
+        律师本次追问 / 追加要求：
+        \(question)
+
+        请只输出需要追加的新章节/表格内容（Markdown），不要输出原报告，不要解释。
         """
     }
 
@@ -183,7 +237,7 @@ enum EvidenceReviewFollowUp {
         \(question)
 
         请按本次追问更新完整阅卷分析报告，并严格保持\(record.caseTypeTitle)的案件类型边界。
-        如本次追问要求添加时间轴/时间线/清单/表格/对比表等结构化内容，必须在完整报告中新增或完善对应章节，并以 Markdown 表格或分条列表实际输出，不得仅用按时间顺序的叙述代替。
+        请记住：原报告全文必须原样保留，只追加或最小修改本次追问要求的内容；如要求时间轴/时间线/清单/表格等结构化内容，必须实际新增对应章节和 Markdown 表格/列表，不得删除原有章节。
         """
     }
 }
@@ -228,6 +282,19 @@ final class EvidenceReviewWindowPresenter: NSObject, NSWindowDelegate {
         window.close()
     }
 
+    /// 关闭阅卷汇总窗口并返回 OpenLawyer 主界面。
+    func returnToMain(app: AppState) {
+        let panel = windows[key]
+        let mainCandidates = NSApp.windows.filter { window in
+            window !== panel && !(window is NSPanel) && window.canBecomeMain
+        }
+        app.section = .dashboard
+        close()
+        NSApp.activate(ignoringOtherApps: true)
+        let target = mainCandidates.first(where: { $0.isVisible }) ?? mainCandidates.first
+        target?.makeKeyAndOrderFront(nil)
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         windows = windows.filter { $0.value !== window }
@@ -251,6 +318,9 @@ struct EvidenceReviewWindowView: View {
     @State private var activeSectionID: String?
     @State private var statusMessage = ""
     @State private var showDocumentDrafting = false
+    @State private var showRevisionView = false
+    @State private var revisionRTF: String?
+    @State private var revisionToken = UUID().uuidString
     @State private var editorBridge = EvidenceEditorBridge()
 
     var body: some View {
@@ -306,6 +376,18 @@ struct EvidenceReviewWindowView: View {
 
     private func header(_ record: EvidenceReviewRecord) -> some View {
         HStack(alignment: .center, spacing: 12) {
+            Button {
+                EvidenceReviewWindowPresenter.shared.returnToMain(app: app)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left")
+                        .scaledFont(size: 10, weight: .semibold)
+                    Text("返回主界面")
+                        .scaledFont(size: 11.5, weight: .medium)
+                }
+            }
+            .buttonStyle(GhostButtonStyle())
+            .help("关闭阅卷汇总窗口，返回 OpenLawyer 主界面")
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(Theme.accent.opacity(0.14))
@@ -394,13 +476,19 @@ struct EvidenceReviewWindowView: View {
                 .padding(.vertical, 4)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panelAlt))
 
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(EvidenceColor.changedText)
-                        .frame(width: 7, height: 7)
-                    Text("红色文字 = 本次修改内容")
-                        .scaledFont(size: 10)
-                        .foregroundStyle(Theme.secondary)
+                HStack(spacing: 8) {
+                    legendItem("新增", color: EvidenceColor.addedText)
+                    legendItem("修改", color: EvidenceColor.changedText)
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(EvidenceColor.deletedText)
+                            .frame(width: 7, height: 7)
+                        Text("删除")
+                            .scaledFont(size: 10)
+                            .strikethrough(true, color: EvidenceColor.deletedText)
+                            .foregroundStyle(EvidenceColor.deletedText)
+                    }
+                    .help("删除的内容在「修订对比」视图中以灰色删除线显示")
                 }
 
                 if !statusMessage.isEmpty {
@@ -410,6 +498,14 @@ struct EvidenceReviewWindowView: View {
                         .lineLimit(1)
                 }
                 Spacer()
+                Button {
+                    toggleRevisionView()
+                } label: {
+                    Label(showRevisionView ? "返回编辑" : "修订对比", systemImage: showRevisionView ? "square.and.pencil" : "rectangle.2.swap")
+                        .scaledFont(size: 11, weight: .medium)
+                }
+                .buttonStyle(GhostButtonStyle())
+                .help("修订对比：灰色删除线=删除内容，绿色=新增内容，红色=修改内容")
                 Button {
                     showVersionHistory.toggle()
                 } label: {
@@ -429,21 +525,55 @@ struct EvidenceReviewWindowView: View {
 
             Divider().overlay(Theme.border)
 
-            EvidenceDocumentEditor(
-                text: $draftText,
-                baselineText: baselineText,
-                sourceText: editorSourceText,
-                sourceRTF: editorSourceRTF,
-                isMarkdownSource: editorSourceIsMarkdown,
-                reloadToken: reloadToken,
-                bridge: editorBridge,
-                onEdit: {
-                    editRevision += 1
-                    statusMessage = ""
-                }
-            )
+            if showRevisionView {
+                EvidenceReadOnlyDocumentView(
+                    rtfBase64: revisionRTF,
+                    fallbackText: draftText,
+                    reloadToken: revisionToken
+                )
+            } else {
+                EvidenceDocumentEditor(
+                    text: $draftText,
+                    baselineText: baselineText,
+                    sourceText: editorSourceText,
+                    sourceRTF: editorSourceRTF,
+                    isMarkdownSource: editorSourceIsMarkdown,
+                    reloadToken: reloadToken,
+                    bridge: editorBridge,
+                    onEdit: {
+                        editRevision += 1
+                        statusMessage = ""
+                    }
+                )
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func legendItem(_ text: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(text)
+                .scaledFont(size: 10)
+                .foregroundStyle(Theme.secondary)
+        }
+    }
+
+    private func toggleRevisionView() {
+        if showRevisionView {
+            showRevisionView = false
+            return
+        }
+        let cleanRTF = editorBridge.cleanRTF()
+        if let cleanRTF {
+            editorSourceText = draftText
+            editorSourceRTF = cleanRTF
+            editorSourceIsMarkdown = false
+        }
+        revisionRTF = editorBridge.redlineRTF(old: baselineText, new: draftText)
+            ?? EvidenceDocumentRenderer.cleanRTF(from: EvidenceDocumentRenderer.plainAttributed(draftText))
+        revisionToken = UUID().uuidString
+        showRevisionView = true
     }
 
     private func toolbarButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -719,16 +849,95 @@ struct EvidenceReviewWindowView: View {
                     .foregroundStyle(Theme.text)
                 Spacer()
                 if app.evidenceFollowUpRunning {
-                    ProgressView().controlSize(.mini)
+                    HStack(spacing: 4) {
+                        ProgressView().controlSize(.mini)
+                        Text("\(Int((min(1, max(0, app.evidenceFollowUpProgress)) * 100).rounded()))%")
+                            .scaledMono(9)
+                            .foregroundStyle(Theme.accent)
+                    }
+                } else if !record.followUps.isEmpty {
+                    Text("\(record.followUps.count) 条追问记录")
+                        .scaledMono(8.5)
+                        .foregroundStyle(Theme.muted)
                 }
             }
-            if let last = record.followUps.last {
-                Text("已完成 \(record.followUps.count) 次追问 · 最近：\(String(last.question.prefix(36)))")
-                    .scaledFont(size: 9.5)
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(2)
+
+            if app.evidenceFollowUpRunning || !app.evidenceFollowUpCurrentQuestion.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: app.evidenceFollowUpRunning ? "hourglass.circle.fill" : "exclamationmark.circle.fill")
+                            .scaledFont(size: 11, weight: .semibold)
+                            .foregroundStyle(app.evidenceFollowUpRunning ? Theme.accent : Theme.amber)
+                            .padding(.top, 1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(app.evidenceFollowUpRunning ? "正在处理你的追问" : "追问未完成")
+                                .scaledFont(size: 9.5, weight: .semibold)
+                                .foregroundStyle(app.evidenceFollowUpRunning ? Theme.accent : Theme.amber)
+                            Text(app.evidenceFollowUpCurrentQuestion)
+                                .scaledFont(size: 10.5, weight: .medium)
+                                .foregroundStyle(Theme.text)
+                                .lineSpacing(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    if app.evidenceFollowUpRunning {
+                        ProgressView(value: min(1, max(0, app.evidenceFollowUpProgress)))
+                            .tint(Theme.accent)
+                        Text(app.evidenceFollowUpStatus.isEmpty ? "正在根据追问更新阅卷结果…" : app.evidenceFollowUpStatus)
+                            .scaledFont(size: 9.5)
+                            .foregroundStyle(Theme.secondary)
+                            .lineLimit(2)
+                    }
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.accent.opacity(0.06)))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.accent.opacity(0.2), lineWidth: 1))
             }
-            TextField("输入追问，例如：添加时间轴 / 补充争议焦点 / 把第三部分展开 / 只保留对我方有利的证据…", text: $question, axis: .vertical)
+
+            if !record.followUps.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("已完成的追问")
+                            .scaledFont(size: 9.5, weight: .semibold)
+                            .foregroundStyle(Theme.secondary)
+                        Spacer()
+                        Text("按时间倒序 · 问题全文保留")
+                            .scaledMono(8)
+                            .foregroundStyle(Theme.muted)
+                    }
+                    ScrollView {
+                        VStack(spacing: 4) {
+                            ForEach(record.followUps.reversed()) { entry in
+                                HStack(alignment: .top, spacing: 6) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .scaledFont(size: 9.5)
+                                        .foregroundStyle(Theme.green)
+                                        .padding(.top, 1)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(entry.question)
+                                            .scaledFont(size: 10)
+                                            .foregroundStyle(Theme.text)
+                                            .lineSpacing(2)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Text(entry.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                            .scaledMono(8)
+                                            .foregroundStyle(Theme.muted)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.bg))
+                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.border.opacity(0.75), lineWidth: 1))
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 96)
+                }
+            }
+
+            TextField("请输入你对报告的追问或修改要求，AI 会保留原文并追加更新…", text: $question, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(3...6)
                 .onSubmit { sendFollowUp(record) }
@@ -740,10 +949,11 @@ struct EvidenceReviewWindowView: View {
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("追问会更新左侧完整文档并保留历史版本")
+                    Text("追问采用追加合并：完整保留原报告，仅增加或最小修改本次要求的内容")
                         .scaledFont(size: 9.5)
                         .foregroundStyle(Theme.muted)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
                 Button(app.evidenceFollowUpRunning ? "更新中…" : "追问并更新") {
@@ -751,15 +961,6 @@ struct EvidenceReviewWindowView: View {
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(app.evidenceFollowUpRunning || isDirty(record) || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            if app.evidenceFollowUpRunning {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.mini)
-                    Text(app.evidenceFollowUpStatus.isEmpty ? "正在根据追问更新阅卷结果…" : app.evidenceFollowUpStatus)
-                        .scaledFont(size: 10)
-                        .foregroundStyle(Theme.secondary)
-                        .lineLimit(2)
-                }
             }
             if let error = app.evidenceFollowUpError, !error.isEmpty {
                 Text(error)
@@ -801,6 +1002,7 @@ struct EvidenceReviewWindowView: View {
         editRevision = 0
         savedRevision = 0
         statusMessage = ""
+        showRevisionView = false
         activeSectionID = EvidenceDocumentAnalyzer.sections(from: normalized.result).first?.id
     }
 
@@ -880,6 +1082,7 @@ struct EvidenceReviewWindowView: View {
             reloadToken = UUID().uuidString
             editRevision = 0
             savedRevision = 0
+            showRevisionView = false
             activeSectionID = EvidenceDocumentAnalyzer.sections(from: text).first?.id
         } else {
             editorSourceText = text
@@ -897,7 +1100,9 @@ struct EvidenceReviewWindowView: View {
 }
 
 private enum EvidenceColor {
+    static let addedText = Color(red: 0.08, green: 0.56, blue: 0.28)
     static let changedText = Color(red: 0.82, green: 0.08, blue: 0.08)
+    static let deletedText = Color(red: 0.46, green: 0.48, blue: 0.52)
 }
 
 struct EvidenceSkillPickerSheet: View {
