@@ -60,6 +60,30 @@ enum EvidenceCaseType: String, CaseIterable, Identifiable {
     }
 }
 
+enum EvidenceVisualPrivacyMode: String, CaseIterable, Identifiable {
+    case zeroUpload
+    case hybrid
+    case privateDirect
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .zeroUpload: return "A 零原图上云"
+        case .hybrid: return "B 混合"
+        case .privateDirect: return "C 私有直读"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .zeroUpload: return "仅在本机 OCR/解析，原图与原始材料不上传；模型只接收脱敏文本"
+        case .hybrid: return "文本本地 OCR 后脱敏上云；确需视觉核对时须由律师逐页确认"
+        case .privateDirect: return "仅限本地私有化部署模型直读原始材料；不得使用云端多模态模型"
+        }
+    }
+}
+
 private enum EvidenceMaterial: String, CaseIterable, Identifiable, Hashable {
     case checklist
     case timeline
@@ -145,7 +169,9 @@ enum EvidenceFileReader {
     static var allowedTypes: [UTType] {
         var types: [UTType] = ContractFileImporter.allowedTypes
         if !types.contains(.image) { types.append(.image) }
-        if let heic = UTType(filenameExtension: "heic"), !types.contains(heic) { types.append(heic) }
+        for ext in ["heic", "csv", "tsv", "json", "html", "htm", "xlsx"] {
+            if let type = UTType(filenameExtension: ext), !types.contains(type) { types.append(type) }
+        }
         return types
     }
 
@@ -207,6 +233,27 @@ enum EvidenceFileReader {
                 return .success((clipped, truncated))
             case .unreadable:
                 return .failure(.message("PDF 无法打开，请确认文件未损坏"))
+            }
+        }
+        let electronicExt: Set<String> = ["csv", "tsv", "json", "html", "htm", "xlsx"]
+        if electronicExt.contains(ext) {
+            if isCancelled() { return .failure(.cancelled) }
+            progress(0.12, "正在读取电子数据文件…")
+            let rawText: String?
+            if ext == "xlsx" {
+                switch DocumentAttachmentReader.read(url: url) {
+                case .success(let (text, _)): rawText = text
+                case .failure: rawText = nil
+                }
+            } else {
+                rawText = (try? String(contentsOf: url, encoding: .utf8))
+                    ?? (try? String(contentsOf: url, encoding: .utf16))
+            }
+            if let rawText, !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let limit = 1_000_000
+                let truncated = rawText.count > limit
+                progress(1.0, "电子数据文件读取完成（共 \(rawText.count) 字）")
+                return .success((String(rawText.prefix(limit)), truncated))
             }
         }
         if let text = ContractFileImporter.read(
@@ -1400,6 +1447,10 @@ struct EvidenceReadingView: View {
     @State private var showEvidenceSkillPicker = false
     @State private var autoMatchSkills = UserDefaults.standard.bool(forKey: "openlawyer.evidence_auto_match_skills")
     @State private var privacyRedaction = (UserDefaults.standard.object(forKey: "openlawyer.evidence_privacy_redaction") as? Bool) ?? true
+    @State private var visualPrivacyMode: EvidenceVisualPrivacyMode = {
+        let raw = UserDefaults.standard.string(forKey: "openlawyer.evidence_visual_privacy_mode") ?? ""
+        return EvidenceVisualPrivacyMode(rawValue: raw) ?? .zeroUpload
+    }()
     @State private var showProcessPopup = false
     @State private var showDocumentDrafting = false
     @State private var ledgerSheetRecord: EvidenceReviewRecord?
@@ -1544,6 +1595,28 @@ struct EvidenceReadingView: View {
                         Text(privacyRedaction ? "隐私门禁：已开启，模型只看到代号，映射仅保存在本机" : "隐私门禁：未开启，解析文本将按原文发送给所配置的模型")
                             .scaledFont(size: 9.5)
                             .foregroundStyle(privacyRedaction ? Theme.green : Theme.amber)
+                        Spacer(minLength: 0)
+                    }
+                    HStack(spacing: 8) {
+                        Text("视觉隐私模式")
+                            .scaledFont(size: 10.5, weight: .medium)
+                            .foregroundStyle(Theme.secondary)
+                        Picker("视觉隐私模式", selection: $visualPrivacyMode) {
+                            ForEach(EvidenceVisualPrivacyMode.allCases) { mode in
+                                Text(mode.title).tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 330)
+                        .help(visualPrivacyMode.help)
+                        .onChange(of: visualPrivacyMode) { _, newValue in
+                            UserDefaults.standard.set(newValue.rawValue, forKey: "openlawyer.evidence_visual_privacy_mode")
+                        }
+                        Text(visualPrivacyMode.help)
+                            .scaledFont(size: 9.5)
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     if !files.isEmpty {
@@ -2798,7 +2871,11 @@ struct EvidenceReadingView: View {
         skillRefs: [EvidenceSkillRef],
         previousLedger: EvidenceLedger? = nil,
         privacyMapping: [String: String] = [:],
-        privacyRedacted: Bool = false
+        privacyRedacted: Bool = false,
+        recordID: String = UUID().uuidString,
+        volumeDistillation: VolumeDistillationResult? = nil,
+        electronicSummary: ElectronicDataSummary? = nil,
+        visualPrivacyMode: String? = nil
     ) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
@@ -2820,6 +2897,7 @@ struct EvidenceReadingView: View {
         )
         let legalSnapshot = LegalSourceVerifier.snapshot(for: documentText)
         var record = EvidenceReviewRecord(
+            id: recordID,
             caseTypeRaw: caseType.rawValue,
             materialTitles: materials.map(\.title).sorted(),
             facts: facts,
@@ -2841,8 +2919,34 @@ struct EvidenceReadingView: View {
             ledger: ledger,
             privacyMapping: privacyMapping.isEmpty ? nil : privacyMapping,
             privacyRedacted: privacyRedacted,
-            legalSnapshot: legalSnapshot
+            legalSnapshot: legalSnapshot,
+            volumeDistillation: volumeDistillation,
+            electronicSummary: electronicSummary,
+            learnedSkillID: nil,
+            learnedSkillName: nil,
+            privacyVaultFile: nil,
+            visualPrivacyMode: visualPrivacyMode
         )
+        if let volume = volumeDistillation {
+            let skill = LargeCaseSkillExtractor.extract(
+                caseTypeRaw: caseType.rawValue,
+                caseTypeTitle: caseType.title,
+                ledger: ledger,
+                distillation: volume,
+                report: documentText
+            )
+            if app.saveCustomSkill(skill) {
+                record.learnedSkillID = skill.id
+                record.learnedSkillName = skill.name
+            }
+            _ = LargeCaseDistiller.writeArtifacts(recordID: recordID, result: volume)
+        }
+        if !privacyMapping.isEmpty {
+            if let vault = EvidenceLawMapStore.save(privacyMapping, recordID: record.id) {
+                record.privacyVaultFile = vault
+                record.privacyMapping = nil
+            }
+        }
         record.documentFileName = EvidenceReviewDocumentStore.defaultFileName(for: record)
         _ = EvidenceReviewDocumentStore.syncWord(
             record: record,
@@ -2935,17 +3039,17 @@ struct EvidenceReadingView: View {
                 .help("查看 L0/L1/L2 证据总分账、对账审计、法源核验并导出 Excel 证据总台账")
                 if let ledger = review.ledger {
                     Button {
-                        if let url = EvidenceLedgerExporter.export(record: review, ledger: ledger) {
-                            app.showToast("已导出证据总台账：\(url.lastPathComponent)")
-                            NSWorkspace.shared.open(url.deletingLastPathComponent())
+                        if let result = EvidenceDeliveryMatrix.export(record: review, ledger: ledger) {
+                            app.showToast(result.message)
+                            NSWorkspace.shared.open(result.urls[0].deletingLastPathComponent())
                         } else {
-                            app.showToast("导出证据总台账失败")
+                            app.showToast("导出交付矩阵失败")
                         }
                     } label: {
-                        Label("导出证据总台账", systemImage: "tablecells")
+                        Label("导出交付矩阵", systemImage: "shippingbox.fill")
                     }
                     .buttonStyle(GhostButtonStyle())
-                    .help("导出 Excel：案件信息、证据总台账、L1 索引、L2 原文、时间线、对账审计、法源核验")
+                    .help("一键导出：案件提纲 Word（黄色底纹标冲突）+ 8 表 16 列 Excel 总台账 + 法源/案例快照 + .lawmap + SHA-256 交付清单")
                 }
                 Button {
                     app.openVisualization(seed: review.result, moduleID: "V8")
@@ -3101,9 +3205,15 @@ struct EvidenceReadingView: View {
             if case .ready = file.status { return !file.text.isEmpty }
             return false
         }.reduce(0) { $0 + $1.text.count }
-        let useDeepReview = deepMode || totalEvidenceChars > 90_000
-        // 严格尊重律师选择：民事/行政案件不会因为材料里出现个别字眼自动切成刑事分析。
         let effectiveCaseType: EvidenceCaseType = caseType
+        let volumeProbeFiles: [EvidenceLedgerSourceFile] = files.compactMap { file in
+            if case .ready = file.status, !file.text.isEmpty { return EvidenceLedgerSourceFile(name: file.name, text: file.text) }
+            return nil
+        }
+        let willUseVolumeDistillation = !deepMode && LargeCaseDistiller.shouldUse(files: volumeProbeFiles, caseTypeRaw: effectiveCaseType.rawValue)
+        // 大案卷走按卷蒸馏 + L2 硬门禁 + L1 Map-Reduce + L0 总账；普通/深度阅卷沿用原有流程。
+        let useDeepReview = deepMode || (totalEvidenceChars > 90_000 && !willUseVolumeDistillation)
+        // 严格尊重律师选择：民事/行政案件不会因为材料里出现个别字眼自动切成刑事分析。
         if autoMatchSkills {
             recomputeAutoMatchedSkills()
         }
@@ -3117,8 +3227,12 @@ struct EvidenceReadingView: View {
         reviewRunID = runID
         generating = true
         showProcessPopup = true
-        deepProgress = useDeepReview ? 0.01 : 0
-        deepStatus = useDeepReview ? (deepMode ? "准备深度阅卷：正在准备分组材料…" : "材料较长（\(totalEvidenceChars) 字），自动切换分组深度阅卷…") : ""
+        deepProgress = useDeepReview ? 0.01 : (willUseVolumeDistillation ? 0.01 : 0)
+        deepStatus = willUseVolumeDistillation
+            ? "检测到大案卷（\(totalEvidenceChars) 字）：准备按卷 L2 中性蒸馏 + 完整性硬门禁…"
+            : (useDeepReview ? (deepMode ? "准备深度阅卷：正在准备分组材料…" : "材料较长（\(totalEvidenceChars) 字），自动切换分组深度阅卷…") : "")
+        let reviewRecordID = UUID().uuidString
+        let visualModeRaw = visualPrivacyMode.rawValue
         let previousLedger = app.evidenceReview?.ledger
         let usePrivacyRedaction = privacyRedaction
         let extraSensitive = [settings.lawyerName, settings.firmName]
@@ -3161,7 +3275,7 @@ struct EvidenceReadingView: View {
                 errorMessage = "请先等待文件解析完成，或添加可读取的证据文件。"
                 return
             }
-            let originalReadable = readableFiles
+            var originalReadable = readableFiles
             var modelFiles = readableFiles
             var modelFacts = sanitizedFacts
             var privacyMap: [String: String] = [:]
@@ -3174,6 +3288,88 @@ struct EvidenceReadingView: View {
                         modelFiles[index].text = batch.texts[index]
                     }
                     modelFacts = batch.texts[readableFiles.count]
+                }
+            }
+            // 电子数据治理：csv/tsv/json/html/xlsx 先全量脱敏入本地 SQLite，命中涉案关键词的行才升入 L2 与模型上下文。
+            var electronicSummary = ElectronicDataSummary()
+            let baseSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSTemporaryDirectory())
+            let electronicDB = baseSupport.appendingPathComponent("OpenLawyer/cases/\(reviewRecordID)/01_ledger_db/electronic_records.sqlite")
+            var processedOriginal: [EvidenceReadingFile] = []
+            var processedModel: [EvidenceReadingFile] = []
+            for (index, file) in originalReadable.enumerated() {
+                if ElectronicDataGovernor.isElectronicFile(file.name) {
+                    let ingest = ElectronicDataGovernor.ingest(
+                        fileName: file.name,
+                        text: file.text,
+                        facts: sanitizedFacts,
+                        caseTypeRaw: effectiveCaseType.rawValue,
+                        caseDbURL: electronicDB,
+                        mapping: privacyMap,
+                        privacyRedacted: usePrivacyRedaction
+                    )
+                    if privacyMap.isEmpty, !ingest.mapping.isEmpty { privacyMap = ingest.mapping }
+                    let s = ingest.summary
+                    electronicSummary.totalFiles += s.totalFiles
+                    electronicSummary.totalRows += s.totalRows
+                    electronicSummary.matchedRows += s.matchedRows
+                    electronicSummary.storedPath = s.storedPath.isEmpty ? electronicDB.path : s.storedPath
+                    electronicSummary.sourceFiles.append(contentsOf: s.sourceFiles)
+                    electronicSummary.matchedKeywords = Array(Set(electronicSummary.matchedKeywords + s.matchedKeywords)).sorted()
+                    electronicSummary.redactionCount = max(electronicSummary.redactionCount, privacyMap.count)
+                    let filteredText: String
+                    if ingest.matchedText.isEmpty {
+                        filteredText = "[电子数据：\(file.name) 共 \(ingest.rows.count) 行，全量脱敏记录已入本地 SQLite 底表；未命中涉案关键词，不进入模型上下文；请勿臆测其内容]"
+                    } else {
+                        filteredText = "【电子数据筛选命中：\(file.name) 全量 \(ingest.rows.count) 行已脱敏入本地 SQLite 底表，仅以下 \(s.matchedRows) 行命中关键词升入 L2】\n\(ingest.matchedText)"
+                    }
+                    var fm = modelFiles[index]
+                    fm.text = filteredText
+                    processedModel.append(fm)
+                    var fo = file
+                    fo.text = filteredText
+                    processedOriginal.append(fo)
+                } else {
+                    processedModel.append(modelFiles[index])
+                    processedOriginal.append(file)
+                }
+            }
+            originalReadable = processedOriginal
+            modelFiles = processedModel
+            let electronicSummaryValue: ElectronicDataSummary? = electronicSummary.totalFiles > 0 ? electronicSummary : nil
+
+            var volumeResult: VolumeDistillationResult? = nil
+            var distilledContext: String? = nil
+            if willUseVolumeDistillation {
+                do {
+                    let planFiles = modelFiles.map { EvidenceLedgerSourceFile(name: $0.name, text: $0.text) }
+                    let result = try await LargeCaseDistiller.run(
+                        files: planFiles,
+                        caseTypeRaw: effectiveCaseType.rawValue,
+                        caseTypeTitle: effectiveCaseType.title,
+                        facts: modelFacts,
+                        settings: settings,
+                        skillContext: evidenceSkillContext,
+                        progress: { fraction, message in
+                            await MainActor.run {
+                                guard reviewRunID == runID else { return }
+                                deepProgress = min(0.95, 0.05 + 0.85 * fraction)
+                                deepStatus = message
+                            }
+                        }
+                    )
+                    guard reviewRunID == runID, !Task.isCancelled else { return }
+                    volumeResult = result
+                    distilledContext = result.l0MasterLedger + "\n\n## L1 分类摘要\n" + result.l1Summaries.map { "### \($0.category)\n\($0.summary)" }.joined(separator: "\n\n")
+                    deepStatus = result.summaryText
+                } catch {
+                    guard reviewRunID == runID else { return }
+                    generating = false
+                    showProcessPopup = false
+                    deepStatus = ""
+                    deepProgress = 0
+                    errorMessage = "大案卷按卷蒸馏失败：\(error.localizedDescription)"
+                    return
                 }
             }
             if useDeepReview {
@@ -3200,7 +3396,7 @@ struct EvidenceReadingView: View {
                         errorMessage = "模型没有返回阅卷结果，请重试。"
                     } else {
                         let restored = privacyMap.isEmpty ? cleaned : PrivacyGate.restore(cleaned, mapping: privacyMap)
-                        saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction)
+                        saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction, recordID: reviewRecordID, volumeDistillation: volumeResult, electronicSummary: electronicSummaryValue, visualPrivacyMode: visualModeRaw)
                     }
                 } catch {
                     guard reviewRunID == runID, !Task.isCancelled else { return }
@@ -3217,12 +3413,16 @@ struct EvidenceReadingView: View {
             let caseLabel = effectiveCaseType.title
 
         var evidenceBlocks: [String] = []
-        var remaining = 90_000
-        for (index, file) in modelFiles.enumerated() {
-            let budget = min(file.text.count, max(2_000, remaining / max(1, modelFiles.count - index)))
-            let snippet = String(file.text.prefix(budget))
-            remaining -= snippet.count
-            evidenceBlocks.append("【证据文件 \(index + 1)：\(file.name)】\n\(snippet)")
+        if let distilledContext {
+            evidenceBlocks.append("【按卷蒸馏 L0/L1 总账（原卷只读一次；后续推理直接使用 L2→L1→L0 蒸馏库，引用请以坐标回溯原文）】\n" + String(distilledContext.prefix(90_000)))
+        } else {
+            var remaining = 90_000
+            for (index, file) in modelFiles.enumerated() {
+                let budget = min(file.text.count, max(2_000, remaining / max(1, modelFiles.count - index)))
+                let snippet = String(file.text.prefix(budget))
+                remaining -= snippet.count
+                evidenceBlocks.append("【证据文件 \(index + 1)：\(file.name)】\n\(snippet)")
+            }
         }
 
         var tasks: [String] = []
@@ -3343,7 +3543,7 @@ struct EvidenceReadingView: View {
                     errorMessage = "模型没有返回阅卷结果，请重试。"
                 } else {
                     let restored = privacyMap.isEmpty ? cleaned : PrivacyGate.restore(cleaned, mapping: privacyMap)
-                    saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction)
+                    saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction, recordID: reviewRecordID, volumeDistillation: volumeResult, electronicSummary: electronicSummaryValue, visualPrivacyMode: visualModeRaw)
                 }
             } catch {
                 guard reviewRunID == runID, !Task.isCancelled else { return }

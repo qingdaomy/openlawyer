@@ -6,6 +6,8 @@ struct LegalArticle: Identifiable, Hashable {
     let articleNo: String
     let text: String
     let status: String
+    var department: String = ""
+    var level: String = ""
 
     var id: String { "\(lawName)#\(articleNo)" }
 }
@@ -93,7 +95,7 @@ enum LegalKnowledge {
             guard let db = database() else { return [] }
             let pattern = "%\(trimmed)%"
             return (try? db.query("""
-            SELECT law_name, article_no, article_text, status
+            SELECT law_name, article_no, article_text, status, law_department, level
             FROM articles
             WHERE article_text LIKE ? OR law_name LIKE ?
             ORDER BY law_name ASC, article_no_arabic ASC
@@ -103,7 +105,9 @@ enum LegalKnowledge {
                     lawName: row.string(0),
                     articleNo: row.string(1),
                     text: row.string(2),
-                    status: row.string(3)
+                    status: row.string(3),
+                    department: row.string(4),
+                    level: row.string(5)
                 )
             }) ?? []
         }
@@ -120,7 +124,7 @@ enum LegalKnowledge {
             let patternA = "%\(shortName)%"
             let patternB = "%\(rawName)%"
             let rows = (try? db.query("""
-            SELECT law_name, article_no, article_text, status
+            SELECT law_name, article_no, article_text, status, law_department, level
             FROM articles
             WHERE article_no_arabic = ?
               AND (law_name = ? OR law_name LIKE ? OR law_name LIKE ?)
@@ -130,7 +134,9 @@ enum LegalKnowledge {
                     lawName: row.string(0),
                     articleNo: row.string(1),
                     text: row.string(2),
-                    status: row.string(3)
+                    status: row.string(3),
+                    department: row.string(4),
+                    level: row.string(5)
                 )
             }) ?? []
             return rows.first

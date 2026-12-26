@@ -4605,7 +4605,9 @@ final class AppState: ObservableObject {
         let runID = UUID()
         evidenceFollowUpRunID = runID
         let baseText = current.result
-        let privacyMap = current.privacyMapping ?? [:]
+        let privacyMap = current.privacyMapping
+            ?? EvidenceLawMapStore.load(recordID: current.id, fileName: current.privacyVaultFile)
+            ?? [:]
         var promptRecord = current
         if !privacyMap.isEmpty {
             promptRecord.result = PrivacyGate.mask(current.result, mapping: privacyMap)

@@ -5,21 +5,102 @@ import OpenLawyerCore
 // MARK: - 法源核验
 
 enum LegalSourceVerifier {
+    struct CacheEntry: Codable {
+        var lawName: String
+        var articleNo: String
+        var text: String
+        var status: String
+        var versionDate: String?
+        var sourceURL: String?
+        var sourceLevel: String?
+    }
+
+    static var cacheURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("OpenLawyer/legal/legal-source-cache.json")
+    }
+
+    private static func cacheEntries() -> [CacheEntry] {
+        guard let data = try? Data(contentsOf: cacheURL),
+              let list = try? JSONDecoder().decode([CacheEntry].self, from: data) else { return [] }
+        return list
+    }
+
+    /// 四级渐进降级法源核验：L1 离线法规库 → L2 本地快照缓存 →（可选）L3 官方在线源 → L4 待原文核验。
     static func verify(_ snapshot: LegalSourceSnapshot) -> LegalSourceSnapshot {
-        LegalSourceSnapshot.verify(snapshot) { lawName, articleNo in
-            guard let hit = LegalKnowledge.article(lawName: lawName, articleNo: articleNo) else { return nil }
-            return .init(lawName: hit.lawName, articleNo: hit.articleNo, text: hit.text, status: hit.status)
+        let cache = cacheEntries()
+        return LegalSourceSnapshot.verify(snapshot) { lawName, articleNo in
+            // L1 离线法规库
+            if let hit = LegalKnowledge.article(lawName: lawName, articleNo: articleNo) {
+                return .init(
+                    lawName: hit.lawName,
+                    articleNo: hit.articleNo,
+                    text: hit.text,
+                    status: hit.status,
+                    sourceLevel: "L1 离线法规库",
+                    versionDate: "版本日期待核验（离线库）",
+                    validity: hit.status,
+                    sourceURL: "local://laws.db/\(hit.lawName)/\(hit.articleNo)"
+                )
+            }
+            // L2 本地快照缓存（可写入官方来源版本日期/URL）
+            if let hit = cache.first(where: { entry in
+                (entry.lawName.contains(lawName) || lawName.contains(entry.lawName.replacingOccurrences(of: "中华人民共和国", with: "")) || entry.lawName.replacingOccurrences(of: "中华人民共和国", with: "") == lawName.replacingOccurrences(of: "中华人民共和国", with: ""))
+                && entry.articleNo == articleNo
+            }) {
+                return .init(
+                    lawName: hit.lawName,
+                    articleNo: hit.articleNo,
+                    text: hit.text,
+                    status: hit.status,
+                    sourceLevel: hit.sourceLevel ?? "L2 本地快照缓存",
+                    versionDate: hit.versionDate ?? "快照日期待核验",
+                    validity: hit.status,
+                    sourceURL: hit.sourceURL ?? ""
+                )
+            }
+            // L3 在线官方源本次未配置时直接落入 L4 待核验（绝不伪造已核验）
+            return nil
         }
     }
 
     static func snapshot(for report: String) -> LegalSourceSnapshot {
         verify(LegalSourceSnapshot.extract(from: report))
     }
+
+    /// 供律师/导入数据补充本地法源缓存（L2/L3 来源），返回写入条数。
+    @discardableResult
+    static func mergeCache(_ entries: [CacheEntry]) -> Int {
+        guard !entries.isEmpty else { return 0 }
+        var combined = cacheEntries()
+        for entry in entries {
+            if let idx = combined.firstIndex(where: { $0.lawName == entry.lawName && $0.articleNo == entry.articleNo }) {
+                combined[idx] = entry
+            } else {
+                combined.append(entry)
+            }
+        }
+        if let data = try? JSONEncoder().encode(combined) {
+            try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: cacheURL, options: .atomic)
+        }
+        return entries.count
+    }
 }
 
 // MARK: - 证据总台账 Excel 导出
 
 enum EvidenceLedgerExporter {
+    static func visualPrivacyTitle(_ raw: String?) -> String {
+        switch raw ?? "" {
+        case EvidenceVisualPrivacyMode.zeroUpload.rawValue: return "A 零原图上云（仅本机 OCR/解析，原图与原始材料不上云）"
+        case EvidenceVisualPrivacyMode.hybrid.rawValue: return "B 混合（文本脱敏上云，视觉核对需逐页确认）"
+        case EvidenceVisualPrivacyMode.privateDirect.rawValue: return "C 私有直读（仅本地私有部署模型）"
+        default: return "A 零原图上云（默认）"
+        }
+    }
+
     static func buildWorkbook(record: EvidenceReviewRecord, ledger: EvidenceLedger) -> Data? {
         let caseName = record.caseTypeTitle
         let isCriminal = record.caseType == .criminal
@@ -39,6 +120,11 @@ enum EvidenceLedgerExporter {
             [XLSXCell("待核实标注"), XLSXCell("\(audit.pendingVerificationCount) 处")],
             [XLSXCell("风险提示"), XLSXCell(audit.warnings.isEmpty ? "暂无" : audit.warnings.joined(separator: "；"), style: audit.warnings.isEmpty ? .ok : .warn)],
             [XLSXCell("增量对比"), XLSXCell(audit.incremental?.summary ?? "首次建立证据总账")],
+            [XLSXCell("电子数据治理"), XLSXCell(record.electronicSummary?.summaryText ?? "本次未发现电子数据文件")],
+            [XLSXCell("大案卷按卷蒸馏"), XLSXCell(record.volumeDistillation?.summaryText ?? "未触发（材料体量未达到大案卷阈值）")],
+            [XLSXCell("本地脱敏映射"), XLSXCell(record.privacyVaultFile.map { ".lawmap 加密保存：\($0)" } ?? (ledger.privacyRedacted ? "已脱敏（映射保存在本机阅卷记录）" : "未开启"))],
+            [XLSXCell("视觉隐私模式"), XLSXCell(visualPrivacyTitle(record.visualPrivacyMode))],
+            [XLSXCell("沉淀技能"), XLSXCell(record.learnedSkillName ?? "无")],
             [XLSXCell("案情说明"), XLSXCell(ledger.facts.isEmpty ? "（未填写）" : ledger.facts, style: .wrap)]
         ]
         _ = infoRows
@@ -148,14 +234,64 @@ enum EvidenceLedgerExporter {
             legalRows.append([XLSXCell("—"), XLSXCell("未识别到法条/案例引用"), XLSXCell("—"), XLSXCell("—"), XLSXCell("—")])
         }
 
+        // 第 3 表：固定 16 列笔录/证据校对台账（刑事/民商事均保留固定列头，便于律所统一校对）
+        let transcriptColumns = ["序号", "证据编号", "证据名称", "证据种类/形式", "来源/取证程序", "时间", "地点", "人员", "方式/载体", "页码/段落坐标", "核心内容/原话摘录", "证明目的", "合法性审查", "真实性审查", "关联性/矛盾标记", "风险/待核实"]
+        var transcriptRows: [[XLSXCell]] = []
+        for (idx, item) in audit.items.enumerated() {
+            let coordinate = item.coordinate.isEmpty ? "坐标待核验" : item.coordinate
+            let time = ledger.timeline.first(where: { item.chunkIDs.contains($0.chunkID) })?.dateText ?? "待核实"
+            let riskText = item.risk.isEmpty ? (item.highlight ? "待核实" : "无") : item.risk
+            let style: XLSXStyle = (!item.verifiedInSource || item.highlight) ? .warn : .wrap
+            transcriptRows.append([
+                XLSXCell("\(idx + 1)"),
+                XLSXCell(item.id),
+                XLSXCell(item.name, style: style),
+                XLSXCell(item.evidenceType.isEmpty ? "证据材料" : item.evidenceType, style: style),
+                XLSXCell(item.source.isEmpty ? "待核实" : item.source, style: style),
+                XLSXCell(time),
+                XLSXCell("待核实", style: .muted),
+                XLSXCell("待核实", style: .muted),
+                XLSXCell("电子/书面材料", style: .muted),
+                XLSXCell(coordinate, style: style),
+                XLSXCell(item.excerpt.isEmpty ? "待核实" : item.excerpt, style: style),
+                XLSXCell(item.purpose.isEmpty ? "待核实" : item.purpose, style: style),
+                XLSXCell(item.highlight ? "需重点核查" : "待核实", style: style),
+                XLSXCell(item.verifiedInSource ? "已定位原文" : "未定位原文", style: style),
+                XLSXCell(item.highlight ? "含矛盾/缺口/待核实" : "待关联审查", style: style),
+                XLSXCell(riskText, style: style)
+            ])
+        }
+        if transcriptRows.isEmpty {
+            transcriptRows.append(transcriptColumns.map { _ in XLSXCell("") })
+        }
+        var legalColumns = ["类型", "引用", "来源层级", "来源类型", "核验状态", "效力状态", "版本日期", "备注"]
+        var legalRows8: [[XLSXCell]] = [[XLSXCell("—"), XLSXCell("未识别到法条/案例引用"), XLSXCell("—"), XLSXCell("—"), XLSXCell("—"), XLSXCell("—"), XLSXCell("—"), XLSXCell("—")]]
+        if let snapshot = record.legalSnapshot, !snapshot.items.isEmpty {
+            legalRows8 = snapshot.items.map { item in
+                let verified = item.verificationStatus.contains("已核验")
+                return [
+                    XLSXCell(item.kind == "law" ? "法条" : "案例"),
+                    XLSXCell(item.citation, style: .wrap),
+                    XLSXCell(item.sourceLevel),
+                    XLSXCell(item.sourceType),
+                    XLSXCell(item.verificationStatus, style: verified ? .ok : .warn),
+                    XLSXCell(item.validity),
+                    XLSXCell(item.versionDate),
+                    XLSXCell(item.note, style: .wrap)
+                ]
+            }
+        }
+        _ = legalColumns
+        legalColumns = ["类型", "引用", "来源层级", "来源类型", "核验状态", "效力状态", "版本日期", "备注"]
         let sheets: [XLSXSheet] = [
             XLSXSheet(name: "案件信息", columns: ["项目", "内容"], rows: Array(infoRows.dropFirst()), columnWidths: [22, 80]),
             XLSXSheet(name: "证据总台账", columns: ledgerColumns, rows: ledgerRows, columnWidths: isCriminal ? [6, 12, 24, 20, 22, 26, 30, 34, 28, 22] : [6, 12, 24, 22, 26, 30, 34, 28, 22]),
+            XLSXSheet(name: "笔录台账16列", columns: transcriptColumns, rows: transcriptRows, columnWidths: [6, 12, 22, 16, 18, 14, 10, 12, 14, 26, 34, 28, 18, 18, 20, 22]),
             XLSXSheet(name: "L1分类索引", columns: ["索引编号", "证据类别", "涉及文件", "切片数", "字数", "摘要"], rows: indexRows, columnWidths: [10, 16, 30, 8, 8, 60]),
             XLSXSheet(name: "L2原文切片", columns: ["切片编号", "文件", "页", "段落", "字数", "原文"], rows: chunkRows, columnWidths: [12, 24, 6, 6, 8, 90]),
             XLSXSheet(name: "关键时间线", columns: ["序号", "时间", "事件", "坐标", "切片编号"], rows: timelineRows, columnWidths: [6, 16, 60, 30, 12]),
             XLSXSheet(name: "对账审计", columns: ["检查项", "结果"], rows: auditRows, columnWidths: [22, 80]),
-            XLSXSheet(name: "法源核验", columns: ["类型", "引用", "来源类型", "核验状态", "备注"], rows: legalRows, columnWidths: [8, 30, 16, 24, 60])
+            XLSXSheet(name: "法源核验", columns: legalColumns, rows: legalRows8, columnWidths: [8, 30, 18, 18, 22, 12, 16, 60])
         ]
         return XLSXBuilder.build(sheets: sheets)
     }
@@ -195,6 +331,7 @@ struct EvidenceLedgerSheetView: View {
     @State private var tab: Tab = .overview
     @State private var chunkQuery = ""
     @State private var exportedURL: URL?
+    @State private var showPatchSheet = false
 
     enum Tab: String, CaseIterable, Identifiable {
         case overview = "总览 L0"
@@ -236,6 +373,10 @@ struct EvidenceLedgerSheetView: View {
         }
         .frame(width: 1060, height: 740)
         .background(Theme.bg)
+        .sheet(isPresented: $showPatchSheet) {
+            OOXMLPatchSheet()
+                .environmentObject(app)
+        }
     }
 
     private var headerPlaceholder: some View {
@@ -278,19 +419,37 @@ struct EvidenceLedgerSheetView: View {
                     .lineLimit(1)
             }
             Button {
+                if let result = EvidenceDeliveryMatrix.export(record: record, ledger: ledger) {
+                    exportedURL = result.urls.first
+                    app.showToast(result.message)
+                    NSWorkspace.shared.open(result.urls[0].deletingLastPathComponent())
+                } else {
+                    app.showToast("导出交付矩阵失败")
+                }
+            } label: {
+                Label("导出交付矩阵", systemImage: "shippingbox.fill")
+                    .scaledFont(size: 11, weight: .semibold)
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .help("一键导出：案件提纲 Word（黄色底纹标冲突）+ 8 表 16 列 Excel 总台账 + 法源/案例快照 + .lawmap + SHA-256 交付清单")
+            Button {
                 if let url = EvidenceLedgerExporter.export(record: record, ledger: ledger) {
                     exportedURL = url
+                    EvidenceDeliveryManifest.append(type: "xlsx", fileName: url.lastPathComponent, url: url, caseType: record.caseTypeTitle)
                     app.showToast("已导出证据总台账：\(url.lastPathComponent)")
                     NSWorkspace.shared.open(url.deletingLastPathComponent())
                 } else {
                     app.showToast("导出证据总台账失败")
                 }
             } label: {
-                Label("导出 Excel 总台账", systemImage: "tablecells")
+                Label("仅导出 Excel", systemImage: "tablecells")
                     .scaledFont(size: 11, weight: .medium)
             }
-            .buttonStyle(PrimaryButtonStyle())
-            .help("导出 7 个工作表：案件信息、证据总台账、L1 索引、L2 原文、时间线、对账审计、法源核验")
+            .buttonStyle(GhostButtonStyle())
+            .help("导出 8 个工作表：案件信息、证据总台账、16 列笔录台账、L1 索引、L2 原文、时间线、对账审计、法源核验")
+            Button("原位修补") { showPatchSheet = true }
+                .buttonStyle(GhostButtonStyle())
+                .help("只改目标 Excel 单元格 / Word 段落，保留律师手改格式，输出 _Vn 新版本")
             Button("关闭") { dismiss() }
                 .buttonStyle(GhostButtonStyle())
         }
@@ -354,10 +513,78 @@ struct EvidenceLedgerSheetView: View {
                     metricCard("对账覆盖率", "\(ledger.audit.coveragePercent)%", "checkmark.shield.fill", ledger.audit.coveragePercent >= 90 ? Theme.green : Theme.amber)
                     metricCard("风险/待核实", "\(ledger.audit.warnings.count + ledger.audit.pendingVerificationCount)", "exclamationmark.triangle.fill", (ledger.audit.warnings.isEmpty && ledger.audit.pendingVerificationCount == 0) ? Theme.green : Theme.amber)
                 }
+                if let volume = record.volumeDistillation {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.stack.3d.down.right.fill")
+                                .scaledFont(size: 10, weight: .semibold)
+                                .foregroundStyle(Theme.purple)
+                            Text("大案卷按卷蒸馏")
+                                .scaledFont(size: 11, weight: .semibold)
+                                .foregroundStyle(Theme.text)
+                            Spacer()
+                            Text(volume.barrierPassed ? "L2 硬门禁通过" : "L2 硬门禁未通过")
+                                .scaledMono(8.5)
+                                .foregroundStyle(volume.barrierPassed ? Theme.green : Theme.red)
+                        }
+                        Text(volume.summaryText)
+                            .scaledFont(size: 10)
+                            .foregroundStyle(Theme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let name = record.learnedSkillName {
+                            HStack(spacing: 5) {
+                                Image(systemName: "sparkles")
+                                    .scaledFont(size: 9)
+                                    .foregroundStyle(Theme.amber)
+                                Text("已从本次大案卷沉淀技能：\(name)（可在 知识 → 技能 → 我的技能 复用）")
+                                    .scaledFont(size: 9.5)
+                                    .foregroundStyle(Theme.amber)
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.purple.opacity(0.07)))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.purple.opacity(0.25), lineWidth: 1))
+                }
+                if let electronic = record.electronicSummary, electronic.totalFiles > 0 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "tablecells.badge.ellipsis")
+                                .scaledFont(size: 10, weight: .semibold)
+                                .foregroundStyle(Theme.teal)
+                            Text("电子数据治理")
+                                .scaledFont(size: 11, weight: .semibold)
+                                .foregroundStyle(Theme.text)
+                        }
+                        Text(electronic.summaryText)
+                            .scaledFont(size: 10)
+                            .foregroundStyle(Theme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !electronic.storedPath.isEmpty {
+                            Text("SQLite 底表：\(electronic.storedPath)")
+                                .scaledMono(8.5)
+                                .foregroundStyle(Theme.muted)
+                                .textSelection(.enabled)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.teal.opacity(0.06)))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.teal.opacity(0.22), lineWidth: 1))
+                }
                 HStack(spacing: 8) {
                     Text("本地脱敏：\(ledger.privacyRedacted ? "已开启，共 \(ledger.redactionCount) 项（映射仅保存在本机，模型只收到代号）" : "未开启")")
                         .scaledFont(size: 10)
                         .foregroundStyle(Theme.secondary)
+                    if let vault = record.privacyVaultFile {
+                        Text("· .lawmap：\(vault)")
+                            .scaledMono(8.5)
+                            .foregroundStyle(Theme.green)
+                    }
+                    Text("· 视觉隐私：\(EvidenceLedgerExporter.visualPrivacyTitle(record.visualPrivacyMode))")
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
                     Spacer()
                     if let inc = ledger.audit.incremental {
                         Text("增量：\(inc.summary)")
@@ -646,6 +873,12 @@ struct EvidenceLedgerSheetView: View {
                                     .background(Capsule().fill((verified ? Theme.green : Theme.amber).opacity(0.14)))
                                     .foregroundStyle(verified ? Theme.green : Theme.amber)
                             }
+                            let metaParts = [item.sourceLevel, item.validity, item.versionDate].filter { !$0.isEmpty }
+                            if !metaParts.isEmpty {
+                                Text(metaParts.joined(separator: " · "))
+                                    .scaledMono(8.5)
+                                    .foregroundStyle(Theme.muted)
+                            }
                             if !item.note.isEmpty {
                                 Text(item.note)
                                     .scaledFont(size: 10)
@@ -668,6 +901,123 @@ struct EvidenceLedgerSheetView: View {
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panelAlt.opacity(0.7)))
             }
             .padding(16)
+        }
+    }
+}
+
+
+private struct OOXMLPatchSheet: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var mode = 0
+    @State private var filePath = ""
+    @State private var sheetIndex = "1"
+    @State private var cellRef = "B2"
+    @State private var oldText = ""
+    @State private var newText = ""
+    @State private var message = ""
+    @State private var outputURL: URL?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("OpenXML 原位修补")
+                    .scaledFont(size: 14, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                Button("关闭") { dismiss() }
+                    .buttonStyle(GhostButtonStyle())
+            }
+            Text("只修改指定的 Excel 单元格或 Word 段落文字，保留律师手调的列宽、批注、页眉页脚、图片和未改段落；原文件不覆盖，输出 _Vn 新版本。")
+                .scaledFont(size: 10)
+                .foregroundStyle(Theme.muted)
+            Picker("类型", selection: $mode) {
+                Text("Excel 单元格").tag(0)
+                Text("Word 段落").tag(1)
+            }
+            .pickerStyle(.segmented)
+            HStack(spacing: 8) {
+                TextField("选择 .xlsx / .docx 文件", text: $filePath)
+                    .textFieldStyle(.roundedBorder)
+                Button("选择文件…") {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = mode == 0
+                        ? [.init(filenameExtension: "xlsx")!]
+                        : [.init(filenameExtension: "docx")!]
+                    panel.allowsMultipleSelection = false
+                    if panel.runModal() == .OK, let url = panel.url { filePath = url.path }
+                }
+                .buttonStyle(GhostButtonStyle())
+            }
+            if mode == 0 {
+                HStack(spacing: 8) {
+                    TextField("工作表序号", text: $sheetIndex)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 90)
+                    TextField("单元格，如 B3", text: $cellRef)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 120)
+                    TextField("新内容", text: $newText)
+                        .textFieldStyle(.roundedBorder)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField("原段落文字（需与文档中文字一致）", text: $oldText)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("替换后的文字", text: $newText)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+            HStack {
+                Button("生成 _Vn 新版本") {
+                    runPatch()
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(filePath.isEmpty || newText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (mode == 1 && oldText.isEmpty))
+                Spacer()
+            }
+            if !message.isEmpty {
+                Text(message)
+                    .scaledFont(size: 10.5)
+                    .foregroundStyle(message.contains("成功") ? Theme.green : Theme.amber)
+                    .textSelection(.enabled)
+            }
+            if let outputURL {
+                Button("在 Finder 中显示新版本") {
+                    NSWorkspace.shared.activateFileViewerSelecting([outputURL])
+                }
+                .buttonStyle(GhostButtonStyle())
+            }
+        }
+        .padding(20)
+        .frame(width: 620)
+        .background(Theme.bg)
+    }
+
+    private func runPatch() {
+        let url = URL(fileURLWithPath: filePath)
+        do {
+            let output: URL
+            if mode == 0 {
+                output = try OOXMLInPlacePatcher.patchXLSXCell(
+                    fileURL: url,
+                    sheetIndex: Int(sheetIndex) ?? 1,
+                    cellRef: cellRef.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+                    newText: newText
+                )
+            } else {
+                output = try OOXMLInPlacePatcher.patchDOCXParagraph(
+                    fileURL: url,
+                    oldText: oldText,
+                    newText: newText
+                )
+            }
+            outputURL = output
+            message = "原位修补成功，已生成新版本：\(output.lastPathComponent)（原文件未改动）"
+            app.showToast("已生成原位修补新版本：\(output.lastPathComponent)")
+        } catch {
+            outputURL = nil
+            message = "原位修补失败：\(error.localizedDescription)"
         }
     }
 }

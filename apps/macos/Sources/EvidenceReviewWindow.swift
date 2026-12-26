@@ -39,6 +39,17 @@ struct EvidenceReviewRecord: Codable, Identifiable, Equatable {
     var privacyRedacted: Bool?
     /// 法源与案例引用核验快照
     var legalSnapshot: LegalSourceSnapshot?
+    /// 大案卷按卷蒸馏结果（L2 硬门禁 / L1 Map-Reduce / L0 总账）
+    var volumeDistillation: VolumeDistillationResult?
+    /// 电子数据治理摘要（全量脱敏入 SQLite，仅命中行进入 L2）
+    var electronicSummary: ElectronicDataSummary?
+    /// 从大案卷阅卷过程沉淀的本地自定义技能
+    var learnedSkillID: String?
+    var learnedSkillName: String?
+    /// 本地 .lawmap 加密映射文件名（映射明文不写入阅卷 JSON）
+    var privacyVaultFile: String?
+    /// 视觉隐私模式：A 零原图上云 / B 混合 / C 私有直读
+    var visualPrivacyMode: String?
 
     var caseType: EvidenceCaseType {
         EvidenceCaseType(rawValue: caseTypeRaw) ?? .civil
