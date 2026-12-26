@@ -31,14 +31,29 @@ enum DouyinOfficialCLI {
         process.standardOutput = output
         process.standardError = Pipe()
 
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+
         do {
             try process.run()
         } catch {
             return nil
         }
-        process.waitUntilExit()
-
-        return String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
+        // 并发排空管道，避免输出大于管道缓冲区时死锁。
+        let readQueue = DispatchQueue(label: "com.openlawyer.douyin-cli.pipe")
+        var data = Data()
+        let readDone = DispatchSemaphore(value: 0)
+        readQueue.async {
+            data = output.fileHandleForReading.readDataToEndOfFile()
+            readDone.signal()
+        }
+        if exited.wait(timeout: .now() + max(1, timeout)) == .timedOut {
+            process.terminate()
+            _ = exited.wait(timeout: .now() + 1)
+            return nil
+        }
+        _ = readDone.wait(timeout: .now() + 1)
+        return String(data: data, encoding: .utf8)
     }
 
     static func status() -> DouyinOfficialStatus {

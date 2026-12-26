@@ -14,7 +14,7 @@ enum PlatformSessionChecker {
         let session = await BuiltInSocial.checkLogin(target, interactive: interactive)
         if session.loggedIn { return session }
         if target == .douyin {
-            let official = DouyinOfficialCLI.status()
+            let official = await Task.detached(priority: .utility) { DouyinOfficialCLI.status() }.value
             if official.loggedIn {
                 return PlatformSession(platform: target, loggedIn: true,
                                        reason: "official_ok", url: session.url,

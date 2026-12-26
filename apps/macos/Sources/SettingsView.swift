@@ -1329,12 +1329,16 @@ struct SettingsView: View {
     }
 
     private func syncOfficialDouyin() {
-        let status = DouyinOfficialCLI.status()
-        guard status.loggedIn else { return }
-
-        let suffix = status.openID.map { " · \($0.suffix(6))" } ?? ""
-        SocialBindingStore.set(SocialBinding(platform: "douyin", handle: "官方授权\(suffix)"))
-        bindings = SocialBindingStore.all()
+        // CLI 状态查询可能联网耗时 1-2 秒，必须在后台执行，避免打开设置页时主线程卡顿。
+        Task.detached(priority: .utility) {
+            let status = DouyinOfficialCLI.status()
+            guard status.loggedIn else { return }
+            let suffix = status.openID.map { " · \(String($0.suffix(6)))" } ?? ""
+            await MainActor.run {
+                SocialBindingStore.set(SocialBinding(platform: "douyin", handle: "官方授权\(suffix)"))
+                bindings = SocialBindingStore.all()
+            }
+        }
     }
 
     private func applyEmailProvider(_ address: String) {
