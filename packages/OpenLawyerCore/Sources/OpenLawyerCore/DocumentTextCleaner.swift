@@ -2,8 +2,8 @@ import Foundation
 
 /// 清理模型输出里残留的 Markdown 标记，保证导出的合同是纯文本。
 /// 注意：不处理下划线，合同签名栏的空白线需要保留。
-enum DocumentTextCleaner {
-    static func clean(_ text: String) -> String {
+public enum DocumentTextCleaner {
+    public static func clean(_ text: String) -> String {
         let normalized = text
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
@@ -109,7 +109,7 @@ enum DocumentTextCleaner {
         return joined.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static func cleanInline(_ text: String) -> String {
+    public static func cleanInline(_ text: String) -> String {
         clean(text)
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)

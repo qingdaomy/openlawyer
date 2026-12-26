@@ -52,6 +52,8 @@ struct EvidenceReviewRecord: Codable, Identifiable, Equatable {
     var visualPrivacyMode: String?
     /// 本案适用法域（国家/地区代码；旧记录为空时按中国大陆处理）
     var legalRegionCode: String?
+    /// 与阅卷报告并列显示的律师代理意见（Word 可编辑，自动保存到工作目录）
+    var opinion: EvidenceOpinionDocument? = nil
 
     var caseType: EvidenceCaseType {
         EvidenceCaseType(rawValue: caseTypeRaw) ?? .civil
@@ -290,7 +292,7 @@ final class EvidenceReviewWindowPresenter: NSObject, NSWindowDelegate {
             .environmentObject(app)
         let hosting = NSHostingView(rootView: root)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
+            contentRect: NSRect(x: 0, y: 0, width: 1580, height: 920),
             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -299,7 +301,7 @@ final class EvidenceReviewWindowPresenter: NSObject, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 1040, height: 640)
+        window.minSize = NSSize(width: 1120, height: 640)
         window.contentView = hosting
         window.delegate = self
         window.center()
@@ -355,6 +357,19 @@ struct EvidenceReviewWindowView: View {
     @State private var revisionRTF: String?
     @State private var revisionToken = UUID().uuidString
     @State private var editorBridge = EvidenceEditorBridge()
+    @State private var opinionText = ""
+    @State private var opinionBaselineText = ""
+    @State private var opinionSourceText = ""
+    @State private var opinionSourceRTF: String?
+    @State private var opinionReloadToken = UUID().uuidString
+    @State private var opinionBridge = EvidenceEditorBridge()
+    @State private var opinionLoadedID: String?
+    @State private var opinionLoadedUpdatedAt: Date?
+    @State private var opinionSaveTask: Task<Void, Never>?
+    @State private var showOpinionPrompt = false
+    @State private var opinionPromptText = ""
+    @State private var opinionPromptExcerpt = ""
+    @State private var opinionPromptIsRevision = false
 
     var body: some View {
         Group {
@@ -365,8 +380,25 @@ struct EvidenceReviewWindowView: View {
                     HStack(spacing: 0) {
                         editorArea(record)
                         Divider().overlay(Theme.border)
+                        opinionArea(record)
+                        Divider().overlay(Theme.border)
                         rightAnalysisPanel(record)
                     }
+                }
+                .sheet(isPresented: $showOpinionPrompt) {
+                    EvidenceOpinionPromptSheet(
+                        excerpt: opinionPromptExcerpt,
+                        isRevision: opinionPromptIsRevision,
+                        prompt: $opinionPromptText
+                    ) { text in
+                        if opinionPromptIsRevision {
+                            app.generateEvidenceOpinion(instruction: text, selectedText: opinionPromptExcerpt, isRevision: true)
+                        } else {
+                            let instruction = text.isEmpty ? record.facts : text
+                            app.generateEvidenceOpinion(instruction: instruction, selectedText: nil, isRevision: false)
+                        }
+                    }
+                    .environmentObject(app)
                 }
                 .sheet(isPresented: $showDocumentDrafting) {
                     DocumentDraftingSheet(reviewRecord: app.evidenceReview ?? record)
@@ -380,6 +412,9 @@ struct EvidenceReviewWindowView: View {
                     if loadedRecordID != record.id || loadedRecordUpdatedAt != record.updatedAt {
                         loadRecord(record)
                     }
+                    if opinionLoadedID != record.opinion?.id || opinionLoadedUpdatedAt != record.opinion?.updatedAt {
+                        loadOpinion(record)
+                    }
                 }
                 .onChange(of: app.evidenceReview?.updatedAt) { _, _ in
                     guard let latest = app.evidenceReview else { return }
@@ -390,6 +425,20 @@ struct EvidenceReviewWindowView: View {
                 .onChange(of: app.evidenceReview?.id) { _, _ in
                     guard let latest = app.evidenceReview else { return }
                     loadRecord(latest)
+                    loadOpinion(latest)
+                }
+                .onChange(of: app.evidenceReview?.opinion?.updatedAt) { _, _ in
+                    guard let latest = app.evidenceReview else { return }
+                    if opinionLoadedID != latest.opinion?.id || opinionLoadedUpdatedAt != latest.opinion?.updatedAt {
+                        loadOpinion(latest)
+                    }
+                }
+                .task(id: record.id) {
+                    while !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        guard !Task.isCancelled else { return }
+                        await app.syncEvidenceOpinionFromDiskIfChanged(recordID: record.id)
+                    }
                 }
             } else {
                 VStack(spacing: 12) {
@@ -760,6 +809,161 @@ struct EvidenceReviewWindowView: View {
         )
     }
 
+    // MARK: - 中部右侧：律师代理意见（与阅卷报告并列，Word 可编辑并自动保存）
+
+    private func opinionArea(_ record: EvidenceReviewRecord) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Theme.purple.opacity(0.14))
+                    Image(systemName: "doc.text.fill")
+                        .scaledFont(size: 11, weight: .semibold)
+                        .foregroundStyle(Theme.purple)
+                }
+                .frame(width: 28, height: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("律师代理意见")
+                        .scaledFont(size: 12.5, weight: .semibold)
+                        .foregroundStyle(Theme.text)
+                    Text(record.opinion?.fileName.map { "Word：\($0)" } ?? "自动保存到工作目录 · 可直接编辑")
+                        .scaledFont(size: 9)
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if app.evidenceOpinionGenerating {
+                    ProgressView().controlSize(.mini)
+                }
+                Button(app.evidenceOpinionGenerating ? "生成中…" : (opinionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "生成代理意见" : "重新生成")) {
+                    opinionPromptExcerpt = ""
+                    opinionPromptIsRevision = false
+                    opinionPromptText = ""
+                    showOpinionPrompt = true
+                }
+                .buttonStyle(GhostButtonStyle())
+                .disabled(app.evidenceOpinionGenerating)
+                .help("基于阅卷分析报告生成/重新生成《律师代理意见》，自动保存到工作目录 Word")
+                Button("选中追问") {
+                    let selected = opinionBridge.selectedText()
+                    guard !selected.isEmpty else {
+                        app.showToast("请先在左侧代理意见中选中需要修改的文字")
+                        return
+                    }
+                    opinionPromptExcerpt = selected
+                    opinionPromptIsRevision = true
+                    opinionPromptText = ""
+                    showOpinionPrompt = true
+                }
+                .buttonStyle(GhostButtonStyle())
+                .disabled(app.evidenceOpinionGenerating || opinionText.isEmpty)
+                .help("在代理意见中选中文字（也可右键选择“用选中内容追问修改…”），输入追加提示词后只修改选中部分")
+                if let fileName = record.opinion?.fileName {
+                    Button("打开 Word") {
+                        let url = EvidenceOpinionStore.fileURL(for: record, fileName: fileName)
+                        if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.open(url) }
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                    .help("用 Word 打开代理意见；外部编辑保存后应用会自动检测并更新")
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Theme.panel)
+            Divider().overlay(Theme.border)
+            if app.evidenceOpinionGenerating || !app.evidenceOpinionStatus.isEmpty || app.evidenceOpinionError != nil {
+                VStack(alignment: .leading, spacing: 3) {
+                    if app.evidenceOpinionGenerating {
+                        ProgressView(value: 0.55).tint(Theme.purple)
+                    }
+                    if let error = app.evidenceOpinionError, !error.isEmpty {
+                        Text(error).scaledFont(size: 9.5).foregroundStyle(Theme.red)
+                    } else if !app.evidenceOpinionStatus.isEmpty {
+                        Text(app.evidenceOpinionStatus).scaledFont(size: 9.5).foregroundStyle(Theme.green).lineLimit(2)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Theme.panelAlt.opacity(0.5))
+                Divider().overlay(Theme.border)
+            }
+            if opinionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !app.evidenceOpinionGenerating {
+                VStack(spacing: 10) {
+                    Image(systemName: "doc.badge.plus")
+                        .scaledFont(size: 26, weight: .light)
+                        .foregroundStyle(Theme.muted)
+                    Text("还没有代理意见")
+                        .scaledFont(size: 12, weight: .semibold)
+                        .foregroundStyle(Theme.secondary)
+                    Text("点击「生成代理意见」，基于左侧阅卷报告起草；生成后在此与报告并列显示、可直接编辑，并自动保存为工作目录 Word。")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.muted)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(2.5)
+                        .padding(.horizontal, 18)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                EvidenceDocumentEditor(
+                    text: $opinionText,
+                    baselineText: opinionBaselineText,
+                    sourceText: opinionSourceText,
+                    sourceRTF: opinionSourceRTF,
+                    isMarkdownSource: false,
+                    reloadToken: opinionReloadToken,
+                    bridge: opinionBridge,
+                    onEdit: {
+                        scheduleOpinionSave(recordID: record.id)
+                    },
+                    onAskSelection: { selected in
+                        guard !app.evidenceOpinionGenerating else { return }
+                        opinionPromptExcerpt = selected
+                        opinionPromptIsRevision = true
+                        opinionPromptText = ""
+                        showOpinionPrompt = true
+                    }
+                )
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "info.circle")
+                    .scaledFont(size: 8.5)
+                    .foregroundStyle(Theme.muted)
+                Text("选中文字右键或点「选中追问」可追加提示词；编辑自动保存到工作目录；外部 Word 保存后自动同步")
+                    .scaledFont(size: 8.5)
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Theme.panel)
+        }
+        .frame(minWidth: 390, idealWidth: 480, maxWidth: 620)
+        .background(Theme.bg)
+    }
+
+    private func scheduleOpinionSave(recordID: String) {
+        opinionSaveTask?.cancel()
+        let text = opinionText
+        let rtf = opinionBridge.cleanRTF()
+        opinionSaveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled else { return }
+            app.saveEvidenceOpinionDraft(recordID: recordID, text: text, rtfBase64: rtf)
+        }
+    }
+
+    private func loadOpinion(_ record: EvidenceReviewRecord) {
+        let opinion = record.opinion
+        opinionText = opinion?.text ?? ""
+        opinionBaselineText = opinion?.text ?? ""
+        opinionSourceText = opinion?.text ?? ""
+        opinionSourceRTF = opinion?.rtfBase64
+        opinionReloadToken = UUID().uuidString
+        opinionLoadedID = opinion?.id
+        opinionLoadedUpdatedAt = opinion?.updatedAt
+    }
+
     // MARK: - 右侧：段落分析与跳转 + 底部追问
 
     private func rightAnalysisPanel(_ record: EvidenceReviewRecord) -> some View {
@@ -768,7 +972,7 @@ struct EvidenceReviewWindowView: View {
             Divider().overlay(Theme.border)
             followUpBox(record)
         }
-        .frame(width: 390)
+        .frame(width: 330)
         .background(Theme.panel)
     }
 

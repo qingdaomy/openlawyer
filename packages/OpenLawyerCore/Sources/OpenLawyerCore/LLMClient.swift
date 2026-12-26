@@ -66,6 +66,15 @@ public final class LLMClient {
         return URLSession(configuration: config)
     }()
 
+    private static func makeSession(timeout: TimeInterval) -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.timeoutIntervalForRequest = max(5, timeout)
+        config.timeoutIntervalForResource = max(10, timeout * 1.5)
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }
+
     public init() {}
 
     public func complete(
@@ -76,7 +85,8 @@ public final class LLMClient {
         mimeType: String = "image/jpeg",
         temperature: Double = 0.3,
         maxTokens: Int? = nil,
-        allowReasoningFallback: Bool = true
+        allowReasoningFallback: Bool = true,
+        disableThinking: Bool = false
     ) async throws -> String {
         let completion = try await completeOnce(
             settings: settings,
@@ -86,7 +96,8 @@ public final class LLMClient {
             ],
             temperature: temperature,
             maxTokens: maxTokens,
-            allowReasoningFallback: allowReasoningFallback
+            allowReasoningFallback: allowReasoningFallback,
+            disableThinking: disableThinking
         )
         return completion.text
     }
@@ -102,7 +113,9 @@ public final class LLMClient {
         temperature: Double = 0.3,
         maxTokens: Int = 8192,
         maxRounds: Int = 8,
-        allowReasoningFallback: Bool = true
+        allowReasoningFallback: Bool = true,
+        requestTimeout: TimeInterval = 240,
+        disableThinking: Bool = false
     ) async throws -> String {
         try await completeLongStatus(
             settings: settings,
@@ -113,7 +126,9 @@ public final class LLMClient {
             temperature: temperature,
             maxTokens: maxTokens,
             maxRounds: maxRounds,
-            allowReasoningFallback: allowReasoningFallback
+            allowReasoningFallback: allowReasoningFallback,
+            requestTimeout: requestTimeout,
+            disableThinking: disableThinking
         ).text
     }
 
@@ -127,7 +142,9 @@ public final class LLMClient {
         temperature: Double = 0.3,
         maxTokens: Int = 8192,
         maxRounds: Int = 8,
-        allowReasoningFallback: Bool = true
+        allowReasoningFallback: Bool = true,
+        requestTimeout: TimeInterval = 240,
+        disableThinking: Bool = false
     ) async throws -> (text: String, truncated: Bool) {
         var messages: [[String: Any]] = [
             ["role": "system", "content": system],
@@ -142,7 +159,9 @@ public final class LLMClient {
                 messages: messages,
                 temperature: temperature,
                 maxTokens: maxTokens,
-                allowReasoningFallback: allowReasoningFallback
+                allowReasoningFallback: allowReasoningFallback,
+                requestTimeout: requestTimeout,
+                disableThinking: disableThinking
             )
             var piece = completion.text
             if round > 0, !accumulated.isEmpty {
@@ -178,7 +197,9 @@ public final class LLMClient {
         messages: [[String: Any]],
         temperature: Double,
         maxTokens: Int?,
-        allowReasoningFallback: Bool
+        allowReasoningFallback: Bool,
+        requestTimeout: TimeInterval = 240,
+        disableThinking: Bool = false
     ) async throws -> LLMCompletion {
         var base = settings.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !base.isEmpty else { throw LLMError.missingBaseURL }
@@ -191,7 +212,7 @@ public final class LLMClient {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 240
+        request.timeoutInterval = requestTimeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("openlawyer-team", forHTTPHeaderField: "x-opencode-session")
@@ -203,41 +224,63 @@ public final class LLMClient {
             "stream": false
         ]
         if let maxTokens { payload["max_tokens"] = maxTokens }
+        if disableThinking { payload["thinking"] = ["type": "disabled"] }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         var lastNetworkError: Error?
-        let sessions: [URLSession] = [Self.directSession, .shared]
+        let sessions: [URLSession] = [Self.makeSession(timeout: requestTimeout), .shared]
         for (sessionIndex, session) in sessions.enumerated() {
-            do {
-                var lastEmptyError: Error?
-                for attempt in 0..<2 {
-                    let (data, response) = try await session.data(for: request)
-                    guard let http = response as? HTTPURLResponse else { throw LLMError.decoding }
-                    guard (200..<300).contains(http.statusCode) else {
-                        throw LLMError.http(http.statusCode, String(data: data, encoding: .utf8) ?? "")
+            var lastEmptyError: Error?
+            var emptyAttempts = 0
+            var transientAttempts = 0
+            requestLoop: while true {
+                let (data, response): (Data, URLResponse)
+                do {
+                    (data, response) = try await session.data(for: request)
+                } catch let error as URLError {
+                    // 直连遇到“连不上/代理异常”再回退系统代理会话；超时/取消立即返回，避免把 75 秒拖成 150 秒。
+                    if sessionIndex == 0, error.code != .timedOut, error.code != .cancelled {
+                        lastNetworkError = error
+                        break requestLoop
                     }
-
-                    if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                       let error = object["error"] {
-                        if let dict = error as? [String: Any],
-                           let message = dict["message"] as? String, !message.isEmpty {
-                            throw LLMError.http(http.statusCode, message)
-                        }
-                        throw LLMError.http(http.statusCode, String(describing: error))
-                    }
-
-                    do {
-                        return try Self.extractCompletion(from: data, allowReasoningFallback: allowReasoningFallback)
-                    } catch LLMError.empty {
-                        lastEmptyError = LLMError.empty
-                        if attempt == 0 { continue }
-                    }
+                    throw error
                 }
-                throw lastEmptyError ?? LLMError.empty
-            } catch let error as URLError where sessionIndex == 0 {
-                lastNetworkError = error
-                continue
+                guard let http = response as? HTTPURLResponse else { throw LLMError.decoding }
+                guard (200..<300).contains(http.statusCode) else {
+                    let body = String(data: data, encoding: .utf8) ?? ""
+                    // 并发较高时服务商偶发 429/5xx：短退避重试，避免任务直接失败走兜底。
+                    if http.statusCode == 429 || (500...599).contains(http.statusCode), transientAttempts < 2 {
+                        transientAttempts += 1
+                        let delay = UInt64(900_000_000 * transientAttempts)
+                        try? await Task.sleep(nanoseconds: delay)
+                        continue requestLoop
+                    }
+                    throw LLMError.http(http.statusCode, body)
+                }
+
+                if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let error = object["error"] {
+                    if let dict = error as? [String: Any],
+                       let message = dict["message"] as? String, !message.isEmpty {
+                        throw LLMError.http(http.statusCode, message)
+                    }
+                    throw LLMError.http(http.statusCode, String(describing: error))
+                }
+
+                do {
+                    return try Self.extractCompletion(from: data, allowReasoningFallback: allowReasoningFallback)
+                } catch LLMError.empty {
+                    lastEmptyError = LLMError.empty
+                    if emptyAttempts == 0 {
+                        emptyAttempts += 1
+                        continue requestLoop
+                    }
+                    throw LLMError.empty
+                }
             }
+            if let lastEmptyError { throw lastEmptyError }
+            if sessionIndex == 0, lastNetworkError != nil { continue }
+            throw lastNetworkError ?? LLMError.empty
         }
         throw lastNetworkError ?? LLMError.empty
     }

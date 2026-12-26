@@ -92,13 +92,16 @@ enum EvidenceDeliveryMatrix {
             parts.append("Excel 总台账")
         }
 
-        // 2) 案件提纲 Word（黄色底纹标冲突/缺口/待核实）
+        let snapshot = record.legalSnapshot ?? LegalSourceVerifier.snapshot(for: record.result)
+        let checklist = record.volumeDistillation?.checklistAudit
+        // 2) 案件提纲 Word（黄色底纹标冲突/缺口/待核实；V2+ 差异置顶）
         let briefTitle = "案件提纲"
         if let docx = CaseBriefDOCXBuilder.build(
             title: briefTitle,
             caseTypeTitle: record.caseTypeTitle,
             ledger: ledger,
-            legalSnapshot: record.legalSnapshot ?? LegalSourceVerifier.snapshot(for: record.result)
+            legalSnapshot: snapshot,
+            checklist: checklist
         ) {
             let url = dir.appendingPathComponent("案件提纲-\(record.caseTypeTitle)-\(stamp).docx")
             if (try? docx.write(to: url, options: .atomic)) != nil {
@@ -109,7 +112,6 @@ enum EvidenceDeliveryMatrix {
         }
 
         // 3) 法源与案例快照
-        let snapshot = record.legalSnapshot ?? LegalSourceVerifier.snapshot(for: record.result)
         let lawsURL = dir.appendingPathComponent("verified_laws.json")
         let casesURL = dir.appendingPathComponent("verified_cases.json")
         if let data = snapshot.lawsJSON().data(using: .utf8) {
@@ -123,6 +125,51 @@ enum EvidenceDeliveryMatrix {
             urls.append(casesURL)
         }
         parts.append("法源快照")
+
+        // 3.5) 交付质量强校验 + 证据补正指引 + 大白话手册 + 红军挑刺复核
+        let quality = EvidenceDeliveryValidator.validate(ledger: ledger, legalSnapshot: snapshot)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(quality) {
+            let url = dir.appendingPathComponent("delivery_validation.json")
+            try? data.write(to: url, options: .atomic)
+            EvidenceDeliveryManifest.append(type: "json", fileName: url.lastPathComponent, url: url, caseType: record.caseTypeTitle)
+            urls.append(url)
+            parts.append(quality.passed ? "质量校验通过" : "质量校验未通过")
+        }
+
+        func writeGuide(title: String, stem: String, body: String, word: Bool = true) {
+            let mdURL = dir.appendingPathComponent("\(stem)-\(stamp).md")
+            try? body.write(to: mdURL, atomically: true, encoding: .utf8)
+            EvidenceDeliveryManifest.append(type: "md", fileName: mdURL.lastPathComponent, url: mdURL, caseType: record.caseTypeTitle)
+            urls.append(mdURL)
+            if word {
+                let docxURL = dir.appendingPathComponent("\(stem)-\(stamp).docx")
+                if MarkdownDocumentExporter.writeWord(title: title, body: body, to: docxURL) {
+                    EvidenceDeliveryManifest.append(type: "docx", fileName: docxURL.lastPathComponent, url: docxURL, caseType: record.caseTypeTitle)
+                    urls.append(docxURL)
+                }
+            }
+            parts.append(stem)
+        }
+        writeGuide(title: "证据补正实操指引", stem: "证据补正实操指引", body: EvidenceAuxiliaryGuidesBuilder.supplementGuide(caseTypeTitle: record.caseTypeTitle, ledger: ledger))
+        writeGuide(title: "大白话案情解读与庭审应对手册", stem: "大白话案情解读与庭审应对手册", body: EvidenceAuxiliaryGuidesBuilder.plainHandbook(caseTypeTitle: record.caseTypeTitle, ledger: ledger, l1Summaries: record.volumeDistillation?.l1Summaries ?? []))
+        let redTeamBody = EvidenceRedTeamReviewBuilder.build(
+            caseTypeTitle: record.caseTypeTitle,
+            ledger: ledger,
+            report: record.result,
+            legalSnapshot: snapshot,
+            checklist: checklist
+        )
+        let existingReviews = EvidenceDeliveryManifest.existing().filter { $0.type == "red_team_review" }.count
+        let reviewVersion = existingReviews + 1
+        let reviewName = "red_team_review_V\(reviewVersion).md"
+        let reviewURL = dir.appendingPathComponent(reviewName)
+        try? redTeamBody.write(to: reviewURL, atomically: true, encoding: .utf8)
+        EvidenceDeliveryManifest.append(type: "red_team_review", fileName: reviewName, url: reviewURL, caseType: record.caseTypeTitle, version: reviewVersion)
+        urls.append(reviewURL)
+        parts.append("红军挑刺复核 \(reviewName)")
 
         // 4) .lawmap 加密映射信息
         if let vault = record.privacyVaultFile, !vault.isEmpty {

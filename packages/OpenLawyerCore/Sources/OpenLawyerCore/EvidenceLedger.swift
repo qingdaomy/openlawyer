@@ -294,6 +294,7 @@ public enum EvidenceLedgerBuilder {
             Int(chunk.id.replacingOccurrences(of: "L2-", with: ""))
         }.max() ?? 0
         var nextNumber = existingMax
+        let masker = privacyMapping.isEmpty ? nil : PrivacyMasker(mapping: privacyMapping)
         var newChunks: [EvidenceLedgerChunk] = []
         var newSummaries: [EvidenceLedgerFileSummary] = []
         let startOrder = previous.files.count
@@ -305,7 +306,16 @@ public enum EvidenceLedgerBuilder {
                 let paragraphs = splitParagraphs(pageText)
                 for (paragraphIndex, paragraphText) in paragraphs.enumerated() {
                     nextNumber += 1
-                    let modelText = privacyMapping.isEmpty ? paragraphText : PrivacyGate.mask(paragraphText, mapping: privacyMapping)
+                    let modelText: String
+                    if privacyMapping.isEmpty {
+                        modelText = paragraphText
+                    } else if privacyMapping.count <= 128 {
+                        modelText = masker?.mask(paragraphText) ?? ""
+                    } else {
+                        // 大映射（如整批裁判文书含上千机构名）不在分账阶段逐段做正则脱敏，
+                        // modelText 不参与模型调用或交付；原始正文只在本地用于检索与核验。
+                        modelText = ""
+                    }
                     newChunks.append(EvidenceLedgerChunk(
                         id: String(format: "L2-%05d", nextNumber),
                         order: nextNumber,
@@ -335,6 +345,17 @@ public enum EvidenceLedgerBuilder {
         let timeline = buildTimeline(chunks: chunks)
         let incremental = diff(previous: previous, currentFiles: files, currentChunks: chunks)
         let audit = auditReport(report: report, facts: facts, chunks: chunks, files: files, incremental: incremental)
+        // 补卷自动撞回 open_clues：用新切片检索未闭合线索，命中即标记 resolved 并补充关联切片。
+        var clues = previous.openClues ?? []
+        if !newChunks.isEmpty, !clues.isEmpty {
+            for index in clues.indices where !clues[index].resolved {
+                let hits = EvidenceRetriever.searchBM25(chunks: newChunks, query: clues[index].query, limit: 5)
+                if !hits.isEmpty {
+                    clues[index].resolved = true
+                    clues[index].relatedChunkIDs = Array(Set(clues[index].relatedChunkIDs + hits.map(\.chunkID))).sorted()
+                }
+            }
+        }
         let l0 = buildL0(
             caseTypeRaw: previous.caseTypeRaw,
             facts: facts,
@@ -362,7 +383,7 @@ public enum EvidenceLedgerBuilder {
             redactionCount: max(previous.redactionCount, privacyMapping.count),
             totalChars: chunks.reduce(0) { $0 + $1.charCount },
             entityGraph: EvidenceEntityGraph.build(from: chunks),
-            openClues: previous.openClues
+            openClues: clues
         )
     }
 
@@ -388,6 +409,7 @@ public enum EvidenceLedgerBuilder {
         var chunks: [EvidenceLedgerChunk] = []
         var totalChars = 0
         var chunkCounter = 0
+        let masker = privacyMapping.isEmpty ? nil : PrivacyMasker(mapping: privacyMapping)
 
         for (fileIndex, file) in files.enumerated() {
             let pages = splitPages(file.text)
@@ -398,7 +420,14 @@ public enum EvidenceLedgerBuilder {
                 for (paragraphIndex, paragraphText) in paragraphs.enumerated() {
                     chunkCounter += 1
                     let id = String(format: "L2-%05d", chunkCounter)
-                    let modelText = privacyMapping.isEmpty ? paragraphText : PrivacyGate.mask(paragraphText, mapping: privacyMapping)
+                    let modelText: String
+                    if privacyMapping.isEmpty {
+                        modelText = paragraphText
+                    } else if privacyMapping.count <= 128 {
+                        modelText = masker?.mask(paragraphText) ?? ""
+                    } else {
+                        modelText = ""
+                    }
                     let chunk = EvidenceLedgerChunk(
                         id: id,
                         order: chunkCounter,

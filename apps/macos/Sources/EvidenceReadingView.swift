@@ -1415,6 +1415,7 @@ struct EvidenceReadingView: View {
     @State private var generating = false
     @State private var deepStatus = ""
     @State private var deepProgress: Double = 0
+    @State private var recognizedTaskTitles: [String] = []
     @State private var showCancelLoadingConfirm = false
     @State private var loadTasks: [UUID: Task<Void, Never>] = [:]
     @State private var loadTokens: [UUID: EvidenceLoadToken] = [:]
@@ -1762,6 +1763,7 @@ struct EvidenceReadingView: View {
                 generating: $generating,
                 deepProgress: $deepProgress,
                 deepStatus: $deepStatus,
+                recognizedTaskTitles: recognizedTaskTitles,
                 cancelAction: { cancelContentLoading() }
             )
             .environmentObject(app)
@@ -2573,6 +2575,8 @@ struct EvidenceReadingView: View {
         let inputURLs = expandInputURLs(urls)
         let initialPassword = detectedPassword(from: caseFacts)
             ?? (pdfPassword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : pdfPassword.trimmingCharacters(in: .whitespacesAndNewlines))
+        var seenKeys = Set(files.map { "\($0.name.lowercased())|\($0.size)" })
+        var skippedDuplicates = 0
         for url in inputURLs {
             let values = try? url.resourceValues(forKeys: [.fileSizeKey])
             let size = Int64(values?.fileSize ?? 0)
@@ -2580,9 +2584,17 @@ struct EvidenceReadingView: View {
                 errorMessage = "文件「\(url.lastPathComponent)」超过 1.5GB 上限，未添加。"
                 continue
             }
+            let key = "\(url.lastPathComponent.lowercased())|\(size)"
+            if !seenKeys.insert(key).inserted {
+                skippedDuplicates += 1
+                continue
+            }
             var file = EvidenceReadingFile(url: url, name: url.lastPathComponent, size: size)
             file.status = .queued
             files.append(file)
+        }
+        if skippedDuplicates > 0 {
+            app.showToast("已自动跳过 \(skippedDuplicates) 个重复文件（同名同大小，避免重复 OCR/重复分析）")
         }
         if !files.contains(where: { $0.status == .queued }) { return }
         showProcessPopup = true
@@ -2692,6 +2704,13 @@ struct EvidenceReadingView: View {
         let token = EvidenceLoadToken()
         loadTokens[id]?.cancel()
         loadTokens[id] = token
+        // 同一文件内容未变时直接复用本地解析/OCR 缓存（重复测试同一卷宗可秒读）；磁盘读取放到后台避免主线程卡顿。
+        let cached = await Task.detached(priority: .userInitiated) { EvidenceTextCache.load(url: url) }.value
+        if let cached, !token.isCancelled {
+            applyOutcome(.success((cached.text, cached.truncated)), to: id, token: token)
+            loadTokens.removeValue(forKey: id)
+            return
+        }
         let outcome = await Task.detached(priority: .userInitiated) {
             EvidenceFileReader.read(
                 url: url,
@@ -2705,6 +2724,11 @@ struct EvidenceReadingView: View {
                 }
             )
         }.value
+        if !token.isCancelled, case .success(let (text, truncated)) = outcome {
+            Task.detached(priority: .utility) {
+                EvidenceTextCache.save(url: url, text: text, truncated: truncated)
+            }
+        }
         if !token.isCancelled, let current = loadTokens[id], current === token {
             applyOutcome(outcome, to: id, token: token)
         }
@@ -2844,9 +2868,13 @@ struct EvidenceReadingView: View {
         volumeDistillation: VolumeDistillationResult? = nil,
         electronicSummary: ElectronicDataSummary? = nil,
         legalRegionCode: String? = nil
-    ) {
+    ) async {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
+        deepProgress = max(deepProgress, 0.97)
+        deepStatus = "正在建立证据总分账、Checklist 覆盖审计与交付文件…"
+        LargeCaseDistiller.appendLog("saveCompletedReview start: report \(clean.count) chars, files \(files.count)")
+        let sourceFiles = files.map { EvidenceLedgerSourceFile(name: $0.name, text: $0.text) }
         let context = files.enumerated().map { index, file in
             "【证据文件 \(index + 1)：\(file.name)】\n\(file.text)"
         }.joined(separator: "\n\n")
@@ -2854,17 +2882,47 @@ struct EvidenceReadingView: View {
         let plain = attributed.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let documentText = plain.isEmpty ? clean : plain
         let rtf = EvidenceDocumentRenderer.cleanRTF(from: attributed)
-        let ledger = EvidenceLedgerBuilder.build(
-            caseTypeRaw: caseType.rawValue,
-            facts: facts,
-            files: files.map { EvidenceLedgerSourceFile(name: $0.name, text: $0.text) },
-            report: documentText,
-            previous: previousLedger,
-            privacyMapping: privacyMapping,
-            privacyRedacted: privacyRedacted
-        )
+        let ledgerStart = Date()
+        // 大案卷分账构建、切片审计与 Checklist 覆盖率计算都是纯本地 CPU 任务，放后台执行避免主线程转圈。
+        let caseTypeRawCopy = caseType.rawValue
+        let factsCopy = facts
+        let privacyMappingCopy = privacyMapping
+        let privacyRedactedCopy = privacyRedacted
+        let volumeCopy = volumeDistillation
+        let prepared = await Task.detached(priority: .userInitiated) { () -> (EvidenceLedger, ChecklistCoverageReport?) in
+            let built = EvidenceLedgerBuilder.build(
+                caseTypeRaw: caseTypeRawCopy,
+                facts: factsCopy,
+                files: sourceFiles,
+                report: documentText,
+                previous: previousLedger,
+                privacyMapping: privacyMappingCopy,
+                privacyRedacted: privacyRedactedCopy
+            )
+            var audit: ChecklistCoverageReport? = nil
+            if let volume = volumeCopy {
+                audit = EvidenceChecklistAuditor.audit(
+                    caseTypeRaw: caseTypeRawCopy,
+                    facts: factsCopy,
+                    report: documentText,
+                    chunks: built.chunks,
+                    l1Summaries: volume.l1Summaries,
+                    units: volume.units
+                )
+            }
+            return (built, audit)
+        }.value
+        let ledger = prepared.0
+        deepProgress = max(deepProgress, 0.98)
+        deepStatus = "正在写入 Word 文档、交付矩阵与本地脱敏映射…"
+        LargeCaseDistiller.appendLog("ledger built in \(String(format: "%.1f", Date().timeIntervalSince(ledgerStart)))s: chunks \(ledger.chunks.count)")
         let regionCode = LegalRegions.region(code: legalRegionCode ?? app.settings.effectiveLegalRegion).code
         let legalSnapshot = LegalSourceVerifier.snapshot(for: documentText, regionCode: regionCode)
+        var finalVolumeDistillation = volumeDistillation
+        if var volume = finalVolumeDistillation {
+            volume.checklistAudit = prepared.1
+            finalVolumeDistillation = volume
+        }
         var record = EvidenceReviewRecord(
             id: recordID,
             caseTypeRaw: caseType.rawValue,
@@ -2889,7 +2947,7 @@ struct EvidenceReadingView: View {
             privacyMapping: privacyMapping.isEmpty ? nil : privacyMapping,
             privacyRedacted: privacyRedacted,
             legalSnapshot: legalSnapshot,
-            volumeDistillation: volumeDistillation,
+            volumeDistillation: finalVolumeDistillation,
             electronicSummary: electronicSummary,
             learnedSkillID: nil,
             learnedSkillName: nil,
@@ -2897,7 +2955,7 @@ struct EvidenceReadingView: View {
             visualPrivacyMode: nil,
             legalRegionCode: regionCode
         )
-        if let volume = volumeDistillation {
+        if let volume = finalVolumeDistillation {
             let skill = LargeCaseSkillExtractor.extract(
                 caseTypeRaw: caseType.rawValue,
                 caseTypeTitle: caseType.title,
@@ -2925,6 +2983,12 @@ struct EvidenceReadingView: View {
         )
         app.saveEvidenceReview(record)
         EvidenceReviewWindowPresenter.shared.open(app: app)
+        let promptText = facts
+        // 任务规划固定包含《律师代理意见》：提示词已要求则按任务生成；未要求则阅卷后自动追加生成。
+        LargeCaseDistiller.appendLog("opinion task auto-start (explicit=\(EvidenceTaskPlan.build(caseTypeRaw: caseType.rawValue, includeChecklist: true, facts: promptText).explicitOpinion))")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            app.generateEvidenceOpinion(instruction: promptText, selectedText: nil, isRevision: false)
+        }
     }
 
     private func reviewResultCard(_ review: EvidenceReviewRecord) -> some View {
@@ -3181,6 +3245,15 @@ struct EvidenceReadingView: View {
         let willUseVolumeDistillation = !deepMode && LargeCaseDistiller.shouldUse(files: volumeProbeFiles, caseTypeRaw: effectiveCaseType.rawValue)
         // 大案卷走按卷蒸馏 + L2 硬门禁 + L1 Map-Reduce + L0 总账；普通/深度阅卷沿用原有流程。
         let useDeepReview = deepMode || (totalEvidenceChars > 90_000 && !willUseVolumeDistillation)
+        let startPlanFacts = sanitizedFacts + (selectedMaterials.contains(.timeline) ? " 时间轴" : "")
+        let startTaskPlan = EvidenceTaskPlan.build(
+            caseTypeRaw: effectiveCaseType.rawValue,
+            includeChecklist: selectedMaterials.contains(.checklist),
+            facts: startPlanFacts
+        )
+        recognizedTaskTitles = startTaskPlan.items.map { item in
+            item.isAppendedAfterReview ? "\(item.title)（阅卷后自动追加）" : item.title
+        }
         // 严格尊重律师选择：民事/行政案件不会因为材料里出现个别字眼自动切成刑事分析。
         if autoMatchSkills {
             recomputeAutoMatchedSkills()
@@ -3251,7 +3324,12 @@ struct EvidenceReadingView: View {
             var privacyMap: [String: String] = [:]
             if usePrivacyRedaction {
                 let texts = readableFiles.map(\.text) + [sanitizedFacts]
-                let batch = PrivacyGate.redactBatch(texts, extraSensitive: extraSensitive)
+                let extraSnapshot = extraSensitive
+                // 大卷宗脱敏正则处理很重，必须在后台执行，避免阻塞主线程出现鼠标转圈。
+                let batch = await Task.detached(priority: .userInitiated) {
+                    PrivacyGate.redactBatch(texts, extraSensitive: extraSnapshot)
+                }.value
+                guard reviewRunID == runID, !Task.isCancelled else { return }
                 privacyMap = batch.mapping
                 if batch.texts.count == texts.count {
                     for index in readableFiles.indices {
@@ -3331,8 +3409,11 @@ struct EvidenceReadingView: View {
                     )
                     guard reviewRunID == runID, !Task.isCancelled else { return }
                     volumeResult = result
-                    distilledContext = result.l0MasterLedger + "\n\n## L1 分类摘要\n" + result.l1Summaries.map { "### \($0.category)\n\($0.summary)" }.joined(separator: "\n\n")
-                    deepStatus = result.summaryText
+                    let l0Brief = String(result.l0MasterLedger.prefix(25_000))
+                    let l1Brief = result.l1Summaries.map { "### \($0.category)\n\(String($0.summary.prefix(700)))" }.joined(separator: "\n\n")
+                    distilledContext = l0Brief + "\n\n## L1 争点摘要（节选）\n" + l1Brief
+                    deepProgress = max(deepProgress, 0.88)
+                    deepStatus = result.summaryText + "；正在生成阅卷分析报告与专项任务…"
                 } catch {
                     guard reviewRunID == runID else { return }
                     generating = false
@@ -3368,7 +3449,7 @@ struct EvidenceReadingView: View {
                         errorMessage = "模型没有返回阅卷结果，请重试。"
                     } else {
                         let restored = privacyMap.isEmpty ? cleaned : PrivacyGate.restore(cleaned, mapping: privacyMap)
-                        saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction, recordID: reviewRecordID, volumeDistillation: volumeResult, electronicSummary: electronicSummaryValue, legalRegionCode: legalRegionCode)
+                        await saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction, recordID: reviewRecordID, volumeDistillation: volumeResult, electronicSummary: electronicSummaryValue, legalRegionCode: legalRegionCode)
                     }
                 } catch {
                     guard reviewRunID == runID, !Task.isCancelled else { return }
@@ -3397,44 +3478,15 @@ struct EvidenceReadingView: View {
             }
         }
 
-        var tasks: [String] = []
-        if materials.contains(.checklist) {
-            switch caseType {
-            case .civil:
-                tasks.append("""
-                一、证据清单
-                输出 Markdown 表格，列包括：序号 | 证据名称 | 证据来源/形式 | 证明目的 | 关键内容摘录 | 质证要点/风险。按证据对案件事实的证明方向合理编号；如果材料不足以确定某项，写【待核实：需核对原件】，不得编造。最后单独列出“建议补充证据”（如需要）。
-                """)
-            case .criminal:
-                tasks.append("""
-                一、刑事证据清单
-                输出 Markdown 表格，列包括：序号 | 证据名称 | 法定证据种类（物证/书证/证人证言/被害人陈述/犯罪嫌疑人、被告人供述和辩解/鉴定意见/勘验检查辨认侦查实验等笔录/视听资料、电子数据） | 来源及取证程序 | 证明内容 | 合法性/真实性/关联性审查 | 质证与辩护要点。继续输出“证据链与证明标准分析”：按待证事实列出关键证据、证据缺口、非法证据排除线索、有利与不利情节；不能确认的写【待核实：需核对原件】。
-                """)
-            case .admin:
-                tasks.append("""
-                一、行政案件证据清单
-                输出 Markdown 表格，列包括：序号 | 证据名称 | 证据类型（职权依据/程序证据/事实证据/法律适用依据） | 来源及形成时间 | 证明内容 | 质证与合法性审查要点。继续输出“行政行为合法性审查”：分主体与职权、事实与证据、法定程序、法律适用、裁量是否明显不当逐项分析，并提示被告举证责任及原告需补强的证据；不能确认的写【待核实：需核对原件】。
-                """)
-            }
-        }
-        if materials.contains(.timeline) {
-            switch caseType {
-            case .civil:
-                tasks.append("""
-                二、诉讼可视化 · 案件时间轴
-                先输出按时间先后排序的 Markdown 表格，列包括：时间 | 事件 | 依据（证据文件） | 备注/争议点。时间无法确定的写【时间待核实】，不要猜测。随后输出“事实梳理”和“争议焦点”小节，指出证据之间或证据与案情描述之间的矛盾。
-                """)
-            case .criminal:
-                tasks.append("""
-                二、刑事诉讼可视化 · 程序与事实时间轴
-                先输出按时间先后排序的 Markdown 表格，列包括：时间 | 事件/诉讼程序节点（如案发、报案、立案、拘留、逮捕、侦查终结、移送审查起诉、提起公诉、开庭、判决等，仅写材料中出现或可确认的节点） | 依据（证据文件） | 备注/争点。时间无法确定的写【时间待核实】。随后输出“事实还原”“控辩争议焦点”“量刑与程序情节”小节，并标明证据之间的矛盾与缺口。
-                """)
-            case .admin:
-                tasks.append("""
-                二、行政诉讼可视化 · 行政程序与事实时间轴
-                先输出按时间先后排序的 Markdown 表格，列包括：时间 | 行政行为/程序节点（如申请、受理、调查、告知、听证、决定、送达、复议、起诉等，仅写材料中出现或可确认的节点） | 依据（证据文件） | 备注/争议点。时间无法确定的写【时间待核实】。随后输出“行政争议梳理”“原被告主张对比”“争议焦点”小节，并指出程序违法或证据不足之处。
-                """)
-            }
+        let plannerFacts = sanitizedFacts + (materials.contains(.timeline) ? " 时间轴" : "")
+        let reportTaskPlan = EvidenceTaskPlan.build(
+            caseTypeRaw: effectiveCaseType.rawValue,
+            includeChecklist: materials.contains(.checklist),
+            facts: plannerFacts
+        )
+        let tasks: [String] = reportTaskPlan.reportItems.compactMap { item in
+            let text = EvidenceTaskPlan.reportPrompt(for: item.kind, caseTypeRaw: effectiveCaseType.rawValue)
+            return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
         }
         let userPrompt = """
         适用法域：\(legalRegion.name)（\(legalRegion.legalSystem)）
@@ -3448,7 +3500,7 @@ struct EvidenceReadingView: View {
         证据材料：
         \(evidenceBlocks.joined(separator: "\n\n"))
 
-        严格要求：只能依据以上证据材料和案情描述分析；证据记载、当事人陈述与你的推断必须区分；不得虚构证据、时间、金额、法条、案例或案件细节；不能确认的内容统一标注【待核实：需核对原件】。使用简体中文，直接输出结果，不要寒暄。
+        严格要求：只能依据以上证据材料和案情描述分析；证据记载、当事人陈述与你的推断必须区分；不得虚构证据、时间、金额、法条、案例或案件细节；不能确认的内容统一标注【待核实：需核对原件】。使用简体中文，直接输出结果，不要寒暄。报告总长度控制在 8,000–10,000 个汉字，各专项任务精炼要点化，避免在不同章节重复展开同一事实；证据清单用简表。
         """
         let roleGuidance: String
         switch caseType {
@@ -3470,15 +3522,25 @@ struct EvidenceReadingView: View {
         """
 
             do {
+                deepProgress = max(deepProgress, 0.90)
+                deepStatus = "正在汇总生成《阅卷分析报告》与专项任务（证据清单/时间轴/办案思路/人物关系图/起诉状补充清单）…"
+                LargeCaseDistiller.appendLog("report generation start: prompt \(userPrompt.count) chars, tasks \(tasks.count)")
+                let reportStartedAt = Date()
                 var reply = try await LLMClient().completeLong(
                     settings: settings,
                     system: systemPrompt,
                     user: userPrompt,
                     temperature: 0.2,
                     maxTokens: 8192,
-                    maxRounds: 6
+                    maxRounds: 2,
+                    allowReasoningFallback: false,
+                    requestTimeout: 240,
+                    disableThinking: true
                 )
+                LargeCaseDistiller.appendLog("report generation done in \(String(format: "%.1f", Date().timeIntervalSince(reportStartedAt)))s: \(reply.count) chars")
                 guard reviewRunID == runID, !Task.isCancelled else { return }
+                deepProgress = max(deepProgress, 0.95)
+                deepStatus = "阅卷分析报告已生成，正在建立证据总分账与交付文件…"
                 var cleaned = DocumentTextCleaner.clean(reply)
                 if cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     cleaned = reply
@@ -3495,7 +3557,10 @@ struct EvidenceReadingView: View {
                         user: repairUser,
                         temperature: 0.2,
                         maxTokens: 8192,
-                        maxRounds: 6
+                        maxRounds: 2,
+                        allowReasoningFallback: false,
+                        requestTimeout: 240,
+                        disableThinking: true
                     ) {
                         guard reviewRunID == runID, !Task.isCancelled else { return }
                         var repaired = DocumentTextCleaner.clean(repairedReply).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3517,7 +3582,7 @@ struct EvidenceReadingView: View {
                     errorMessage = "模型没有返回阅卷结果，请重试。"
                 } else {
                     let restored = privacyMap.isEmpty ? cleaned : PrivacyGate.restore(cleaned, mapping: privacyMap)
-                    saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction, recordID: reviewRecordID, volumeDistillation: volumeResult, electronicSummary: electronicSummaryValue, legalRegionCode: legalRegionCode)
+                    await saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction, recordID: reviewRecordID, volumeDistillation: volumeResult, electronicSummary: electronicSummaryValue, legalRegionCode: legalRegionCode)
                 }
             } catch {
                 guard reviewRunID == runID, !Task.isCancelled else { return }
@@ -3543,6 +3608,7 @@ private struct EvidenceProcessPopup: View {
     @Binding var generating: Bool
     @Binding var deepProgress: Double
     @Binding var deepStatus: String
+    let recognizedTaskTitles: [String]
     let cancelAction: () -> Void
 
     @State private var confirmCancel = false
@@ -3865,8 +3931,9 @@ private struct EvidenceProcessPopup: View {
                     ? [
                         ("1", "解析证据材料并按卷分组", 0.05),
                         ("2", "L2 按卷并行蒸馏 + 完整性硬门禁", 0.55),
-                        ("3", "L1 争点摘要 + L0 全局总账", 0.95),
-                        ("4", "生成阅卷分析报告并整理结果", 1.01)
+                        ("3", "L1 争点摘要 + L0 全局总账", 0.86),
+                        ("4", "生成阅卷分析报告并整理结果", 0.97),
+                        ("5", "生成《律师代理意见》并保存到工作目录 Word", 1.01)
                     ]
                     : [
                         ("1", "解析证据材料并分组", 0.08),
@@ -3908,6 +3975,33 @@ private struct EvidenceProcessPopup: View {
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.panel))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.accent.opacity(0.35), lineWidth: 1))
+
+                if !recognizedTaskTitles.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checklist")
+                                .scaledFont(size: 11, weight: .semibold)
+                                .foregroundStyle(Theme.accent)
+                            Text("本次识别任务（\(recognizedTaskTitles.count) 项）")
+                                .scaledFont(size: 11, weight: .semibold)
+                                .foregroundStyle(Theme.text)
+                        }
+                        ForEach(Array(recognizedTaskTitles.enumerated()), id: \.offset) { index, title in
+                            HStack(alignment: .top, spacing: 6) {
+                                Text("\(index + 1).")
+                                    .scaledMono(9)
+                                    .foregroundStyle(Theme.accent)
+                                Text(title)
+                                    .scaledFont(size: 10)
+                                    .foregroundStyle(Theme.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .padding(11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.panelAlt.opacity(0.65)))
+                }
 
                 if fraction > 0 {
                     VStack(alignment: .leading, spacing: 8) {

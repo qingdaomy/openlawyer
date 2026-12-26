@@ -48,7 +48,7 @@ final class LargeCaseAndDeliveryTests: XCTestCase {
     func testDisputeMapReduceBatchPlanning() {
         let short = ["第一类事实摘要", "第二类事实摘要"]
         XCTAssertEqual(VolumeDistillationPlanner.disputeBatches(texts: short).count, 1)
-        let longTexts = (1...4).map { _ in String(repeating: "事实与证据坐标", count: 800) }
+        let longTexts = (1...4).map { _ in String(repeating: "事实与证据坐标", count: 3000) }
         let batches = VolumeDistillationPlanner.disputeBatches(texts: longTexts)
         XCTAssertGreaterThan(batches.count, 1)
         XCTAssertEqual(Set(batches.flatMap { $0 }), Set(0..<longTexts.count))

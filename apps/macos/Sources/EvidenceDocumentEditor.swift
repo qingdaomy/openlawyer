@@ -491,6 +491,13 @@ final class EvidenceEditorBridge {
         return EvidenceDocumentRenderer.cleanRTF(from: storage)
     }
 
+    func selectedText() -> String {
+        guard let textView else { return "" }
+        let range = textView.selectedRange()
+        guard range.length > 0, range.location >= 0, range.location + range.length <= (textView.string as NSString).length else { return "" }
+        return (textView.string as NSString).substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     func redlineRTF(old: String, new: String) -> String? {
         guard let textView, let storage = textView.textStorage else { return nil }
         let redline = EvidenceDocumentRenderer.redlineAttributed(base: storage, old: old, new: new)
@@ -577,6 +584,31 @@ final class EvidenceEditorBridge {
 
 // MARK: - Word 风格可编辑文本视图
 
+/// 支持右键菜单“用选中内容追问修改…”的 NSTextView。
+final class EvidenceTextView: NSTextView {
+    var onAskSelection: ((String) -> Void)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        let range = selectedRange()
+        if range.length > 0, onAskSelection != nil {
+            let item = NSMenuItem(title: "用选中内容追问修改…", action: #selector(askSelectionFromMenu), keyEquivalent: "")
+            item.target = self
+            menu.insertItem(item, at: 0)
+            menu.insertItem(NSMenuItem.separator(), at: 1)
+        }
+        return menu
+    }
+
+    @objc private func askSelectionFromMenu() {
+        let range = selectedRange()
+        guard range.length > 0, range.location >= 0, range.location + range.length <= (string as NSString).length else { return }
+        let selected = (string as NSString).substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !selected.isEmpty else { return }
+        onAskSelection?(selected)
+    }
+}
+
 struct EvidenceDocumentEditor: NSViewRepresentable {
     @Binding var text: String
     let baselineText: String
@@ -586,6 +618,7 @@ struct EvidenceDocumentEditor: NSViewRepresentable {
     let reloadToken: String
     let bridge: EvidenceEditorBridge
     let onEdit: () -> Void
+    var onAskSelection: ((String) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -601,7 +634,10 @@ struct EvidenceDocumentEditor: NSViewRepresentable {
         scrollView.borderType = .noBorder
 
         let initialSize = NSSize(width: 760, height: 600)
-        let textView = NSTextView(frame: NSRect(origin: .zero, size: initialSize))
+        let textView = EvidenceTextView(frame: NSRect(origin: .zero, size: initialSize))
+        textView.onAskSelection = { [weak coordinator = context.coordinator] selected in
+            coordinator?.parent.onAskSelection?(selected)
+        }
         textView.minSize = NSSize(width: 0, height: initialSize.height)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
@@ -641,6 +677,9 @@ struct EvidenceDocumentEditor: NSViewRepresentable {
         context.coordinator.parent = self
         context.coordinator.baselineText = baselineText
         bridge.onEdit = onEdit
+        (context.coordinator.textView as? EvidenceTextView)?.onAskSelection = { [weak coordinator = context.coordinator] selected in
+            coordinator?.parent.onAskSelection?(selected)
+        }
         if let textView = context.coordinator.textView {
             let targetWidth = max(320, scrollView.contentSize.width)
             if abs(textView.frame.width - targetWidth) > 1 {

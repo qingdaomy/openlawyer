@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import OpenLawyerCore
 
 /// 用 Core Text 手工排版并输出多页 A4 PDF。
 /// 不依赖打印面板，中文使用宋体正文 + 苹方标题，带页眉、页脚与页码。

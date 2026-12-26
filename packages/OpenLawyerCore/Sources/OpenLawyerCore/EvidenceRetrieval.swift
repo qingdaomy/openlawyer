@@ -334,12 +334,46 @@ public enum EvidenceRetriever {
         return hits.sorted { $0.score > $1.score }.prefix(limit).map { $0 }
     }
 
-    /// 四路融合检索：BM25 + 反向探针 + 实体图 2–4 跳；返回去重结果与命中数，未命中写入 open clues。
+    /// 电子数据 SQLite 底表统一检索：命中脱敏后底表中与查询相关的行，返回可回溯坐标。
+    public static func searchElectronicDatabase(path: String?, query: String, limit: Int = 8) -> [EvidenceSearchHit] {
+        guard let path, !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return [] }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        guard let db = try? Database(path: path) else { return [] }
+        let tokens = Set(tokenize(trimmed)).filter { $0.count >= 2 }
+        let rows = (try? db.query("SELECT id, source_file, row_index, redacted_text, matched_keywords FROM electronic_records LIMIT 20000") { row in
+            (row.int(0), row.string(1), row.int(2), row.string(3), row.string(4))
+        }) ?? []
+        var hits: [EvidenceSearchHit] = []
+        for (id, source, rowIndex, text, matchedKeywords) in rows {
+            let lower = text.lowercased()
+            let queryHit = lower.contains(trimmed.lowercased())
+            let tokenHits = tokens.filter { lower.contains($0) }
+            guard queryHit || !tokenHits.isEmpty else { continue }
+            let score = Double(tokenHits.count) + (queryHit ? 5.0 : 0.0)
+            hits.append(EvidenceSearchHit(
+                chunkID: "ET-\(id)",
+                fileName: source,
+                pageNumber: 1,
+                paragraphIndex: rowIndex,
+                coordinate: "\(source) · 第\(rowIndex)行",
+                text: text,
+                score: score,
+                matchedTerms: Array(tokenHits).sorted() + (queryHit ? [trimmed] : []),
+                route: "电子数据 SQLite",
+                hops: 0
+            ))
+        }
+        return hits.sorted { $0.score > $1.score }.prefix(limit).map { $0 }
+    }
+
+    /// 四路融合检索：BM25 + 反向探针 + 实体图 2–4 跳 + 电子数据 SQLite；返回去重结果与命中数，未命中写入 open clues。
     public static func search(
         ledger: EvidenceLedger,
         query: String,
         limit: Int = 12,
-        maxChars: Int = 3_000
+        maxChars: Int = 3_000,
+        electronicDBPath: String? = nil
     ) -> (hits: [EvidenceSearchHit], openClues: [EvidenceOpenClue], summary: String) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return ([], [], "请输入检索关键词或问题。") }
@@ -347,8 +381,9 @@ public enum EvidenceRetriever {
         let probe = reverseProbe(chunks: ledger.chunks, seedHits: bm25, limit: 6)
         let graph = ledger.entityGraph ?? EvidenceEntityGraph.build(from: ledger.chunks)
         let hops = multiHopTrace(graph: graph, chunks: ledger.chunks, query: trimmed, maxHops: 4, limit: 6)
+        let electronicHits = searchElectronicDatabase(path: electronicDBPath, query: trimmed, limit: 6)
         var best: [String: EvidenceSearchHit] = [:]
-        for hit in bm25 + probe + hops {
+        for hit in bm25 + probe + hops + electronicHits {
             if let existing = best[hit.chunkID] {
                 if hit.score > existing.score {
                     var combined = hit

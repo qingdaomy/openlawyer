@@ -72,9 +72,12 @@ public struct VolumeDistillationResult: Codable, Hashable, Sendable {
     public var l0MasterLedger: String
     public var totalSourceChars: Int
     public var totalDistilledChars: Int
+    public var checklistAudit: ChecklistCoverageReport?
+    public var elapsedSeconds: Double?
+    public var fallbackTaskIDs: [String]?
     public var createdAt: Date
 
-    public init(planTaskCount: Int, completedTaskCount: Int, barrierPassed: Bool, missingTaskIDs: [String], units: [L2DistilledUnit], l1Summaries: [L1DisputeSummary], l0MasterLedger: String, totalSourceChars: Int, totalDistilledChars: Int, createdAt: Date = Date()) {
+    public init(planTaskCount: Int, completedTaskCount: Int, barrierPassed: Bool, missingTaskIDs: [String], units: [L2DistilledUnit], l1Summaries: [L1DisputeSummary], l0MasterLedger: String, totalSourceChars: Int, totalDistilledChars: Int, checklistAudit: ChecklistCoverageReport? = nil, elapsedSeconds: Double? = nil, fallbackTaskIDs: [String]? = nil, createdAt: Date = Date()) {
         self.planTaskCount = planTaskCount
         self.completedTaskCount = completedTaskCount
         self.barrierPassed = barrierPassed
@@ -84,21 +87,30 @@ public struct VolumeDistillationResult: Codable, Hashable, Sendable {
         self.l0MasterLedger = l0MasterLedger
         self.totalSourceChars = totalSourceChars
         self.totalDistilledChars = totalDistilledChars
+        self.checklistAudit = checklistAudit
+        self.elapsedSeconds = elapsedSeconds
+        self.fallbackTaskIDs = fallbackTaskIDs
         self.createdAt = createdAt
     }
 
     public var summaryText: String {
-        "按卷蒸馏：\(completedTaskCount)/\(planTaskCount) 个 L2 任务完成\(barrierPassed ? "（硬门禁通过）" : "（硬门禁未通过：缺失 \(missingTaskIDs.joined(separator: "、"))）")；源文 \(totalSourceChars) 字 → 蒸馏后 \(totalDistilledChars) 字；L1 争点摘要 \(l1Summaries.count) 个。"
+        let timePart = elapsedSeconds.map { "；耗时 \(String(format: "%.1f", $0)) 秒" } ?? ""
+        let fallbackPart = (fallbackTaskIDs?.isEmpty == false) ? "；本地摘录兜底任务 \(fallbackTaskIDs?.count ?? 0) 个（\((fallbackTaskIDs ?? []).joined(separator: "、"))）" : ""
+        let base = "按卷蒸馏：\(completedTaskCount)/\(planTaskCount) 个 L2 任务完成\(barrierPassed ? "（硬门禁通过）" : "（硬门禁未通过：缺失 \(missingTaskIDs.joined(separator: "、"))）")；源文 \(totalSourceChars) 字 → 蒸馏后 \(totalDistilledChars) 字；L1 争点摘要 \(l1Summaries.count) 个\(timePart)\(fallbackPart)。"
+        if let audit = checklistAudit {
+            return base + "\n" + audit.summary
+        }
+        return base
     }
 }
 
 public enum VolumeDistillationPlanner {
-    public static let maxPagesPerTask = 30
-    public static let maxCharsPerTask = 24_000
-    public static let l1MapThreshold = 12_000
-    public static let l1BatchChars = 10_000
+    public static let maxPagesPerTask = 60
+    public static let maxCharsPerTask = 55_000
+    public static let l1MapThreshold = 70_000
+    public static let l1BatchChars = 45_000
 
-    /// 按文件/物理页拆分蒸馏任务：单任务不超过 30 页且不超过 24,000 字，保持原卷物理顺序。
+    /// 按文件/物理页拆分蒸馏任务：单任务不超过 60 页且不超过 55,000 字，保持原卷物理顺序。
     public static func plan(files: [EvidenceLedgerSourceFile], maxPages: Int = maxPagesPerTask, maxChars: Int = maxCharsPerTask) -> [EvidenceVolumeTask] {
         guard !files.isEmpty else { return [] }
         struct PageSlice {
@@ -195,23 +207,49 @@ public enum VolumeDistillationPlanner {
     public static func l2ValidationIssues(task: EvidenceVolumeTask, text: String) -> [String] {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var issues: [String] = []
-        if trimmed.count < 200 { issues.append("蒸馏底稿过短（\(trimmed.count) 字）") }
-        if EvidenceReviewCompleteness.endsAbruptly(trimmed) { issues.append("结尾疑似截断") }
+        if trimmed.count < 120 { issues.append("蒸馏底稿过短（\(trimmed.count) 字）") }
+        let endClean = trimmed.replacingOccurrences(of: #"[*_`#>\s]+$"#, with: "", options: .regularExpression)
+        if EvidenceReviewCompleteness.endsAbruptly(endClean) { issues.append("结尾疑似截断") }
         let hasPageCoordinate = trimmed.range(of: #"第\s*\d+\s*[-—~至]?\s*\d*\s*页"#, options: .regularExpression) != nil
             || trimmed.range(of: #"\d+\s*[-—~至]\s*\d+\s*页"#, options: .regularExpression) != nil
-        if !hasPageCoordinate { issues.append("缺少页码坐标") }
+            || trimmed.contains(task.id)
+        if !hasPageCoordinate { issues.append("缺少页码/任务坐标") }
         let hasFile = task.fileNames.contains { name in
             let stem = (name as NSString).deletingPathExtension
             return trimmed.contains(name) || (!stem.isEmpty && trimmed.contains(stem)) || (name.count > 6 && trimmed.contains(String(name.prefix(6))))
         }
-        if !hasFile { issues.append("未保留文件/卷册名称") }
+        if !hasFile && !trimmed.contains(task.id) { issues.append("未保留文件/卷册名称") }
         let markers = ["待核实", "矛盾", "缺口", "时间", "证据"]
         let hitCount = markers.filter { trimmed.contains($0) }.count
         if hitCount < 2 { issues.append("关键结构标记不足（需包含时间线/证据/矛盾缺口/待核实等）") }
         return issues
     }
 
-    /// 争点 Map-Reduce 规划：小体量 DIRECT，大体量按每批不超过 10,000 字切分。
+    /// 当模型连续失败/超时时的本地摘录兜底：保留任务页码范围与关键原文行，确保流程不中断、不丢页。
+    public static func localFallbackDistillation(task: EvidenceVolumeTask) -> String {
+        var lines: [String] = []
+        lines.append("【本地摘录兜底 · 模型未返回有效蒸馏底稿】")
+        lines.append("任务：\(task.id)；文件：\(task.fileNames.joined(separator: "、"))；页码范围：\(task.pageRanges.joined(separator: "；"))")
+        var used = 0
+        let maxChars = 4_000
+        for raw in task.text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            if used + line.count > maxChars { break }
+            // 优先保留页码标记、日期、金额、证据/待核实等关键行
+            if line.hasPrefix("[页码") || line.range(of: #"\d{4}\s*[年\-/.]|\d+\s*万元|\d+\s*元|第\s*\d+\s*页|待核实|矛盾|鉴定|转账|合同|借款|判决|笔录"#, options: .regularExpression) != nil {
+                lines.append(line)
+                used += line.count
+            }
+        }
+        if lines.count <= 2 {
+            lines.append(String(task.text.prefix(maxChars)))
+        }
+        lines.append("【待核实：需核对原件】本任务由本地摘录兜底，建议后续重试模型蒸馏补全。")
+        return lines.joined(separator: "\n")
+    }
+
+    /// 争点 Map-Reduce 规划：小体量 DIRECT，大体量按每批不超过 45,000 字切分。
     public static func disputeBatches(texts: [String], threshold: Int = l1MapThreshold, batchChars: Int = l1BatchChars) -> [[Int]] {
         let total = texts.reduce(0) { $0 + $1.count }
         guard total > threshold else { return texts.isEmpty ? [] : [Array(texts.indices)] }
@@ -252,7 +290,7 @@ public enum VolumeDistillationPlanner {
         1. 逐页核对页码与材料单元，不得合并或跳过任何页；
         2. 输出：① 本任务页范围与材料单元核对；② 时间线（精确到原页码与原文摘录）；③ 主体与关系；④ 行为、金额与资金流转；⑤ 关键原话/笔录变化（首次/稳定/改口/翻供若材料有）；⑥ 查封扣押冻结物品及电子数据提取情况；⑦ 鉴定/审计/检验要点；⑧ 矛盾、缺口与【待核实】事项；
         3. 每一个事实句尽量附坐标（文件名 + 第X页 + 原文短引）；无法确认必须写【待核实：需核对原件】。
-        4. 【完整优先，再求精炼】不设硬性字数上限，严禁为了压缩字数删减关键时间、金额、人物、页码、原话变化、矛盾、缺口与待核实；建议逐条要点化（原文短引每处≤40字），八部分结构必须齐全；内容较多时继续完整输出，系统会自动续写，不得省略、不得中途停止。
+        4. 【严格长度控制】全文必须控制在 1,300 个汉字以内（超出视为不合格）：八部分用短句/分号列要点，每部分 1–4 条；原文短引每处≤30字；禁止整段抄录、禁止重复原文、禁止展开论证。不得漏掉关键时间、金额、人物、页码、矛盾、缺口与待核实；如信息很多，只保留最关键事实与坐标。
         输出简体中文 Markdown，直接给蒸馏底稿，不要寒暄。
         """
     }
@@ -271,7 +309,7 @@ public enum VolumeDistillationPlanner {
         本任务原文材料：
         \(task.text)
 
-        请按 L2 中性事实蒸馏要求完整输出本任务蒸馏底稿；保留原页码坐标与文件/卷册名称；不设硬性字数上限，不得为压缩字数省略关键事实与待核实项；内容较多时继续输出完整，系统会自动续写。
+        请按 L2 中性事实蒸馏要求输出本任务蒸馏底稿；保留原页码坐标与文件/卷册名称；严格控制在 1,300 个汉字以内，用短句/分号要点列出关键时间、金额、人物、页码、矛盾/缺口/待核实；禁止抄录原文和冗长展开。
         """
     }
 

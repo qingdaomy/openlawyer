@@ -211,6 +211,10 @@ final class AppState: ObservableObject {
     @Published var evidenceFollowUpCurrentQuestion = ""
     @Published var evidenceFollowUpProgress: Double = 0
     private var evidenceFollowUpRunID = UUID()
+    @Published var evidenceOpinionGenerating = false
+    @Published var evidenceOpinionStatus = ""
+    @Published var evidenceOpinionError: String?
+    private var evidenceOpinionRunID = UUID()
     @Published var knowledgeSearchSeed: String?
     @Published var showWorkDocuments = false
     @Published var openCalendarRequested = false
@@ -4603,6 +4607,256 @@ final class AppState: ObservableObject {
             evidenceFollowUpCurrentQuestion = ""
             evidenceFollowUpProgress = 0
         }
+    }
+
+    /// 追加补卷：旧 L2 编号冻结不变，新文件切片续编；新切片自动撞回 open_clues。
+    @discardableResult
+    func appendEvidenceSupplement(files: [EvidenceLedgerSourceFile]) -> Bool {
+        guard !files.isEmpty, var record = evidenceReview, let ledger = record.ledger else { return false }
+        let mapping = record.privacyMapping
+            ?? EvidenceLawMapStore.load(recordID: record.id, fileName: record.privacyVaultFile)
+            ?? [:]
+        let updatedLedger = EvidenceLedgerBuilder.append(
+            previous: ledger,
+            newFiles: files,
+            facts: record.facts,
+            report: record.result,
+            privacyMapping: mapping,
+            privacyRedacted: record.privacyRedacted ?? false
+        )
+        record.ledger = updatedLedger
+        let addition = files.map { "【补充证据：\($0.name)】\n\($0.text)" }.joined(separator: "\n\n")
+        if !addition.isEmpty {
+            record.evidenceContext = String((record.evidenceContext + "\n\n" + addition).prefix(150_000))
+        }
+        record.updatedAt = Date()
+        evidenceReview = record
+        EvidenceReviewStore.save(record)
+        return true
+    }
+
+    /// 记录四路融合检索未命中产生的 open clues，补卷后自动撞回。
+    func recordEvidenceOpenClues(_ clues: [EvidenceOpenClue]) {
+        guard !clues.isEmpty, var record = evidenceReview, var ledger = record.ledger else { return }
+        var existing = ledger.openClues ?? []
+        for clue in clues {
+            if let idx = existing.firstIndex(where: { $0.query == clue.query }) {
+                if !existing[idx].resolved, clue.resolved {
+                    existing[idx].resolved = true
+                    existing[idx].relatedChunkIDs = Array(Set(existing[idx].relatedChunkIDs + clue.relatedChunkIDs)).sorted()
+                }
+            } else {
+                existing.append(clue)
+            }
+        }
+        ledger.openClues = existing
+        record.ledger = ledger
+        evidenceReview = record
+        EvidenceReviewStore.save(record)
+    }
+
+    /// 生成或按选中文字追加要求修订《律师代理意见》，自动保存 Word 到工作目录并同步到阅卷窗口右侧。
+    func generateEvidenceOpinion(instruction: String, selectedText: String? = nil, isRevision: Bool = false) {
+        guard !evidenceOpinionGenerating else {
+            showToast("代理意见正在生成，请稍候…")
+            return
+        }
+        guard let current = evidenceReview else { return }
+        let snapshot = settings
+        guard snapshot.isModelConfigured else {
+            evidenceOpinionError = "模型尚未配置，请先到 设置 → 模型 填写接口地址、模型名称和 API Key。"
+            return
+        }
+        let recordID = current.id
+        let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mapping = current.privacyMapping
+            ?? EvidenceLawMapStore.load(recordID: current.id, fileName: current.privacyVaultFile)
+            ?? [:]
+        func mask(_ text: String) -> String { mapping.isEmpty ? text : PrivacyGate.mask(text, mapping: mapping) }
+        let legalRule = LegalRegions.promptRule(code: current.legalRegion.code)
+        let caseTypeTitle = current.caseTypeTitle
+        let reportText = mask(String(current.result.prefix(55_000)))
+        let evidenceText = mask(String(current.evidenceContext.prefix(15_000)))
+        let factsText = mask(String(current.facts.prefix(8_000)))
+        let existingOpinion = mask(current.opinion?.text ?? "")
+        let selected = mask(selectedText ?? "")
+        let isSelectedRevision = isRevision && !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        let system = """
+        你是一名严谨的中国执业律师，受律师委托起草/修订《律师代理意见》。
+        \(legalRule)
+        写作规则：
+        1. 只能依据提供的阅卷分析报告、案情说明、证据材料摘录与律师要求写作，不得编造证据、人物、时间、金额、法条、案号、裁判结论或程序节点；
+        2. 无法确认的事实、法条、案号、日期统一标注【待核实：需核对原始材料】；引用法律条文必须准确、现行有效，不确定条文号时写清法律名称并标注【待核实条文号】；
+        3. 按律师实务文书体例输出：标题、致送法院、前言（接受委托/代理阶段）、案件基本情况、争议焦点、代理意见（分点充分论证，结合证据、事实与法律适用，回应一审败诉原因或二审上诉理由）、结论与请求、落款；语言直接、专业、克制，避免空洞套话与 AI 腔；
+        4. 只输出完整《律师代理意见》正文 Markdown，不要解释写作过程。
+        """
+        let opinionKeywords = ["代理意见", "代理词", "辩护词", "法律意见"]
+        let promptRequestedOpinion = opinionKeywords.contains { trimmed.contains($0) }
+        let lawyerRequestText: String
+        if promptRequestedOpinion || isSelectedRevision {
+            lawyerRequestText = trimmed.isEmpty ? "请根据已阅卷材料，起草一份全新的《律师代理意见》。" : trimmed
+        } else {
+            // 提示词未点名代理意见：按流程追加任务，基于阅卷材料生成代理意见，避免与原始分析提示词混淆。
+            lawyerRequestText = "律师未在提示词中单独要求代理意见，系统按流程追加任务：请根据已阅卷材料和案件情况，起草一份完整、可直接提交的《律师代理意见》。（律师原始提示词：\(trimmed)）"
+        }
+        let user: String
+        if isSelectedRevision {
+            user = """
+            案件类型：\(caseTypeTitle)
+            律师要求：\(factsText)
+
+            当前完整《律师代理意见》：
+            \(existingOpinion)
+
+            律师在代理意见中选中的文字：
+            \(selected)
+
+            律师对选中文字的追加提示词/修改要求：
+            \(trimmed.isEmpty ? "请优化选中部分的表述与论证，使其更严谨、具体、可提交法院。" : trimmed)
+
+            请按追加提示词修改/补强选中文字，并将修改自然融合回全文；除选中内容及其必要的上下文衔接外，其余原文必须逐字保留，不得重写、删减或改变未选中部分。输出修改后的完整《律师代理意见》正文（Markdown）。
+            """
+        } else {
+            user = """
+            案件类型：\(caseTypeTitle)
+            律师的提示词与案件背景：
+            \(factsText.isEmpty ? "（未填写）" : factsText)
+
+            阅卷分析报告：
+            \(reportText.isEmpty ? "（暂无阅卷报告，仅依据以下案情与证据材料）" : reportText)
+
+            证据材料摘录：
+            \(evidenceText.isEmpty ? "（无）" : evidenceText)
+
+            律师本次要求：
+            \(lawyerRequestText)
+
+            请起草一份全新的《律师代理意见》（若律师明确要求“全新”，不得复用此前已有的代理意见版本；如涉及二审，请以二审诉讼阶段代理人身份撰写）。直接输出完整正文 Markdown。
+            """
+        }
+
+        evidenceOpinionGenerating = true
+        evidenceOpinionError = nil
+        evidenceOpinionStatus = isSelectedRevision ? "正在按选中内容修改代理意见…" : (promptRequestedOpinion ? "正在按提示词起草律师代理意见…" : "正在追加任务：起草律师代理意见…")
+        let runID = UUID()
+        evidenceOpinionRunID = runID
+        let opinionStartedAt = Date()
+        LargeCaseDistiller.appendLog("opinion generation start: explicit=\(promptRequestedOpinion), prompt=\(user.count) chars, revision=\(isSelectedRevision)")
+        Task { @MainActor in
+            do {
+                let reply = try await LLMClient().completeLong(
+                    settings: snapshot,
+                    system: system,
+                    user: user,
+                    temperature: 0.2,
+                    maxTokens: 8192,
+                    maxRounds: 2,
+                    allowReasoningFallback: false,
+                    requestTimeout: 240,
+                    disableThinking: true
+                )
+                LargeCaseDistiller.appendLog("opinion generation done in \(String(format: "%.1f", Date().timeIntervalSince(opinionStartedAt)))s: \(reply.count) chars")
+                guard evidenceOpinionRunID == runID else { return }
+                var restored = mapping.isEmpty ? reply : PrivacyGate.restore(reply, mapping: mapping)
+                restored = restored.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !restored.isEmpty else {
+                    evidenceOpinionGenerating = false
+                    evidenceOpinionStatus = ""
+                    evidenceOpinionError = "代理意见生成失败：模型返回为空，请重试。"
+                    return
+                }
+                let attributed = EvidenceDocumentRenderer.markdownAttributed(restored)
+                let plain = attributed.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                let docText = plain.isEmpty ? restored : plain
+                let rtf = EvidenceDocumentRenderer.cleanRTF(from: attributed)
+
+                guard var latest = evidenceReview, latest.id == recordID else {
+                    evidenceOpinionGenerating = false
+                    evidenceOpinionStatus = ""
+                    return
+                }
+                var opinion = latest.opinion ?? EvidenceOpinionDocument()
+                opinion.text = docText
+                opinion.rtfBase64 = rtf
+                opinion.updatedAt = Date()
+                opinion.lastInstruction = trimmed
+                if let saved = EvidenceOpinionStore.writeDocx(
+                    record: latest,
+                    text: docText,
+                    fileName: opinion.fileName,
+                    lawyerName: snapshot.lawyerName,
+                    firmName: snapshot.firmName
+                ) {
+                    opinion.fileName = saved.fileName
+                    opinion.lastFileModifiedAt = saved.modifiedAt
+                }
+                latest.opinion = opinion
+                evidenceReview = latest
+                EvidenceReviewStore.save(latest)
+                evidenceOpinionGenerating = false
+                evidenceOpinionStatus = "已生成并自动保存到工作目录：\(opinion.fileName ?? "律师代理意见.docx")"
+                evidenceOpinionError = nil
+                showToast(isSelectedRevision ? "已按选中内容修改代理意见并自动保存 Word" : "律师代理意见已生成并自动保存到工作目录")
+            } catch {
+                guard evidenceOpinionRunID == runID else { return }
+                evidenceOpinionGenerating = false
+                evidenceOpinionStatus = ""
+                evidenceOpinionError = "代理意见生成失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// 阅卷窗口内编辑代理意见后的防抖自动保存（同一 Word 文件，不改 updatedAt 避免打断左侧报告）。
+    func saveEvidenceOpinionDraft(recordID: String, text: String, rtfBase64: String?) {
+        guard var latest = evidenceReview, latest.id == recordID else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var opinion = latest.opinion ?? EvidenceOpinionDocument()
+        guard opinion.text != text || opinion.rtfBase64 != rtfBase64 else { return }
+        opinion.text = trimmed
+        opinion.rtfBase64 = rtfBase64
+        if let saved = EvidenceOpinionStore.writeDocx(
+            record: latest,
+            text: trimmed,
+            fileName: opinion.fileName,
+            lawyerName: settings.lawyerName,
+            firmName: settings.firmName
+        ) {
+            opinion.fileName = saved.fileName
+            opinion.lastFileModifiedAt = saved.modifiedAt
+        }
+        latest.opinion = opinion
+        evidenceReview = latest
+        EvidenceReviewStore.save(latest)
+        evidenceOpinionStatus = "已自动保存到工作目录：\(opinion.fileName ?? "律师代理意见.docx")"
+    }
+
+    /// 检测律师在外部 Word 中独立编辑并保存代理意见，自动把最新内容同步回应用内。
+    func syncEvidenceOpinionFromDiskIfChanged(recordID: String) async {
+        guard var latest = evidenceReview, latest.id == recordID, let opinion = latest.opinion, opinion.fileName != nil else { return }
+        let url = EvidenceOpinionStore.fileURL(for: latest, fileName: opinion.fileName)
+        guard let mtime = EvidenceOpinionStore.fileModificationDate(url) else { return }
+        if let last = opinion.lastFileModifiedAt, mtime <= last + 0.5 { return }
+        let snapshotRecord = latest
+        guard let read = await Task.detached(priority: .utility) { EvidenceOpinionStore.readExternalText(record: snapshotRecord) }.value else { return }
+        guard var currentLatest = evidenceReview, currentLatest.id == recordID, var op = currentLatest.opinion else { return }
+        if read.text == op.text.trimmingCharacters(in: .whitespacesAndNewlines) {
+            op.lastFileModifiedAt = read.modifiedAt
+            currentLatest.opinion = op
+            evidenceReview = currentLatest
+            EvidenceReviewStore.save(currentLatest)
+            return
+        }
+        op.text = read.text
+        op.rtfBase64 = EvidenceDocumentRenderer.cleanRTF(from: EvidenceDocumentRenderer.plainAttributed(read.text))
+        op.updatedAt = Date()
+        op.lastFileModifiedAt = read.modifiedAt
+        currentLatest.opinion = op
+        evidenceReview = currentLatest
+        EvidenceReviewStore.save(currentLatest)
+        evidenceOpinionStatus = "检测到 Word 外部保存，已自动更新代理意见"
+        showToast("检测到代理意见 Word 已由外部编辑保存，已自动更新")
     }
 
     /// 对已生成的阅卷分析结果继续追问：在保留原报告的基础上追加/最小修改，并保存为新版本。

@@ -180,6 +180,7 @@ enum EvidenceLedgerExporter {
             [XLSXCell("增量对比"), XLSXCell(audit.incremental?.summary ?? "首次建立证据总账")],
             [XLSXCell("电子数据治理"), XLSXCell(record.electronicSummary?.summaryText ?? "本次未发现电子数据文件")],
             [XLSXCell("大案卷按卷蒸馏"), XLSXCell(record.volumeDistillation?.summaryText ?? "未触发（材料体量未达到大案卷阈值）")],
+            [XLSXCell("案由要件Checklist"), XLSXCell(record.volumeDistillation?.checklistAudit?.summary ?? "未生成")],
             [XLSXCell("本地脱敏映射"), XLSXCell(record.privacyVaultFile.map { ".lawmap 加密保存：\($0)" } ?? (ledger.privacyRedacted ? "已脱敏（映射保存在本机阅卷记录）" : "未开启"))],
             [XLSXCell("处理方式"), XLSXCell(visualPrivacyTitle(record.visualPrivacyMode))],
             [XLSXCell("沉淀技能"), XLSXCell(record.learnedSkillName ?? "无")],
@@ -391,6 +392,8 @@ struct EvidenceLedgerSheetView: View {
     @State private var retrievalQuery = ""
     @State private var exportedURL: URL?
     @State private var showPatchSheet = false
+    @State private var supplementReading = false
+    @State private var supplementMessage = ""
 
     enum Tab: String, CaseIterable, Identifiable {
         case overview = "总览 L0"
@@ -402,7 +405,8 @@ struct EvidenceLedgerSheetView: View {
         var id: String { rawValue }
     }
 
-    private var ledger: EvidenceLedger? { record.ledger }
+    private var activeRecord: EvidenceReviewRecord { app.evidenceReview ?? record }
+    private var ledger: EvidenceLedger? { activeRecord.ledger }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -467,11 +471,17 @@ struct EvidenceLedgerSheetView: View {
                 Text("证据总分账 · L0 / L1 / L2")
                     .scaledFont(size: 14.5, weight: .semibold)
                     .foregroundStyle(Theme.text)
-                Text("\(record.caseTypeTitle) · \(ledger.files.count) 个文件 · \(ledger.chunks.count) 条切片 · 覆盖率 \(ledger.audit.coveragePercent)% · 告警 \(ledger.audit.warnings.count) 项")
+                Text("\(activeRecord.caseTypeTitle) · \(ledger.files.count) 个文件 · \(ledger.chunks.count) 条切片 · 覆盖率 \(ledger.audit.coveragePercent)% · 告警 \(ledger.audit.warnings.count) 项")
                     .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
             }
             Spacer()
+            if !supplementMessage.isEmpty {
+                Text(supplementMessage)
+                    .scaledFont(size: 9)
+                    .foregroundStyle(supplementMessage.contains("失败") ? Theme.red : Theme.green)
+                    .lineLimit(1)
+            }
             if let exportedURL {
                 Text("已导出：\(exportedURL.lastPathComponent)")
                     .scaledMono(8.5)
@@ -479,7 +489,7 @@ struct EvidenceLedgerSheetView: View {
                     .lineLimit(1)
             }
             Button {
-                if let result = EvidenceDeliveryMatrix.export(record: record, ledger: ledger) {
+                if let result = EvidenceDeliveryMatrix.export(record: activeRecord, ledger: ledger) {
                     exportedURL = result.urls.first
                     app.showToast(result.message)
                     NSWorkspace.shared.open(result.urls[0].deletingLastPathComponent())
@@ -493,9 +503,9 @@ struct EvidenceLedgerSheetView: View {
             .buttonStyle(PrimaryButtonStyle())
             .help("一键导出：案件提纲 Word（黄色底纹标冲突）+ 8 表 16 列 Excel 总台账 + 法源/案例快照 + .lawmap + SHA-256 交付清单")
             Button {
-                if let url = EvidenceLedgerExporter.export(record: record, ledger: ledger) {
+                if let url = EvidenceLedgerExporter.export(record: activeRecord, ledger: ledger) {
                     exportedURL = url
-                    EvidenceDeliveryManifest.append(type: "xlsx", fileName: url.lastPathComponent, url: url, caseType: record.caseTypeTitle)
+                    EvidenceDeliveryManifest.append(type: "xlsx", fileName: url.lastPathComponent, url: url, caseType: activeRecord.caseTypeTitle)
                     app.showToast("已导出证据总台账：\(url.lastPathComponent)")
                     NSWorkspace.shared.open(url.deletingLastPathComponent())
                 } else {
@@ -507,6 +517,10 @@ struct EvidenceLedgerSheetView: View {
             }
             .buttonStyle(GhostButtonStyle())
             .help("导出 8 个工作表：案件信息、证据总台账、16 列笔录台账、L1 索引、L2 原文、时间线、对账审计、法源核验")
+            Button(supplementReading ? "补卷读取中…" : "追加补卷") { pickSupplementFiles() }
+                .buttonStyle(GhostButtonStyle())
+                .disabled(supplementReading)
+                .help("追加新证据材料：旧 L2 编号冻结不变，新切片续编；自动更新对账并撞回 open_clues 未闭合线索")
             Button("原位修补") { showPatchSheet = true }
                 .buttonStyle(GhostButtonStyle())
                 .help("只改目标 Excel 单元格 / Word 段落，保留律师手改格式，输出 _Vn 新版本")
@@ -516,6 +530,42 @@ struct EvidenceLedgerSheetView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .background(Theme.panel)
+    }
+
+    private func pickSupplementFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = EvidenceFileReader.allowedTypes
+        panel.prompt = "选择要追加补卷的证据文件"
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        let urls = panel.urls
+        supplementReading = true
+        supplementMessage = "正在读取补卷文件…"
+        Task {
+            var files: [EvidenceLedgerSourceFile] = []
+            for url in urls {
+                let outcome = await Task.detached(priority: .userInitiated) {
+                    EvidenceFileReader.read(url: url)
+                }.value
+                if case .success(let (text, _)) = outcome, !text.isEmpty {
+                    files.append(EvidenceLedgerSourceFile(name: url.lastPathComponent, text: text))
+                }
+            }
+            await MainActor.run {
+                supplementReading = false
+                if files.isEmpty {
+                    supplementMessage = "补卷读取失败：没有可读取的证据文件"
+                    app.showToast(supplementMessage)
+                } else if app.appendEvidenceSupplement(files: files) {
+                    supplementMessage = "已追加补卷 \(files.count) 个文件：旧 L2 编号冻结，新切片续编；已撞回 open_clues"
+                    app.showToast(supplementMessage)
+                } else {
+                    supplementMessage = "追加补卷失败：当前阅卷记录没有证据总分账"
+                    app.showToast(supplementMessage)
+                }
+            }
+        }
     }
 
     private func tabBar(_ ledger: EvidenceLedger) -> some View {
@@ -560,7 +610,7 @@ struct EvidenceLedgerSheetView: View {
         case .chunks: chunks(ledger)
         case .retrieval: retrieval(ledger)
         case .audit: audit(ledger)
-        case .legal: legal(record)
+        case .legal: legal(activeRecord)
         }
     }
 
@@ -574,7 +624,7 @@ struct EvidenceLedgerSheetView: View {
                     metricCard("对账覆盖率", "\(ledger.audit.coveragePercent)%", "checkmark.shield.fill", ledger.audit.coveragePercent >= 90 ? Theme.green : Theme.amber)
                     metricCard("风险/待核实", "\(ledger.audit.warnings.count + ledger.audit.pendingVerificationCount)", "exclamationmark.triangle.fill", (ledger.audit.warnings.isEmpty && ledger.audit.pendingVerificationCount == 0) ? Theme.green : Theme.amber)
                 }
-                if let volume = record.volumeDistillation {
+                if let volume = activeRecord.volumeDistillation {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Image(systemName: "square.stack.3d.down.right.fill")
@@ -592,7 +642,7 @@ struct EvidenceLedgerSheetView: View {
                             .scaledFont(size: 10)
                             .foregroundStyle(Theme.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        if let name = record.learnedSkillName {
+                        if let name = activeRecord.learnedSkillName {
                             HStack(spacing: 5) {
                                 Image(systemName: "sparkles")
                                     .scaledFont(size: 9)
@@ -607,7 +657,37 @@ struct EvidenceLedgerSheetView: View {
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.purple.opacity(0.07)))
                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.purple.opacity(0.25), lineWidth: 1))
                 }
-                if let electronic = record.electronicSummary, electronic.totalFiles > 0 {
+                if let checklist = activeRecord.volumeDistillation?.checklistAudit {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checklist.checked")
+                                .scaledFont(size: 10, weight: .semibold)
+                                .foregroundStyle(Theme.teal)
+                            Text("案由要件 Checklist 覆盖率：\(checklist.causeName)")
+                                .scaledFont(size: 11, weight: .semibold)
+                                .foregroundStyle(Theme.text)
+                            Spacer()
+                            Text("\(checklist.coveragePercent)%")
+                                .scaledMono(9)
+                                .foregroundStyle(checklist.coveragePercent >= 80 ? Theme.green : Theme.amber)
+                        }
+                        Text(checklist.summary)
+                            .scaledFont(size: 10)
+                            .foregroundStyle(Theme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        let uncovered = checklist.elements.filter { !$0.covered }
+                        if !uncovered.isEmpty {
+                            Text("未覆盖要件：" + uncovered.map(\.element).joined(separator: "、"))
+                                .scaledFont(size: 9.5)
+                                .foregroundStyle(Theme.amber)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.teal.opacity(0.06)))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.teal.opacity(0.22), lineWidth: 1))
+                }
+                if let electronic = activeRecord.electronicSummary, electronic.totalFiles > 0 {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Image(systemName: "tablecells.badge.ellipsis")
@@ -637,7 +717,7 @@ struct EvidenceLedgerSheetView: View {
                     Text("本地脱敏：\(ledger.privacyRedacted ? "已开启，共 \(ledger.redactionCount) 项（映射仅保存在本机，模型只收到代号）" : "未开启")")
                         .scaledFont(size: 10)
                         .foregroundStyle(Theme.secondary)
-                    if let vault = record.privacyVaultFile {
+                    if let vault = activeRecord.privacyVaultFile {
                         Text("· .lawmap：\(vault)")
                             .scaledMono(8.5)
                             .foregroundStyle(Theme.green)
@@ -800,7 +880,9 @@ struct EvidenceLedgerSheetView: View {
 
     private func retrieval(_ ledger: EvidenceLedger) -> some View {
         let query = retrievalQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let result = EvidenceRetriever.search(ledger: ledger, query: query, limit: 12)
+        let electronicPath = activeRecord.electronicSummary?.storedPath
+        let result = EvidenceRetriever.search(ledger: ledger, query: query, limit: 12, electronicDBPath: electronicPath)
+        let savedClues = ledger.openClues ?? []
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
@@ -838,6 +920,34 @@ struct EvidenceLedgerSheetView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
+                        if !savedClues.isEmpty {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("已保存的待补线索 open_clues（补卷时自动撞回）")
+                                    .scaledFont(size: 10.5, weight: .semibold)
+                                    .foregroundStyle(Theme.secondary)
+                                ForEach(savedClues) { clue in
+                                    HStack(alignment: .top, spacing: 6) {
+                                        Image(systemName: clue.resolved ? "checkmark.circle.fill" : "circle.dotted")
+                                            .scaledFont(size: 9.5)
+                                            .foregroundStyle(clue.resolved ? Theme.green : Theme.amber)
+                                            .padding(.top, 1)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(clue.query)
+                                                .scaledFont(size: 10, weight: .medium)
+                                                .foregroundStyle(Theme.text)
+                                            Text(clue.resolved ? "已由补卷撞回：\(clue.relatedChunkIDs.prefix(4).joined(separator: "、"))" : clue.reason)
+                                                .scaledFont(size: 9.5)
+                                                .foregroundStyle(clue.resolved ? Theme.green : Theme.muted)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(8)
+                                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill((clue.resolved ? Theme.green : Theme.amber).opacity(0.06)))
+                                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke((clue.resolved ? Theme.green : Theme.amber).opacity(0.25), lineWidth: 1))
+                                }
+                            }
+                        }
                         if !result.openClues.isEmpty {
                             ForEach(result.openClues) { clue in
                                 HStack(alignment: .top, spacing: 6) {
@@ -898,11 +1008,20 @@ struct EvidenceLedgerSheetView: View {
                 }
             }
         }
+        .task(id: query) {
+            guard !query.isEmpty else { return }
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            let res = EvidenceRetriever.search(ledger: ledger, query: query, limit: 12, electronicDBPath: electronicPath)
+            if !res.openClues.isEmpty {
+                app.recordEvidenceOpenClues(res.openClues)
+            }
+        }
     }
 
     private func audit(_ ledger: EvidenceLedger) -> some View {
         let audit = ledger.audit
-        let reconciliation = CaseFileReconciler.reconcile(ledger: ledger, report: record.result)
+        let reconciliation = CaseFileReconciler.reconcile(ledger: ledger, report: activeRecord.result)
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -920,6 +1039,36 @@ struct EvidenceLedgerSheetView: View {
                     Text("待核实标注：\(audit.pendingVerificationCount) 处 · 未定位报告证据项：\(audit.unverifiedReportItems.count) 项 · 风险提示：\(audit.warnings.count) 项")
                         .scaledFont(size: 10)
                         .foregroundStyle(Theme.secondary)
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.panel))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.border, lineWidth: 1))
+
+                let quality = EvidenceDeliveryValidator.validate(ledger: ledger, legalSnapshot: activeRecord.legalSnapshot)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("交付质量强校验（16 列台账字段级）")
+                            .scaledFont(size: 11.5, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                        Spacer()
+                        Text(quality.passed ? "通过" : "未通过")
+                            .scaledMono(8.5)
+                            .foregroundStyle(quality.passed ? Theme.green : Theme.red)
+                    }
+                    Text(quality.summary)
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.secondary)
+                    ForEach((quality.errors + quality.warnings).prefix(6)) { issue in
+                        HStack(alignment: .top, spacing: 5) {
+                            Image(systemName: issue.severity == "error" ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                                .scaledFont(size: 8.5)
+                                .foregroundStyle(issue.severity == "error" ? Theme.red : Theme.amber)
+                            Text(issue.message)
+                                .scaledFont(size: 9.5)
+                                .foregroundStyle(issue.severity == "error" ? Theme.red : Theme.amber)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.panel))

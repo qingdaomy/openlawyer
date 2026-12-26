@@ -8,7 +8,8 @@ let package = Package(
         .iOS(.v17)
     ],
     products: [
-        .library(name: "OpenLawyerCore", targets: ["OpenLawyerCore"])
+        .library(name: "OpenLawyerCore", targets: ["OpenLawyerCore"]),
+        .executable(name: "OpenLawyerSelfTest", targets: ["OpenLawyerSelfTest"])
     ],
     targets: [
         .target(
@@ -17,6 +18,11 @@ let package = Package(
             resources: [
                 .process("Resources")
             ]
+        ),
+        .executableTarget(
+            name: "OpenLawyerSelfTest",
+            dependencies: ["OpenLawyerCore"],
+            path: "Sources/OpenLawyerSelfTest"
         ),
         .testTarget(
             name: "OpenLawyerCoreTests",

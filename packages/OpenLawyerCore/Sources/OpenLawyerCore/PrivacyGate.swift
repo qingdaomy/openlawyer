@@ -13,6 +13,41 @@ public struct PrivacyRedactionResult: Sendable {
     }
 }
 
+/// 预编译映射的正则脱敏器：一次性扫描替换，避免大案卷分账时对每段文本反复循环全部代号。
+public struct PrivacyMasker: Sendable {
+    private let codeByOriginal: [String: String]
+    private let regex: NSRegularExpression?
+
+    public init(mapping: [String: String]) {
+        var dict: [String: String] = [:]
+        for (code, original) in mapping where original.count >= 2 && original != code {
+            if dict[original] == nil { dict[original] = code }
+        }
+        self.codeByOriginal = dict
+        let pattern = dict.keys
+            .sorted { $0.count > $1.count }
+            .map { NSRegularExpression.escapedPattern(for: $0) }
+            .joined(separator: "|")
+        self.regex = pattern.isEmpty ? nil : try? NSRegularExpression(pattern: pattern, options: [])
+    }
+
+    public func mask(_ text: String) -> String {
+        guard !text.isEmpty, let regex else { return text }
+        let ns = text as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        let matches = regex.matches(in: text, range: full)
+        guard !matches.isEmpty else { return text }
+        let mutable = NSMutableString(string: text)
+        for match in matches.reversed() {
+            let original = ns.substring(with: match.range)
+            if let code = codeByOriginal[original] {
+                mutable.replaceCharacters(in: match.range, with: code)
+            }
+        }
+        return mutable as String
+    }
+}
+
 public enum PrivacyGate {
     private static let companyPattern = try? NSRegularExpression(
         pattern: #"[\u4e00-\u9fa5A-Za-z0-9（）()·]{2,36}(?:有限责任公司|股份有限公司|有限公司|集团公司|公司|律师事务所|律师事务所分所|律所|商业银行|银行|支行|分行|合伙企业（有限合伙）|合伙企业|个体工商户)"#,
@@ -51,56 +86,51 @@ public enum PrivacyGate {
             return c
         }
 
-        // 1) 律师指定的敏感名称最优先
+        /// 一次性扫描并逆序替换所有匹配，避免对每个唯一名称反复扫描整篇大文本（O(N*M)）。
+        func replaceMatches(in source: String, regex: NSRegularExpression, label: String = "") -> String {
+            let ns = source as NSString
+            let matches = regex.matches(in: source, range: NSRange(location: 0, length: ns.length))
+            guard !matches.isEmpty else { return source }
+            let mutable = NSMutableString(string: source)
+            var replacements: [(NSRange, String)] = []
+            for match in matches {
+                let value = ns.substring(with: match.range)
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                if let c = assignCode(trimmed) {
+                    replacements.append((match.range, c))
+                } else if !label.isEmpty, trimmed.count >= 5 {
+                    replacements.append((match.range, "【\(label)】"))
+                }
+            }
+            for (range, replacement) in replacements.reversed() {
+                mutable.replaceCharacters(in: range, with: replacement)
+            }
+            return mutable as String
+        }
+
+        // 1) 律师指定的敏感名称最优先（一次正则扫描替换）
         let extras = extraSensitive
             .flatMap { $0.components(separatedBy: CharacterSet(charactersIn: ",，、\n;；")) }
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { $0.count >= 2 }
             .sorted { $0.count > $1.count }
-        for name in extras {
-            if let c = assignCode(name) {
-                output = output.replacingOccurrences(of: name, with: c)
+        if !extras.isEmpty {
+            let escaped = extras.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
+            if let regex = try? NSRegularExpression(pattern: escaped, options: []) {
+                output = replaceMatches(in: output, regex: regex)
             }
         }
 
-        // 2) 机构名称
+        // 2) 机构名称（一次扫描逆序替换）
         if let regex = companyPattern {
-            let ns = output as NSString
-            let matches = regex.matches(in: output, range: NSRange(location: 0, length: ns.length))
-            var found: [String] = []
-            for m in matches {
-                let value = ns.substring(with: m.range).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !value.isEmpty { found.append(value) }
-            }
-            // 避免匹配到已有代号，按长度从长到短替换，防止短名先替换破坏长名
-            for name in Set(found).sorted(by: { $0.count > $1.count }) {
-                if mapping.values.contains(name) { continue }
-                if let c = assignCode(name) {
-                    output = output.replacingOccurrences(of: name, with: c)
-                }
-            }
+            output = replaceMatches(in: output, regex: regex)
         }
 
-        // 3) 证件号、手机号、银行卡号、邮箱
+        // 3) 证件号、手机号、银行卡号、邮箱（每个类别一次扫描逆序替换）
         for (label, regex) in patterns {
             guard let regex else { continue }
-            let ns = output as NSString
-            let matches = regex.matches(in: output, range: NSRange(location: 0, length: ns.length))
-            var values: [String] = []
-            for m in matches {
-                let value = ns.substring(with: m.range)
-                if !value.isEmpty { values.append(value) }
-            }
-            for value in Set(values).sorted(by: { $0.count > $1.count }) {
-                if mapping.values.contains(value) { continue }
-                if let c = assignCode(value) {
-                    output = output.replacingOccurrences(of: value, with: c)
-                } else if value.count >= 5 {
-                    // 长度不足时代号化仍保留类别提示
-                    let placeholder = "【\(label)】"
-                    output = output.replacingOccurrences(of: value, with: placeholder)
-                }
-            }
+            output = replaceMatches(in: output, regex: regex, label: label)
         }
 
         return PrivacyRedactionResult(text: output, mapping: mapping)
@@ -134,12 +164,7 @@ public enum PrivacyGate {
     /// 用已有映射把后续追问中的原文重新替换为代号，避免再次把真名发送给模型。
     public static func mask(_ text: String, mapping: [String: String]) -> String {
         guard !text.isEmpty, !mapping.isEmpty else { return text }
-        var output = text
-        for (code, original) in mapping.sorted(by: { $0.value.count > $1.value.count }) {
-            guard original.count >= 2, original != code else { continue }
-            output = output.replacingOccurrences(of: original, with: code)
-        }
-        return output
+        return PrivacyMasker(mapping: mapping).mask(text)
     }
 
     public static func restore(_ text: String, mapping: [String: String]) -> String {

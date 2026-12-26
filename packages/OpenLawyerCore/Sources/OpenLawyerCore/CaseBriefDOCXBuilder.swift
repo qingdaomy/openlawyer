@@ -7,9 +7,17 @@ public enum CaseBriefDOCXBuilder {
         caseTypeTitle: String,
         ledger: EvidenceLedger,
         legalSnapshot: LegalSourceSnapshot? = nil,
+        checklist: ChecklistCoverageReport? = nil,
         lawyerName: String = "",
         firmName: String = ""
     ) -> Data? {
+        var sectionNumber = 0
+        func numberedHeading(_ title: String) -> String {
+            sectionNumber += 1
+            let numerals = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"]
+            let n = numerals[min(sectionNumber, numerals.count - 1)]
+            return headingParagraph("\(n)、\(title)")
+        }
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "案件提纲" : title
         var bodyXML = titleParagraph(cleanTitle)
         let dateFormatter = DateFormatter()
@@ -23,8 +31,18 @@ public enum CaseBriefDOCXBuilder {
         ].compactMap { $0 }.joined(separator: " · ")
         bodyXML += paragraphXML(meta, bold: false, highlight: false, center: true)
 
-        // 一、案件概览
-        bodyXML += headingParagraph("一、案件概览与材料目录")
+        // V2+ 差异说明必须置顶
+        if let incremental = ledger.audit.incremental {
+            bodyXML += numberedHeading("本次更新与前版差异说明（置顶）")
+            bodyXML += bullet("增量概述：\(incremental.summary)；新增切片 \(incremental.addedChunkCount) 条。")
+            if !incremental.addedFiles.isEmpty { bodyXML += bullet("新增材料：" + incremental.addedFiles.joined(separator: "、")) }
+            if !incremental.changedFiles.isEmpty { bodyXML += bullet("变更材料：" + incremental.changedFiles.joined(separator: "、")) }
+            if !incremental.removedFiles.isEmpty { bodyXML += bullet("移除材料：" + incremental.removedFiles.joined(separator: "、")) }
+            if !incremental.unchangedFiles.isEmpty { bodyXML += bullet("未变材料：" + incremental.unchangedFiles.joined(separator: "、")) }
+        }
+
+        // 案件概览
+        bodyXML += numberedHeading("案件概览与材料目录")
         bodyXML += bullet("材料文件 \(ledger.files.count) 个；L2 原文切片 \(ledger.chunks.count) 条；入库字数 \(ledger.totalChars) 字。")
         bodyXML += bullet("证据对账覆盖率 \(ledger.audit.coveragePercent)%（\(ledger.audit.verifiedItems)/\(ledger.audit.totalReportItems)）；待核实 \(ledger.audit.pendingVerificationCount) 处。")
         bodyXML += bullet("本地脱敏：\(ledger.privacyRedacted ? "已开启（\(ledger.redactionCount) 项）" : "未开启")")
@@ -35,12 +53,12 @@ public enum CaseBriefDOCXBuilder {
             bodyXML += bullet("\(file.order). \(file.name)（\(file.pageCount) 页 / \(file.chunkCount) 条切片 / \(file.charCount) 字）")
         }
         if !ledger.facts.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            bodyXML += headingParagraph("二、案情说明")
+            bodyXML += numberedHeading("案情说明")
             bodyXML += paragraphXML(ledger.facts, bold: false, highlight: false)
         }
 
         // 三、重点风险（黄色底纹）
-        bodyXML += headingParagraph("三、冲突 / 缺口 / 待核实事项（黄色底纹重点核对）")
+        bodyXML += numberedHeading("冲突 / 缺口 / 待核实事项（黄色底纹重点核对）")
         let risky = ledger.audit.items.filter { $0.highlight || !$0.verifiedInSource }
         if risky.isEmpty && ledger.audit.warnings.isEmpty && ledger.audit.pendingVerificationCount == 0 {
             bodyXML += bullet("暂未发现冲突、缺口或待核实事项；仍请结合原件复核。")
@@ -56,7 +74,7 @@ public enum CaseBriefDOCXBuilder {
         }
 
         // 四、证据总台账摘要
-        bodyXML += headingParagraph("四、证据总台账摘要")
+        bodyXML += numberedHeading("证据总台账摘要")
         for item in ledger.audit.items {
             let coordinate = item.coordinate.isEmpty ? "坐标待核验" : item.coordinate
             let text = "【\(item.id)】\(item.name)（\(item.evidenceType.isEmpty ? item.source : item.evidenceType)）｜坐标：\(coordinate)｜证明目的：\(item.purpose.isEmpty ? "待核实" : item.purpose)｜质证/风险：\(item.risk.isEmpty ? "待核实" : item.risk)"
@@ -64,7 +82,7 @@ public enum CaseBriefDOCXBuilder {
         }
 
         // 五、关键时间线
-        bodyXML += headingParagraph("五、关键时间线")
+        bodyXML += numberedHeading("关键时间线")
         if ledger.timeline.isEmpty {
             bodyXML += bullet("未识别到明确日期节点，请结合原文核对。")
         } else {
@@ -74,13 +92,24 @@ public enum CaseBriefDOCXBuilder {
         }
 
         // 六、分类证据索引
-        bodyXML += headingParagraph("六、分类证据索引（L1）")
+        bodyXML += numberedHeading("分类证据索引（L1）")
         for item in ledger.indexItems {
             bodyXML += bullet("[\(item.id)] \(item.category)：\(item.fileNames.joined(separator: "、"))（\(item.chunkIDs.count) 条 / \(item.charCount) 字）")
         }
 
-        // 七、法源与案例来源核验
-        bodyXML += headingParagraph("七、法源与案例来源核验")
+        // 案由要件 Checklist 覆盖率
+        if let checklist {
+            bodyXML += numberedHeading("案由要件 Checklist 覆盖率（\(checklist.causeName)）")
+            bodyXML += paragraphXML("\(checklist.summary)（覆盖率 \(checklist.coveragePercent)%）", bold: false, highlight: !checklist.uncoveredElements.isEmpty)
+            for item in checklist.elements {
+                let marker = item.covered ? "已覆盖" : "未覆盖"
+                let coords = item.coordinates.isEmpty ? "" : "；坐标：" + item.coordinates.prefix(2).joined(separator: "；")
+                bodyXML += paragraphXML("【\(marker)】\(item.element)（命中关键词：\(item.matchedKeywords.joined(separator: "、"))\(coords)）", bold: false, highlight: !item.covered)
+            }
+        }
+
+        // 法源与案例来源核验
+        bodyXML += numberedHeading("法源与案例来源核验")
         if let snapshot = legalSnapshot, !snapshot.items.isEmpty {
             for item in snapshot.items {
                 let level = item.sourceLevel.isEmpty ? "" : "｜\(item.sourceLevel)"
@@ -93,7 +122,7 @@ public enum CaseBriefDOCXBuilder {
         }
 
         // 八、律师复核提示
-        bodyXML += headingParagraph("八、律师复核提示")
+        bodyXML += numberedHeading("律师复核提示")
         bodyXML += bullet("本提纲由本地证据总分账与阅卷结果自动生成，仅作为律师阅卷校对辅助，不替代原件核对与独立执业判断。")
         bodyXML += bullet("黄色底纹为冲突、缺口、未定位或待核实事项，请逐项核对原件与证据链。")
         bodyXML += bullet("提交法院/仲裁机构前，请人工复核全部事实、金额、页码与法条现行有效性。")
