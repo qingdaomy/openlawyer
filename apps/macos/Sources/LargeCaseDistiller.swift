@@ -45,15 +45,18 @@ enum LargeCaseDistiller {
 
     private static func callModel(settings: AppSettings, system: String, user: String, temperature: Double = 0.15) async -> String? {
         do {
-            let reply = try await LLMClient().completeLong(
+            let result = try await LLMClient().completeLongStatus(
                 settings: settings,
                 system: system,
                 user: user,
                 temperature: temperature,
                 maxTokens: 8192,
-                maxRounds: 5,
+                maxRounds: 8,
                 allowReasoningFallback: false
             )
+            // 达到续写轮数仍为 finish_reason=length 视为截断，返回 nil 让硬门禁重试/报错，绝不接收不完整底稿。
+            guard !result.truncated else { return nil }
+            let reply = result.text
             let cleaned = DocumentTextCleaner.clean(reply).trimmingCharacters(in: .whitespacesAndNewlines)
             let text = cleaned.isEmpty ? reply.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
             return text.isEmpty ? nil : text
@@ -101,14 +104,22 @@ enum LargeCaseDistiller {
                     for task in batch {
                         let taskCopy = task
                         let cacheKey = l2CacheKey(settings: settingsCopy, caseTypeRaw: dbCase, regionCode: regionCopy, task: taskCopy)
-                        if let cached = loadL2Cache(key: cacheKey) {
+                        if let cached = loadL2Cache(key: cacheKey),
+                           VolumeDistillationPlanner.l2ValidationIssues(task: taskCopy, text: cached).isEmpty {
                             group.addTask { (taskCopy.id, cached) }
                         } else {
                             group.addTask {
                                 if Task.isCancelled { return (taskCopy.id, nil) }
                                 let user = VolumeDistillationPlanner.l2UserPrompt(task: taskCopy, caseTypeTitle: titleCopy, facts: factsCopy)
-                                let result = await callModel(settings: settingsCopy, system: systemCopy, user: user)
-                                if let result { saveL2Cache(key: cacheKey, text: result) }
+                                guard let result = await callModel(settings: settingsCopy, system: systemCopy, user: user) else {
+                                    return (taskCopy.id, nil)
+                                }
+                                let issues = VolumeDistillationPlanner.l2ValidationIssues(task: taskCopy, text: result)
+                                guard issues.isEmpty else {
+                                    // 缺少页码坐标/文件名称/疑似截断时按失败处理，由下一轮重试，不写入缓存。
+                                    return (taskCopy.id, nil)
+                                }
+                                saveL2Cache(key: cacheKey, text: result)
                                 return (taskCopy.id, result)
                             }
                         }

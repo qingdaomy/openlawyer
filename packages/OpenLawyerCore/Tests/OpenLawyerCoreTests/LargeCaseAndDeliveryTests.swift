@@ -11,11 +11,38 @@ final class LargeCaseAndDeliveryTests: XCTestCase {
         XCTAssertTrue(tasks.allSatisfy { $0.charCount <= VolumeDistillationPlanner.maxCharsPerTask + 200 })
         XCTAssertTrue(tasks.allSatisfy { $0.id.hasPrefix("T") })
         XCTAssertTrue(tasks.contains { $0.pageRanges.joined().contains("第") })
+        // 拆分不能丢失任何页：1...120 每一页都必须出现在某个任务的原文里
+        let allTaskText = tasks.map(\.text).joined(separator: "\n")
+        for pageNo in 1...120 {
+            XCTAssertTrue(allTaskText.contains("第\(pageNo)页"), "拆分丢失第\(pageNo)页原文")
+        }
         // 硬门禁：缺一项不能通过
         let unit = L2DistilledUnit(id: "L2D-T001", taskID: tasks[0].id, volumeIndex: tasks[0].volumeIndex, volumeTitle: tasks[0].volumeTitle, fileNames: tasks[0].fileNames, pageRanges: tasks[0].pageRanges, distilledText: "蒸馏结果", charCount: 4)
         let barrier = VolumeDistillationPlanner.barrier(plannedTaskIDs: tasks.map(\.id), completed: [unit])
         XCTAssertFalse(barrier.passed)
         XCTAssertEqual(barrier.missing.count, tasks.count - 1)
+    }
+
+    func testL2ValidationRejectsTruncatedOrMissingCoordinate() {
+        let task = EvidenceVolumeTask(
+            id: "T001", volumeIndex: 1, volumeTitle: "证据卷四.pdf",
+            fileNames: ["证据卷四.pdf"], pageRanges: ["证据卷四.pdf 第33-35页"],
+            charCount: 1000, text: "第一页内容"
+        )
+        let good = String(repeating: "时间线：2024年1月1日签订合同，证据卷四.pdf 第33页；存在矛盾与待核实事项。", count: 8)
+        XCTAssertTrue(EvidenceVolumeCompletenessProbe.isValid(task: task, text: good))
+        let short = "只有一句话，没有页码。"
+        XCTAssertFalse(VolumeDistillationPlanner.l2ValidationIssues(task: task, text: short).isEmpty)
+        let truncated = good + "第35页内容写到一半，2024年2月"
+        XCTAssertTrue(VolumeDistillationPlanner.l2ValidationIssues(task: task, text: truncated).contains { $0.contains("截断") })
+        let noPage = String(repeating: "时间线：2024年1月1日签订合同，证据卷四.pdf；存在待核实。", count: 8)
+        XCTAssertTrue(VolumeDistillationPlanner.l2ValidationIssues(task: task, text: noPage).contains { $0.contains("页码") })
+    }
+
+    private enum EvidenceVolumeCompletenessProbe {
+        static func isValid(task: EvidenceVolumeTask, text: String) -> Bool {
+            VolumeDistillationPlanner.l2ValidationIssues(task: task, text: text).isEmpty
+        }
     }
 
     func testDisputeMapReduceBatchPlanning() {

@@ -104,12 +104,38 @@ public final class LLMClient {
         maxRounds: Int = 8,
         allowReasoningFallback: Bool = true
     ) async throws -> String {
+        try await completeLongStatus(
+            settings: settings,
+            system: system,
+            user: user,
+            imageBase64: imageBase64,
+            mimeType: mimeType,
+            temperature: temperature,
+            maxTokens: maxTokens,
+            maxRounds: maxRounds,
+            allowReasoningFallback: allowReasoningFallback
+        ).text
+    }
+
+    /// 与 completeLong 相同的自动续写，但额外返回最终是否仍因长度上限被截断（truncated=true 表示达到续写轮数仍未写完）。
+    public func completeLongStatus(
+        settings: AppSettings,
+        system: String,
+        user: String,
+        imageBase64: String? = nil,
+        mimeType: String = "image/jpeg",
+        temperature: Double = 0.3,
+        maxTokens: Int = 8192,
+        maxRounds: Int = 8,
+        allowReasoningFallback: Bool = true
+    ) async throws -> (text: String, truncated: Bool) {
         var messages: [[String: Any]] = [
             ["role": "system", "content": system],
             ["role": "user", "content": userContent(user: user, imageBase64: imageBase64, mimeType: mimeType)]
         ]
         var accumulated = ""
         let rounds = max(1, maxRounds)
+        var stillTruncated = false
         for round in 0..<rounds {
             let completion = try await completeOnce(
                 settings: settings,
@@ -124,6 +150,7 @@ public final class LLMClient {
                 piece = Self.dropRepeatedOverlap(previous: accumulated, continuation: piece)
             }
             accumulated += piece
+            stillTruncated = completion.isTruncated
             guard completion.isTruncated else { break }
             guard round + 1 < rounds else { break }
             guard !piece.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { break }
@@ -133,7 +160,7 @@ public final class LLMClient {
                 "content": "请紧接上文继续输出，从上次中断处直接续写，不要重复已经输出的内容，不要重新开头，不要输出任何解释、标题或省略说明。必须保持原有格式和序号连续，直到完整结束。"
             ])
         }
-        return accumulated
+        return (accumulated, stillTruncated)
     }
 
     private func userContent(user: String, imageBase64: String?, mimeType: String) -> Any {

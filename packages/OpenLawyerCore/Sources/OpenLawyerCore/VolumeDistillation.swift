@@ -191,6 +191,26 @@ public enum VolumeDistillationPlanner {
         return (missing.isEmpty && !plannedTaskIDs.isEmpty, missing)
     }
 
+    /// L2 单任务完整性校验：防止模型为了压缩字数或提前停止导致截断/漏项。
+    public static func l2ValidationIssues(task: EvidenceVolumeTask, text: String) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var issues: [String] = []
+        if trimmed.count < 200 { issues.append("蒸馏底稿过短（\(trimmed.count) 字）") }
+        if EvidenceReviewCompleteness.endsAbruptly(trimmed) { issues.append("结尾疑似截断") }
+        let hasPageCoordinate = trimmed.range(of: #"第\s*\d+\s*[-—~至]?\s*\d*\s*页"#, options: .regularExpression) != nil
+            || trimmed.range(of: #"\d+\s*[-—~至]\s*\d+\s*页"#, options: .regularExpression) != nil
+        if !hasPageCoordinate { issues.append("缺少页码坐标") }
+        let hasFile = task.fileNames.contains { name in
+            let stem = (name as NSString).deletingPathExtension
+            return trimmed.contains(name) || (!stem.isEmpty && trimmed.contains(stem)) || (name.count > 6 && trimmed.contains(String(name.prefix(6))))
+        }
+        if !hasFile { issues.append("未保留文件/卷册名称") }
+        let markers = ["待核实", "矛盾", "缺口", "时间", "证据"]
+        let hitCount = markers.filter { trimmed.contains($0) }.count
+        if hitCount < 2 { issues.append("关键结构标记不足（需包含时间线/证据/矛盾缺口/待核实等）") }
+        return issues
+    }
+
     /// 争点 Map-Reduce 规划：小体量 DIRECT，大体量按每批不超过 10,000 字切分。
     public static func disputeBatches(texts: [String], threshold: Int = l1MapThreshold, batchChars: Int = l1BatchChars) -> [[Int]] {
         let total = texts.reduce(0) { $0 + $1.count }
@@ -232,7 +252,7 @@ public enum VolumeDistillationPlanner {
         1. 逐页核对页码与材料单元，不得合并或跳过任何页；
         2. 输出：① 本任务页范围与材料单元核对；② 时间线（精确到原页码与原文摘录）；③ 主体与关系；④ 行为、金额与资金流转；⑤ 关键原话/笔录变化（首次/稳定/改口/翻供若材料有）；⑥ 查封扣押冻结物品及电子数据提取情况；⑦ 鉴定/审计/检验要点；⑧ 矛盾、缺口与【待核实】事项；
         3. 每一个事实句尽量附坐标（文件名 + 第X页 + 原文短引）；无法确认必须写【待核实：需核对原件】。
-        4. 【耗时控制】每任务蒸馏底稿控制在 3,000–5,500 字以内：逐条要点化，禁止整段抄录原文（原文短引每处≤40字），但不得遗漏关键时间、金额、人物、页码、矛盾、缺口与待核实；先保证八部分结构齐全，再补充关键细节。
+        4. 【完整优先，再求精炼】不设硬性字数上限，严禁为了压缩字数删减关键时间、金额、人物、页码、原话变化、矛盾、缺口与待核实；建议逐条要点化（原文短引每处≤40字），八部分结构必须齐全；内容较多时继续完整输出，系统会自动续写，不得省略、不得中途停止。
         输出简体中文 Markdown，直接给蒸馏底稿，不要寒暄。
         """
     }
@@ -251,7 +271,7 @@ public enum VolumeDistillationPlanner {
         本任务原文材料：
         \(task.text)
 
-        请按 L2 中性事实蒸馏要求输出本任务蒸馏底稿；保留原页码坐标；控制在 3,000–5,500 字以内，要点化、不整段抄录原文；不要遗漏关键事实与待核实项，避免触发截断续写。
+        请按 L2 中性事实蒸馏要求完整输出本任务蒸馏底稿；保留原页码坐标与文件/卷册名称；不设硬性字数上限，不得为压缩字数省略关键事实与待核实项；内容较多时继续输出完整，系统会自动续写。
         """
     }
 
