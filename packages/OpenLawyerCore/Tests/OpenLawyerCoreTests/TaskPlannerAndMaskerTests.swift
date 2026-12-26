@@ -17,13 +17,21 @@ final class TaskPlannerAndMaskerTests: XCTestCase {
         XCTAssertEqual(plan.totalCount, plan.reportItems.count + 1)
     }
 
-    func testTaskPlannerAppendsOpinionWhenPromptDoesNotMentionIt() {
-        let facts = "请整理证据清单、时间轴、办案思路和人物关系图。"
+    func testTaskPlannerDoesNotAddOpinionWhenPromptOnlyAsksAnalysis() {
+        let facts = "请整理证据清单、时间轴、办案思路和人物关系图，先不要起草文书，也不要写代理意见。"
         let plan = EvidenceTaskPlan.build(caseTypeRaw: "civil", includeChecklist: true, facts: facts)
         XCTAssertFalse(plan.explicitOpinion)
+        XCTAssertNil(plan.opinionItem)
+        XCTAssertEqual(plan.totalCount, plan.reportItems.count)
+        XCTAssertFalse(plan.items.contains { $0.kind == .agencyOpinion })
+    }
+
+    func testTaskPlannerRecognizesGenericDraftingInstruction() {
+        let facts = "请分析本案证据后，帮我起草一份文书。"
+        let plan = EvidenceTaskPlan.build(caseTypeRaw: "civil", includeChecklist: true, facts: facts)
+        XCTAssertTrue(plan.explicitOpinion)
         XCTAssertEqual(plan.opinionItem?.kind, .agencyOpinion)
-        XCTAssertEqual(plan.opinionItem?.isAppendedAfterReview, true)
-        XCTAssertTrue(plan.opinionItem?.title.contains("追加") ?? false)
+        XCTAssertEqual(plan.totalCount, plan.reportItems.count + 1)
     }
 
     func testPrivacyMaskerReplacesAllOccurrencesInOnePass() {

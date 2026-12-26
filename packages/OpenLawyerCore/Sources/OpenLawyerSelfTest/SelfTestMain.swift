@@ -300,57 +300,61 @@ struct OpenLawyerSelfTest {
         let ledgerSecs = Date().timeIntervalSince(ledgerStart)
         log("ledger build done in \(String(format: "%.1f", ledgerSecs))s: chunks=\(ledger.chunks.count), checklist=\(checklist.coveragePercent)%")
 
-        // Agency opinion (always generated after review; task plan identifies appended/explicit)
-        let opinionStart = Date()
-        let opinionItem = plan.opinionItem
-        let evidenceText = mapping.isEmpty ? String(originalFiles.map(\.text).joined(separator: "\n\n").prefix(15_000)) : PrivacyGate.mask(String(originalFiles.map(\.text).joined(separator: "\n\n").prefix(25_000)), mapping: mapping)
-        let opinionSystem = """
-        你是一名严谨的中国执业律师，受律师委托起草/修订《律师代理意见》。
-        \(legalRule)
-        写作规则：
-        1. 只能依据提供的阅卷分析报告、案情说明、证据材料摘录与律师要求写作，不得编造证据、人物、时间、金额、法条、案号、裁判结论或程序节点；
-        2. 无法确认的事实、法条、案号、日期统一标注【待核实：需核对原始材料】；引用法律条文必须准确、现行有效，不确定条文号时写清法律名称并标注【待核实条文号】；
-        3. 按律师实务文书体例输出：标题、致送法院、前言（接受委托/代理阶段）、案件基本情况、争议焦点、代理意见（分点充分论证，结合证据、事实与法律适用，回应一审败诉原因或二审上诉理由）、结论与请求、落款；语言直接、专业、克制，避免空洞套话与 AI 腔；
-        4. 只输出完整《律师代理意见》正文 Markdown，不要解释写作过程。
-        """
-        let lawyerRequest = plan.explicitOpinion ? facts : "律师未在提示词中单独要求代理意见，系统按流程追加任务：请根据已阅卷材料和案件情况，起草一份完整、可直接提交的《律师代理意见》。（律师原始提示词：\(facts)）"
-        let reportForModel = PrivacyGate.mask(restoredReport, mapping: mapping)
-        let factsForModel = PrivacyGate.mask(facts, mapping: mapping)
-        let opinionUser = """
-        案件类型：民商事案件
-        律师的提示词与案件背景：
-        \(factsForModel)
+        // Agency opinion: only generated when lawyer explicitly requested drafting; analysis-only skips it.
+        var restoredOpinion = ""
+        var opinionSecs = 0.0
+        var opinionURL = outDir.appendingPathComponent("opinion.md")
+        if plan.explicitOpinion {
+            let opinionStart = Date()
+            let evidenceText = mapping.isEmpty ? String(originalFiles.map(\.text).joined(separator: "\n\n").prefix(15_000)) : PrivacyGate.mask(String(originalFiles.map(\.text).joined(separator: "\n\n").prefix(25_000)), mapping: mapping)
+            let opinionSystem = """
+            你是一名严谨的中国执业律师，受律师委托起草/修订《律师代理意见》。
+            \(legalRule)
+            写作规则：
+            1. 只能依据提供的阅卷分析报告、案情说明、证据材料摘录与律师要求写作，不得编造证据、人物、时间、金额、法条、案号、裁判结论或程序节点；
+            2. 无法确认的事实、法条、案号、日期统一标注【待核实：需核对原始材料】；引用法律条文必须准确、现行有效，不确定条文号时写清法律名称并标注【待核实条文号】；
+            3. 按律师实务文书体例输出：标题、致送法院、前言（接受委托/代理阶段）、案件基本情况、争议焦点、代理意见（分点充分论证，结合证据、事实与法律适用，回应一审败诉原因或二审上诉理由）、结论与请求、落款；语言直接、专业、克制，避免空洞套话与 AI 腔；
+            4. 只输出完整《律师代理意见》正文 Markdown，不要解释写作过程。
+            """
+            let reportForModel = PrivacyGate.mask(restoredReport, mapping: mapping)
+            let factsForModel = PrivacyGate.mask(facts, mapping: mapping)
+            let opinionUser = """
+            案件类型：民商事案件
+            律师的提示词与案件背景：
+            \(factsForModel)
 
-        阅卷分析报告：
-        \(String(reportForModel.prefix(55_000)))
+            阅卷分析报告：
+            \(String(reportForModel.prefix(55_000)))
 
-        证据材料摘录：
-        \(evidenceText)
+            证据材料摘录：
+            \(evidenceText)
 
-        律师本次要求：
-        \(lawyerRequest)
+            律师本次要求：
+            \(facts)
 
-        请起草一份全新的《律师代理意见》（若律师明确要求“全新”，不得复用此前已有的代理意见版本；如涉及二审，请以二审诉讼阶段代理人身份撰写）。直接输出完整正文 Markdown。
-        """
-        log("opinion generation start (explicit=\(plan.explicitOpinion), appended=\(opinionItem?.isAppendedAfterReview ?? false)): prompt \(opinionUser.count) chars")
-        let rawOpinion = try await LLMClient().completeLong(
-            settings: settings,
-            system: opinionSystem,
-            user: opinionUser,
-            temperature: 0.2,
+            请起草一份全新的《律师代理意见》（若律师明确要求“全新”，不得复用此前已有的代理意见版本；如涉及二审，请以二审诉讼阶段代理人身份撰写）。直接输出完整正文 Markdown。
+            """
+            log("opinion generation start (explicit=true): prompt \(opinionUser.count) chars")
+            let rawOpinion = try await LLMClient().completeLong(
+                settings: settings,
+                system: opinionSystem,
+                user: opinionUser,
+                temperature: 0.2,
                 maxTokens: 8192,
                 maxRounds: 2,
                 allowReasoningFallback: false,
                 requestTimeout: 240,
                 disableThinking: true
             )
-        var opinionClean = DocumentTextCleaner.clean(rawOpinion).trimmingCharacters(in: .whitespacesAndNewlines)
-        if opinionClean.isEmpty { opinionClean = rawOpinion.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let restoredOpinion = mapping.isEmpty ? opinionClean : PrivacyGate.restore(opinionClean, mapping: mapping)
-        let opinionSecs = Date().timeIntervalSince(opinionStart)
-        let opinionURL = outDir.appendingPathComponent("opinion.md")
-        try restoredOpinion.write(to: opinionURL, atomically: true, encoding: .utf8)
-        log("opinion done in \(String(format: "%.1f", opinionSecs))s: \(restoredOpinion.count) chars")
+            var opinionClean = DocumentTextCleaner.clean(rawOpinion).trimmingCharacters(in: .whitespacesAndNewlines)
+            if opinionClean.isEmpty { opinionClean = rawOpinion.trimmingCharacters(in: .whitespacesAndNewlines) }
+            restoredOpinion = mapping.isEmpty ? opinionClean : PrivacyGate.restore(opinionClean, mapping: mapping)
+            opinionSecs = Date().timeIntervalSince(opinionStart)
+            try restoredOpinion.write(to: opinionURL, atomically: true, encoding: .utf8)
+            log("opinion done in \(String(format: "%.1f", opinionSecs))s: \(restoredOpinion.count) chars")
+        } else {
+            log("opinion task skipped: prompt did not request drafting")
+        }
 
         let totalSecs = Date().timeIntervalSince(totalStart)
         try volume.l0MasterLedger.write(to: outDir.appendingPathComponent("l0_master_ledger.md"), atomically: true, encoding: .utf8)
@@ -378,7 +382,8 @@ struct OpenLawyerSelfTest {
             "ledger_chunks": ledger.chunks.count,
             "checklist_coverage": checklist.coveragePercent,
             "opinion_explicit": plan.explicitOpinion,
-            "opinion_appended": opinionItem?.isAppendedAfterReview ?? false,
+            "opinion_generated": !restoredOpinion.isEmpty,
+            "opinion_appended": false,
             "opinion_chars": restoredOpinion.count,
             "opinion_seconds": opinionSecs,
             "total_seconds": totalSecs,
@@ -386,11 +391,13 @@ struct OpenLawyerSelfTest {
         ]
         // Best-effort Word artifacts for manual opening/inspection.
         _ = exportDocx(title: "证据阅卷报告", body: restoredReport, to: outDir.appendingPathComponent("report.docx"))
-        _ = exportDocx(title: "律师代理意见", body: restoredOpinion, to: outDir.appendingPathComponent("opinion.docx"))
+        if !restoredOpinion.isEmpty {
+            _ = exportDocx(title: "律师代理意见", body: restoredOpinion, to: outDir.appendingPathComponent("opinion.docx"))
+        }
         let metricsData = try JSONSerialization.data(withJSONObject: metrics, options: [.prettyPrinted, .sortedKeys])
         try metricsData.write(to: outDir.appendingPathComponent("metrics.json"))
         log("RUN \(tag) COMPLETE total=\(String(format: "%.1f", totalSecs))s -> \(outDir.path)")
         log("report: \(reportURL.path)")
-        log("opinion: \(opinionURL.path)")
+        if !restoredOpinion.isEmpty { log("opinion: \(opinionURL.path)") }
     }
 }

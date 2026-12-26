@@ -2984,10 +2984,14 @@ struct EvidenceReadingView: View {
         app.saveEvidenceReview(record)
         EvidenceReviewWindowPresenter.shared.open(app: app)
         let promptText = facts
-        // 任务规划固定包含《律师代理意见》：提示词已要求则按任务生成；未要求则阅卷后自动追加生成。
-        LargeCaseDistiller.appendLog("opinion task auto-start (explicit=\(EvidenceTaskPlan.build(caseTypeRaw: caseType.rawValue, includeChecklist: true, facts: promptText).explicitOpinion))")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-            app.generateEvidenceOpinion(instruction: promptText, selectedText: nil, isRevision: false)
+        // 只有律师在提示词中明确要求起草文书/代理意见时才自动起草；
+        // 单纯要求阅卷分析时不自动生成代理意见，律师可在阅卷窗口手动点击「生成代理意见」。
+        let requestDrafting = EvidenceTaskPlan.build(caseTypeRaw: caseType.rawValue, includeChecklist: false, facts: promptText).explicitOpinion
+        LargeCaseDistiller.appendLog("opinion task auto-start requested=\(requestDrafting)")
+        if requestDrafting {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                app.generateEvidenceOpinion(instruction: promptText, selectedText: nil, isRevision: false)
+            }
         }
     }
 

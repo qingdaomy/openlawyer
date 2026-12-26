@@ -76,23 +76,29 @@ public struct EvidenceTaskPlan: Codable, Hashable, Sendable {
             items.append(EvidenceTaskItem(kind: .complaintSupplement, title: "民事起诉状补充要素及材料清单", detail: "列明已具备要素、待补充要素与取证途径", isExplicit: true))
         }
 
-        let explicitOpinion = text.contains("代理意见") || text.contains("代理词") || text.contains("辩护词") || text.contains("法律意见")
-        let opinionTitle: String
-        let opinionDetail: String
+        // 先剔除“不要/无需起草文书、不要写代理意见”之类的否定表述，避免把禁止起草误判为起草任务。
+        let effectiveText = text.replacingOccurrences(
+            of: #"(不要|不需要|无需|不用|暂不|先不|别|不必)(再)?(起草|撰写|拟写|写|生成|出具|做).{0,16}(代理意见|代理词|辩护词|法律意见|文书|文件|意见书)"#,
+            with: "",
+            options: .regularExpression
+        )
+        let hasOpinionKeyword = effectiveText.contains("代理意见") || effectiveText.contains("代理词") || effectiveText.contains("辩护词") || effectiveText.contains("法律意见")
+        let hasDraftingInstruction = effectiveText.range(
+            of: #"(起草|撰写|拟写|写|出具|拟定|准备).{0,16}(文书|文件|意见书)"#,
+            options: .regularExpression
+        ) != nil
+        let explicitOpinion = hasOpinionKeyword || hasDraftingInstruction
+        // 只有律师明确提出起草文书/代理意见时才生成《律师代理意见》；
+        // 单纯要求阅卷分析时，不再自动追加起草任务，律师可在阅卷窗口手动点击「生成代理意见」。
         if explicitOpinion {
-            opinionTitle = "生成《律师代理意见》并自动保存 Word"
-            opinionDetail = "提示词已明确要求代理意见：阅卷完成后生成并显示在阅卷窗口右侧"
-        } else {
-            opinionTitle = "追加任务：生成《律师代理意见》并自动保存 Word"
-            opinionDetail = "提示词未点名代理意见：阅卷完成后由系统自动追加生成"
+            items.append(EvidenceTaskItem(
+                kind: .agencyOpinion,
+                title: "生成《律师代理意见》并自动保存 Word",
+                detail: "提示词已明确要求起草文书/代理意见：阅卷完成后生成并显示在阅卷窗口右侧",
+                isExplicit: true,
+                isAppendedAfterReview: false
+            ))
         }
-        items.append(EvidenceTaskItem(
-            kind: .agencyOpinion,
-            title: opinionTitle,
-            detail: opinionDetail,
-            isExplicit: explicitOpinion,
-            isAppendedAfterReview: !explicitOpinion
-        ))
 
         return EvidenceTaskPlan(items: items, explicitOpinion: explicitOpinion)
     }
