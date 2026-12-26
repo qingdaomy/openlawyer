@@ -1432,7 +1432,7 @@ struct EvidenceReadingView: View {
     @State private var selectedEvidenceSkills: [EvidenceSkillRef] = []
     @State private var showEvidenceSkillPicker = false
     @State private var autoMatchSkills = UserDefaults.standard.bool(forKey: "openlawyer.evidence_auto_match_skills")
-    @State private var privacyRedaction = (UserDefaults.standard.object(forKey: "openlawyer.evidence_privacy_redaction") as? Bool) ?? true
+    @State private var privacyRedaction = (UserDefaults.standard.object(forKey: "openlawyer.evidence_privacy_redaction") as? Bool) ?? false
     @State private var showProcessPopup = false
     @State private var showDocumentDrafting = false
     @State private var ledgerSheetRecord: EvidenceReviewRecord?

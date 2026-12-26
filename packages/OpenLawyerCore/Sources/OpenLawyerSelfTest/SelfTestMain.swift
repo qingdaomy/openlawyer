@@ -105,8 +105,33 @@ struct OpenLawyerSelfTest {
     }
 
     static func run() async throws {
-        let args = CommandLine.arguments
-        let round = Int(args.dropFirst().first ?? "1") ?? 1
+        let rawArgs = Array(CommandLine.arguments.dropFirst())
+        var round = 1
+        var privacyOn = true
+        var tag = ""
+        var variation = ""
+        var i = 0
+        while i < rawArgs.count {
+            let a = rawArgs[i]
+            if a == "--privacy", i + 1 < rawArgs.count {
+                privacyOn = rawArgs[i + 1].lowercased() == "on"
+                i += 2
+            } else if a == "--tag", i + 1 < rawArgs.count {
+                tag = rawArgs[i + 1]
+                i += 2
+            } else if a == "--variation", i + 1 < rawArgs.count {
+                variation = rawArgs[i + 1]
+                i += 2
+            } else if let n = Int(a) {
+                round = n
+                i += 1
+            } else {
+                i += 1
+            }
+        }
+        let args = rawArgs
+        if tag.isEmpty { tag = "round\(round)" }
+        if variation.isEmpty { variation = round == 2 ? "appended" : "explicit" }
         let settings = try loadSettings()
         let caseDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop/王新宇民间借贷纠纷")
         let loaded = try loadCaseFiles(directory: caseDir)
@@ -119,29 +144,33 @@ struct OpenLawyerSelfTest {
         let factsAppended = """
         请对王新宇民间借贷纠纷案全部证据材料进行完整阅卷分析，梳理办案思路与二审诉讼策略，制作事件发展时间轴、人物关系表及关系图，并列出民事起诉状需要补充的要素及材料清单。
         """
-        let facts = round == 1 ? factsExplicit : factsAppended
+        let facts = variation == "appended" ? factsAppended : factsExplicit
         let plan = EvidenceTaskPlan.build(caseTypeRaw: "civil", includeChecklist: true, facts: facts)
         log("taskPlan(\(plan.totalCount)): " + plan.items.map { "\($0.title)\($0.isAppendedAfterReview ? "[追加]" : "")" }.joined(separator: " | "))
 
         let outDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("OpenLawyer/selftest/round\(round)")
+            .appendingPathComponent("OpenLawyer/selftest/\(tag)")
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
         let totalStart = Date()
         let originalFiles = loaded.map(\.file)
-        // privacy redaction (same defaults as app)
-        let redactStart = Date()
-        let extraSensitive = [settings.lawyerName, settings.firmName].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { $0.count >= 2 }
-        let texts = originalFiles.map(\.text) + [facts]
-        let batch = PrivacyGate.redactBatch(texts, extraSensitive: extraSensitive)
-        let mapping = batch.mapping
+        var mapping: [String: String] = [:]
         var modelFiles = originalFiles
         var modelFacts = facts
-        if batch.texts.count == texts.count {
-            for i in originalFiles.indices { modelFiles[i].text = batch.texts[i] }
-            modelFacts = batch.texts[originalFiles.count]
+        if privacyOn {
+            let redactStart = Date()
+            let extraSensitive = [settings.lawyerName, settings.firmName].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { $0.count >= 2 }
+            let texts = originalFiles.map(\.text) + [facts]
+            let batch = PrivacyGate.redactBatch(texts, extraSensitive: extraSensitive)
+            mapping = batch.mapping
+            if batch.texts.count == texts.count {
+                for i in originalFiles.indices { modelFiles[i].text = batch.texts[i] }
+                modelFacts = batch.texts[originalFiles.count]
+            }
+            log("privacy redaction ON: \(mapping.count) mappings in \(String(format: "%.1f", Date().timeIntervalSince(redactStart)))s")
+        } else {
+            log("privacy redaction OFF: sending original text to configured model")
         }
-        log("privacy redact: \(mapping.count) mappings in \(String(format: "%.1f", Date().timeIntervalSince(redactStart)))s")
 
         // L2 cache hit info
         let plannedTasks = VolumeDistillationPlanner.plan(files: modelFiles)
@@ -329,6 +358,9 @@ struct OpenLawyerSelfTest {
         try l1Text.write(to: outDir.appendingPathComponent("l1_summaries.md"), atomically: true, encoding: .utf8)
         let metrics: [String: Any] = [
             "round": round,
+            "tag": tag,
+            "variation": variation,
+            "privacy_redaction": privacyOn,
             "files": originalFiles.count,
             "source_chars": originalFiles.reduce(0) { $0 + $1.text.count },
             "privacy_mappings": mapping.count,
@@ -357,7 +389,7 @@ struct OpenLawyerSelfTest {
         _ = exportDocx(title: "律师代理意见", body: restoredOpinion, to: outDir.appendingPathComponent("opinion.docx"))
         let metricsData = try JSONSerialization.data(withJSONObject: metrics, options: [.prettyPrinted, .sortedKeys])
         try metricsData.write(to: outDir.appendingPathComponent("metrics.json"))
-        log("ROUND \(round) COMPLETE total=\(String(format: "%.1f", totalSecs))s -> \(outDir.path)")
+        log("RUN \(tag) COMPLETE total=\(String(format: "%.1f", totalSecs))s -> \(outDir.path)")
         log("report: \(reportURL.path)")
         log("opinion: \(opinionURL.path)")
     }
