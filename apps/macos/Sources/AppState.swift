@@ -5078,8 +5078,10 @@ final class AppState: ObservableObject {
                         user: user,
                         temperature: 0.25,
                         maxTokens: 8192,
-                        maxRounds: 8,
-                        allowReasoningFallback: false
+                        maxRounds: 3,
+                        allowReasoningFallback: false,
+                        requestTimeout: 200,
+                        disableThinking: true
                     )
                     return (reply, nil)
                 } catch {

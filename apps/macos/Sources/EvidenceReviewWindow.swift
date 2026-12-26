@@ -207,7 +207,7 @@ enum EvidenceReviewFollowUp {
     /// 判断是否为追加型请求（仅新增章节/表格/清单，不要求修改或删除原文）。
     static func isAdditiveRequest(_ question: String) -> Bool {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        let additiveWords = ["添加", "增加", "追加", "补充", "新增", "加一个", "加个", "加上", "再列", "列一个", "列一条", "整理出", "列出", "给出", "附上"]
+        let additiveWords = ["添加", "增加", "追加", "补充", "新增", "加一个", "加个", "加上", "再列", "列一个", "列一条", "整理出", "整理一下", "梳理", "整理", "归纳", "列出", "给出", "附上", "做一个", "做一份"]
         let modifyWords = ["修改", "改写", "重写", "调整", "删除", "删掉", "只保留", "只留下", "精简", "压缩", "展开", "缩短", "改一下", "重新整理全文"]
         guard additiveWords.contains(where: { q.contains($0) }) else { return false }
         guard !modifyWords.contains(where: { q.contains($0) }) else { return false }
@@ -242,7 +242,7 @@ enum EvidenceReviewFollowUp {
         \(String(record.result.prefix(30_000)))
 
         证据材料摘录：
-        \(String(record.evidenceContext.prefix(80_000)))
+        \(String(record.evidenceContext.prefix(25_000)))
 
         律师本次追问 / 追加要求：
         \(question)
@@ -265,7 +265,7 @@ enum EvidenceReviewFollowUp {
         \(String(record.result.prefix(30_000)))
 
         证据材料摘录：
-        \(String(record.evidenceContext.prefix(80_000)))
+        \(String(record.evidenceContext.prefix(25_000)))
 
         律师本次追问 / 修改要求：
         \(question)
@@ -316,13 +316,18 @@ final class EvidenceReviewWindowPresenter: NSObject, NSWindowDelegate {
         window.close()
     }
 
-    /// 关闭阅卷汇总窗口并返回 OpenLawyer 主界面。
-    func returnToMain(app: AppState) {
+    /// 关闭阅卷汇总窗口并返回上一页（阅卷页），保留案卷文件与原始提示词，便于律师继续补充或修改问题描述。
+    func returnToPrevious(app: AppState) {
         let panel = windows[key]
         let mainCandidates = NSApp.windows.filter { window in
             window !== panel && !(window is NSPanel) && window.canBecomeMain
         }
-        app.section = .dashboard
+        if app.section != .practice {
+            // 只有主窗口已离开办案页时才切回阅卷页；若本来就在阅卷页，保持现有 @State，
+            // 不重建 EvidenceReadingView，避免清空已选文件和案情提示词。
+            app.section = .practice
+            app.practiceRequest = "evidence"
+        }
         close()
         NSApp.activate(ignoringOtherApps: true)
         let target = mainCandidates.first(where: { $0.isVisible }) ?? mainCandidates.first
@@ -463,17 +468,17 @@ struct EvidenceReviewWindowView: View {
     private func header(_ record: EvidenceReviewRecord) -> some View {
         HStack(alignment: .center, spacing: 12) {
             Button {
-                EvidenceReviewWindowPresenter.shared.returnToMain(app: app)
+                EvidenceReviewWindowPresenter.shared.returnToPrevious(app: app)
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
                         .scaledFont(size: 10, weight: .semibold)
-                    Text("返回主界面")
+                    Text("返回阅卷页")
                         .scaledFont(size: 11.5, weight: .medium)
                 }
             }
             .buttonStyle(GhostButtonStyle())
-            .help("关闭阅卷汇总窗口，返回 OpenLawyer 主界面")
+            .help("关闭阅卷汇总窗口，返回阅卷页继续补充或修改问题描述（保留当前案卷材料和提示词）")
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(Theme.accent.opacity(0.14))
