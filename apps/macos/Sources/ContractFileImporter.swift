@@ -50,7 +50,8 @@ enum ContractFileImporter {
             }
         }
         progress(0.65, "PDF 文字层读取完成，正在整理文本…")
-        guard let cleaned = cleanup(parts.joined(separator: "\n")), isMeaningfulPDFText(cleaned) else { return .noText }
+        // 用换页符保留 PDF 物理分页坐标，供阅卷 L2 原文切片回溯页码。
+        guard let cleaned = cleanup(parts.joined(separator: "\n\u{000C}\n")), isMeaningfulPDFText(cleaned) else { return .noText }
         progress(1.0, "PDF 文字层读取完成")
         return .success(cleaned)
     }
@@ -58,6 +59,7 @@ enum ContractFileImporter {
     /// 识别只有水印/页码文字层的扫描件 PDF：重复出现少量相同行时视为没有有效正文，改走 OCR。
     private static func isMeaningfulPDFText(_ text: String) -> Bool {
         let lines = text
+            .replacingOccurrences(of: "\u{000C}", with: "")
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }

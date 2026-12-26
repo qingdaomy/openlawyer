@@ -106,6 +106,42 @@ public enum PrivacyGate {
         return PrivacyRedactionResult(text: output, mapping: mapping)
     }
 
+    /// 批量脱敏：多份文件与案情共用同一套代号，便于后续报告还原与追加追问。
+    public static func redactBatch(_ texts: [String], extraSensitive: [String] = []) -> (texts: [String], mapping: [String: String]) {
+        guard texts.count > 1 else {
+            if let only = texts.first {
+                let result = redact(only, extraSensitive: extraSensitive)
+                return ([result.text], result.mapping)
+            }
+            return ([], [:])
+        }
+        let marker = "\n__OPENLAWYER_FILE_BREAK_7F3A__\n"
+        let joined = texts.joined(separator: marker)
+        let result = redact(joined, extraSensitive: extraSensitive)
+        let parts = result.text.components(separatedBy: marker)
+        if parts.count == texts.count { return (parts, result.mapping) }
+        // 极端情况下分隔符被改写，退化为逐份脱敏并在本地合并映射。
+        var mapping: [String: String] = [:]
+        var output: [String] = []
+        for text in texts {
+            let one = redact(text, extraSensitive: extraSensitive)
+            output.append(one.text)
+            for (code, original) in one.mapping where mapping[code] == nil { mapping[code] = original }
+        }
+        return (output, mapping)
+    }
+
+    /// 用已有映射把后续追问中的原文重新替换为代号，避免再次把真名发送给模型。
+    public static func mask(_ text: String, mapping: [String: String]) -> String {
+        guard !text.isEmpty, !mapping.isEmpty else { return text }
+        var output = text
+        for (code, original) in mapping.sorted(by: { $0.value.count > $1.value.count }) {
+            guard original.count >= 2, original != code else { continue }
+            output = output.replacingOccurrences(of: original, with: code)
+        }
+        return output
+    }
+
     public static func restore(_ text: String, mapping: [String: String]) -> String {
         guard !mapping.isEmpty else { return text }
         var output = text

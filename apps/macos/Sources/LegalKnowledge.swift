@@ -10,6 +10,33 @@ struct LegalArticle: Identifiable, Hashable {
     var id: String { "\(lawName)#\(articleNo)" }
 }
 
+func articleNumber(from text: String) -> Int? {
+    // 兼容 “第五百六十三条”“第563条”“第十条” 等写法
+    let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let digits = raw.filter(\.isNumber)
+    if !digits.isEmpty, let n = Int(digits) { return n }
+    let map: [Character: Int] = ["零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9]
+    let units: [Character: Int] = ["十": 10, "百": 100, "千": 1000]
+    var total = 0
+    var current = 0
+    var sawNumber = false
+    for ch in raw {
+        if let d = map[ch] {
+            current = current * 10 + d
+            sawNumber = true
+        } else if let unit = units[ch] {
+            if current == 0 { current = 1 }
+            total += current * unit
+            current = 0
+            sawNumber = true
+        } else if ch == "条" || ch == "款" {
+            break
+        }
+    }
+    if !sawNumber { return nil }
+    return total + current
+}
+
 enum LegalKnowledge {
     private static let queue = DispatchQueue(label: "com.openlawyer.legal-kb")
     private static var cached: Database?
@@ -79,6 +106,34 @@ enum LegalKnowledge {
                     status: row.string(3)
                 )
             }) ?? []
+        }
+    }
+
+    /// 按法规名与条号在离线法规库中核验法条（用于文书/阅卷报告法源快照核验）。
+    static func article(lawName: String, articleNo: String) -> LegalArticle? {
+        guard let number = articleNumber(from: articleNo) else { return nil }
+        let rawName = lawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shortName = rawName.replacingOccurrences(of: "中华人民共和国", with: "")
+        return queue.sync {
+            guard let db = database() else { return nil }
+            let candidates = [rawName, shortName].filter { !$0.isEmpty }
+            let patternA = "%\(shortName)%"
+            let patternB = "%\(rawName)%"
+            let rows = (try? db.query("""
+            SELECT law_name, article_no, article_text, status
+            FROM articles
+            WHERE article_no_arabic = ?
+              AND (law_name = ? OR law_name LIKE ? OR law_name LIKE ?)
+            LIMIT 1
+            """, [number, rawName, patternA, patternB]) { row in
+                LegalArticle(
+                    lawName: row.string(0),
+                    articleNo: row.string(1),
+                    text: row.string(2),
+                    status: row.string(3)
+                )
+            }) ?? []
+            return rows.first
         }
     }
 

@@ -32,6 +32,13 @@ struct EvidenceReviewRecord: Codable, Identifiable, Equatable {
     var documentFileName: String?
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
+    /// L0/L1/L2 证据总分账（旧记录可为空，新阅卷自动生成）
+    var ledger: EvidenceLedger?
+    /// 本地脱敏代号 -> 原文映射，只保存在本机
+    var privacyMapping: [String: String]?
+    var privacyRedacted: Bool?
+    /// 法源与案例引用核验快照
+    var legalSnapshot: LegalSourceSnapshot?
 
     var caseType: EvidenceCaseType {
         EvidenceCaseType(rawValue: caseTypeRaw) ?? .civil
@@ -128,9 +135,13 @@ enum EvidenceReviewDocumentStore {
         WorkDocumentsFolder.prepare()
         let fileName = record.documentFileName ?? defaultFileName(for: record)
         let url = WorkDocumentsFolder.exports.appendingPathComponent(fileName)
+        var exportBody = record.result
+        if let snapshot = record.legalSnapshot, !snapshot.items.isEmpty {
+            exportBody += "\n\n---\n\n" + snapshot.declaration
+        }
         let ok = MarkdownDocumentExporter.writeWord(
             title: "证据阅卷报告",
-            body: record.result,
+            body: exportBody,
             lawyerName: lawyerName,
             firmName: firmName,
             to: url,
@@ -319,6 +330,7 @@ struct EvidenceReviewWindowView: View {
     @State private var statusMessage = ""
     @State private var showDocumentDrafting = false
     @State private var showRevisionView = false
+    @State private var showLedgerSheet = false
     @State private var revisionRTF: String?
     @State private var revisionToken = UUID().uuidString
     @State private var editorBridge = EvidenceEditorBridge()
@@ -337,6 +349,10 @@ struct EvidenceReviewWindowView: View {
                 }
                 .sheet(isPresented: $showDocumentDrafting) {
                     DocumentDraftingSheet(reviewRecord: app.evidenceReview ?? record)
+                        .environmentObject(app)
+                }
+                .sheet(isPresented: $showLedgerSheet) {
+                    EvidenceLedgerSheetView(record: app.evidenceReview ?? record)
                         .environmentObject(app)
                 }
                 .onAppear {
@@ -428,6 +444,26 @@ struct EvidenceReviewWindowView: View {
                     .lineLimit(1)
             }
             Spacer()
+            Button {
+                showLedgerSheet = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "books.vertical.fill")
+                        .scaledFont(size: 10.5, weight: .semibold)
+                    Text("证据总分账")
+                        .scaledFont(size: 11, weight: .medium)
+                    if let ledger = record.ledger {
+                        Text("\(ledger.audit.coveragePercent)%")
+                            .scaledMono(8)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill((ledger.audit.issueCount == 0 ? Theme.green : Theme.amber).opacity(0.16)))
+                            .foregroundStyle(ledger.audit.issueCount == 0 ? Theme.green : Theme.amber)
+                    }
+                }
+            }
+            .buttonStyle(GhostButtonStyle())
+            .help("查看 L0/L1/L2 证据总分账、对账审计、法源核验并导出 Excel 总台账")
             Button("复制文本") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(draftText, forType: .string)

@@ -16,7 +16,7 @@ public struct LegalSourceItem: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-public struct LegalSourceSnapshot: Codable, Sendable {
+public struct LegalSourceSnapshot: Codable, Hashable, Sendable {
     public var generatedAt: Date
     public var declaration: String
     public var items: [LegalSourceItem]
@@ -44,6 +44,61 @@ public struct LegalSourceSnapshot: Codable, Sendable {
             }
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// 本地法规库命中结果：供快照核验使用。
+    public struct LegalLawVerification: Sendable {
+        public let lawName: String
+        public let articleNo: String
+        public let text: String
+        public let status: String
+
+        public init(lawName: String, articleNo: String, text: String, status: String) {
+            self.lawName = lawName
+            self.articleNo = articleNo
+            self.text = text
+            self.status = status
+        }
+    }
+
+    /// 用本地法规库核验快照中的法条引用：命中则标记“已核验”，未命中保留“待核验”，案例仍要求以原文核对。
+    public static func verify(_ snapshot: LegalSourceSnapshot, lookup: (String, String) -> LegalLawVerification?) -> LegalSourceSnapshot {
+        var items: [LegalSourceItem] = []
+        for var item in snapshot.items {
+            if item.kind == "law" {
+                let parsed = parseLawCitation(item.citation)
+                if let lawName = parsed.lawName, let article = parsed.articleNo,
+                   let hit = lookup(lawName, article) {
+                    let statusText = hit.status.trimmingCharacters(in: .whitespacesAndNewlines)
+                    item.sourceType = "离线法规库"
+                    item.verificationStatus = statusText.isEmpty ? "已核验 · 现行有效" : "已核验 · \(statusText)"
+                    let snippet = hit.text.replacingOccurrences(of: "\n", with: " ").prefix(120)
+                    item.note = "本地法规库命中：\(hit.lawName) \(hit.articleNo)；\(snippet)"
+                } else {
+                    item.sourceType = "离线法规库"
+                    item.verificationStatus = "未核验 · 本地法规库未命中"
+                    item.note = "本地法规库未检索到该条文，引用前必须以现行有效文本核对；不得作为确定结论引用"
+                }
+            }
+            items.append(item)
+        }
+        let laws = items.filter { $0.kind == "law" }
+        let cases = items.filter { $0.kind == "case" }
+        return LegalSourceSnapshot(
+            generatedAt: snapshot.generatedAt,
+            declaration: declarationMarkdown(laws: laws, cases: cases),
+            items: items
+        )
+    }
+
+    public static func parseLawCitation(_ citation: String) -> (lawName: String?, articleNo: String?) {
+        let raw = citation.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let regex = try? NSRegularExpression(pattern: #"^《([^》]+)》\s*(第[一二三四五六七八九十百千零0-9]+条(?:第[一二三四五六七八九十0-9]+款)?)"#, options: []),
+              let match = regex.firstMatch(in: raw, range: NSRange(location: 0, length: (raw as NSString).length)) else {
+            return (nil, nil)
+        }
+        let ns = raw as NSString
+        return (ns.substring(with: match.range(at: 1)), ns.substring(with: match.range(at: 2)))
     }
 
     public static func extract(from text: String) -> LegalSourceSnapshot {

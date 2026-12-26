@@ -4605,16 +4605,23 @@ final class AppState: ObservableObject {
         let runID = UUID()
         evidenceFollowUpRunID = runID
         let baseText = current.result
+        let privacyMap = current.privacyMapping ?? [:]
+        var promptRecord = current
+        if !privacyMap.isEmpty {
+            promptRecord.result = PrivacyGate.mask(current.result, mapping: privacyMap)
+            promptRecord.evidenceContext = PrivacyGate.mask(current.evidenceContext, mapping: privacyMap)
+            promptRecord.facts = PrivacyGate.mask(current.facts, mapping: privacyMap)
+        }
         let skillContext = (current.skillRefs ?? [])
             .compactMap { skillPromptContext(kind: $0.kind, id: $0.refId) }
             .joined(separator: "\n\n")
         let isAdditive = EvidenceReviewFollowUp.isAdditiveRequest(trimmed) && !EvidenceReviewCompleteness.allowsDestructiveRewrite(question: trimmed)
         let system = isAdditive
-            ? EvidenceReviewFollowUp.additiveSystemPrompt(record: current, skillContext: skillContext)
-            : EvidenceReviewFollowUp.systemPrompt(record: current, skillContext: skillContext)
+            ? EvidenceReviewFollowUp.additiveSystemPrompt(record: promptRecord, skillContext: skillContext)
+            : EvidenceReviewFollowUp.systemPrompt(record: promptRecord, skillContext: skillContext)
         let user = isAdditive
-            ? EvidenceReviewFollowUp.additiveUserPrompt(record: current, question: trimmed)
-            : EvidenceReviewFollowUp.userPrompt(record: current, question: trimmed)
+            ? EvidenceReviewFollowUp.additiveUserPrompt(record: promptRecord, question: trimmed)
+            : EvidenceReviewFollowUp.userPrompt(record: promptRecord, question: trimmed)
         Task { @MainActor in
             let ticker = Task { @MainActor in
                 var tick = 0
@@ -4658,6 +4665,10 @@ final class AppState: ObservableObject {
                     let base = baseText.trimmingCharacters(in: .whitespacesAndNewlines)
                     finalText = base + "\n\n" + addition
                 }
+                if !privacyMap.isEmpty, !finalText.isEmpty {
+                    finalText = PrivacyGate.restore(finalText, mapping: privacyMap)
+                    cleaned = finalText
+                }
                 guard !finalText.isEmpty else {
                     evidenceFollowUpRunning = false
                     evidenceFollowUpProgress = 0
@@ -4671,10 +4682,11 @@ final class AppState: ObservableObject {
                     evidenceFollowUpStatus = "检测到原报告内容可能被改写，正在重新生成：保留原文并追加本次追问内容…"
                     evidenceFollowUpProgress = max(evidenceFollowUpProgress, 0.88)
                     let retrySystem = system + "\n\n" + EvidenceReviewFollowUp.incrementalReminder
+                    let retryVisible = privacyMap.isEmpty ? finalText : PrivacyGate.mask(finalText, mapping: privacyMap)
                     let retryUser = user + """
 
                     上一次输出（丢失了原报告部分内容，不能直接采用）：
-                    \(String(finalText.prefix(20_000)))
+                    \(String(retryVisible.prefix(20_000)))
 
                     请重新输出：原报告全文原样保留 + 律师本次追问新增/修改内容。输出前自检原报告每个章节是否仍然存在。
                     """ + "\n\n" + EvidenceReviewFollowUp.incrementalReminder
@@ -4686,7 +4698,10 @@ final class AppState: ObservableObject {
                     ) {
                         guard evidenceFollowUpRunID == runID else { return }
                         let cleaned2 = DocumentTextCleaner.clean(raw2).trimmingCharacters(in: .whitespacesAndNewlines)
-                        let candidate2 = cleaned2.isEmpty ? raw2.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned2
+                        var candidate2 = cleaned2.isEmpty ? raw2.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned2
+                        if !privacyMap.isEmpty, !candidate2.isEmpty {
+                            candidate2 = PrivacyGate.restore(candidate2, mapping: privacyMap)
+                        }
                         if !candidate2.isEmpty {
                             let check2 = EvidenceReviewCompleteness.preservation(of: baseText, in: candidate2)
                             if check2.isPreserved || (!check.isPreserved && check2.lineRatio + check2.headingRatio > check.lineRatio + check.headingRatio) {
@@ -4741,6 +4756,10 @@ final class AppState: ObservableObject {
                 latest.documentRTF = rtf
                 latest.versions = versions
                 latest.updatedAt = Date()
+                if let ledger = latest.ledger {
+                    latest.ledger = EvidenceLedgerBuilder.refresh(ledger: ledger, report: docText)
+                }
+                latest.legalSnapshot = LegalSourceVerifier.snapshot(for: docText)
                 latest.followUps.append(EvidenceFollowUpEntry(question: trimmed, createdAt: Date()))
                 if latest.documentFileName == nil {
                     latest.documentFileName = EvidenceReviewDocumentStore.defaultFileName(for: latest)
