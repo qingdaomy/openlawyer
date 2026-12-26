@@ -155,12 +155,7 @@ enum LegalSourceVerifier {
 
 enum EvidenceLedgerExporter {
     static func visualPrivacyTitle(_ raw: String?) -> String {
-        switch raw ?? "" {
-        case EvidenceVisualPrivacyMode.zeroUpload.rawValue: return "A 零原图上云（仅本机 OCR/解析，原图与原始材料不上云）"
-        case EvidenceVisualPrivacyMode.hybrid.rawValue: return "B 混合（文本脱敏上云，视觉核对需逐页确认）"
-        case EvidenceVisualPrivacyMode.privateDirect.rawValue: return "C 私有直读（仅本地私有部署模型）"
-        default: return "A 零原图上云（默认）"
-        }
+        "本机本地 OCR/解析 + 用户指定模型接口（不提供其他云端选项）"
     }
 
     static func buildWorkbook(record: EvidenceReviewRecord, ledger: EvidenceLedger) -> Data? {
@@ -186,7 +181,7 @@ enum EvidenceLedgerExporter {
             [XLSXCell("电子数据治理"), XLSXCell(record.electronicSummary?.summaryText ?? "本次未发现电子数据文件")],
             [XLSXCell("大案卷按卷蒸馏"), XLSXCell(record.volumeDistillation?.summaryText ?? "未触发（材料体量未达到大案卷阈值）")],
             [XLSXCell("本地脱敏映射"), XLSXCell(record.privacyVaultFile.map { ".lawmap 加密保存：\($0)" } ?? (ledger.privacyRedacted ? "已脱敏（映射保存在本机阅卷记录）" : "未开启"))],
-            [XLSXCell("视觉隐私模式"), XLSXCell(visualPrivacyTitle(record.visualPrivacyMode))],
+            [XLSXCell("处理方式"), XLSXCell(visualPrivacyTitle(record.visualPrivacyMode))],
             [XLSXCell("沉淀技能"), XLSXCell(record.learnedSkillName ?? "无")],
             [XLSXCell("案情说明"), XLSXCell(ledger.facts.isEmpty ? "（未填写）" : ledger.facts, style: .wrap)]
         ]
@@ -647,7 +642,7 @@ struct EvidenceLedgerSheetView: View {
                             .scaledMono(8.5)
                             .foregroundStyle(Theme.green)
                     }
-                    Text("· 视觉隐私：\(EvidenceLedgerExporter.visualPrivacyTitle(record.visualPrivacyMode))")
+                    Text("· 处理方式：本机本地 OCR/解析 + 用户指定模型接口")
                         .scaledFont(size: 9.5)
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)

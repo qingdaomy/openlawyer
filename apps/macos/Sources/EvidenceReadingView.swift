@@ -60,30 +60,6 @@ enum EvidenceCaseType: String, CaseIterable, Identifiable {
     }
 }
 
-enum EvidenceVisualPrivacyMode: String, CaseIterable, Identifiable {
-    case zeroUpload
-    case hybrid
-    case privateDirect
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .zeroUpload: return "A 零原图上云"
-        case .hybrid: return "B 混合"
-        case .privateDirect: return "C 私有直读"
-        }
-    }
-
-    var help: String {
-        switch self {
-        case .zeroUpload: return "仅在本机 OCR/解析，原图与原始材料不上传；模型只接收脱敏文本"
-        case .hybrid: return "文本本地 OCR 后脱敏上云；确需视觉核对时须由律师逐页确认"
-        case .privateDirect: return "仅限本地私有化部署模型直读原始材料；不得使用云端多模态模型"
-        }
-    }
-}
-
 private enum EvidenceMaterial: String, CaseIterable, Identifiable, Hashable {
     case checklist
     case timeline
@@ -1456,10 +1432,6 @@ struct EvidenceReadingView: View {
     @State private var showEvidenceSkillPicker = false
     @State private var autoMatchSkills = UserDefaults.standard.bool(forKey: "openlawyer.evidence_auto_match_skills")
     @State private var privacyRedaction = (UserDefaults.standard.object(forKey: "openlawyer.evidence_privacy_redaction") as? Bool) ?? true
-    @State private var visualPrivacyMode: EvidenceVisualPrivacyMode = {
-        let raw = UserDefaults.standard.string(forKey: "openlawyer.evidence_visual_privacy_mode") ?? ""
-        return EvidenceVisualPrivacyMode(rawValue: raw) ?? .zeroUpload
-    }()
     @State private var showProcessPopup = false
     @State private var showDocumentDrafting = false
     @State private var ledgerSheetRecord: EvidenceReviewRecord?
@@ -1607,25 +1579,12 @@ struct EvidenceReadingView: View {
                         Spacer(minLength: 0)
                     }
                     HStack(spacing: 8) {
-                        Text("视觉隐私模式")
-                            .scaledFont(size: 10.5, weight: .medium)
-                            .foregroundStyle(Theme.secondary)
-                        Picker("视觉隐私模式", selection: $visualPrivacyMode) {
-                            ForEach(EvidenceVisualPrivacyMode.allCases) { mode in
-                                Text(mode.title).tag(mode)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 330)
-                        .help(visualPrivacyMode.help)
-                        .onChange(of: visualPrivacyMode) { _, newValue in
-                            UserDefaults.standard.set(newValue.rawValue, forKey: "openlawyer.evidence_visual_privacy_mode")
-                        }
-                        Text(visualPrivacyMode.help)
+                        Image(systemName: "lock.shield.fill")
+                            .scaledFont(size: 10.5, weight: .semibold)
+                            .foregroundStyle(Theme.teal)
+                        Text("处理方式：证据文件与图片仅在本机本地 OCR/解析，只接入你在设置中配置的模型接口，不提供其他云端选项。")
                             .scaledFont(size: 9.5)
-                            .foregroundStyle(Theme.muted)
-                            .lineLimit(1)
+                            .foregroundStyle(Theme.secondary)
                         Spacer(minLength: 0)
                     }
                     if !files.isEmpty {
@@ -2884,7 +2843,6 @@ struct EvidenceReadingView: View {
         recordID: String = UUID().uuidString,
         volumeDistillation: VolumeDistillationResult? = nil,
         electronicSummary: ElectronicDataSummary? = nil,
-        visualPrivacyMode: String? = nil,
         legalRegionCode: String? = nil
     ) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2936,7 +2894,7 @@ struct EvidenceReadingView: View {
             learnedSkillID: nil,
             learnedSkillName: nil,
             privacyVaultFile: nil,
-            visualPrivacyMode: visualPrivacyMode,
+            visualPrivacyMode: nil,
             legalRegionCode: regionCode
         )
         if let volume = volumeDistillation {
@@ -3242,7 +3200,6 @@ struct EvidenceReadingView: View {
             ? "检测到大案卷（\(totalEvidenceChars) 字）：准备按卷 L2 中性蒸馏 + 完整性硬门禁…"
             : (useDeepReview ? (deepMode ? "准备深度阅卷：正在准备分组材料…" : "材料较长（\(totalEvidenceChars) 字），自动切换分组深度阅卷…") : "")
         let reviewRecordID = UUID().uuidString
-        let visualModeRaw = visualPrivacyMode.rawValue
         let legalRegionCode = app.settings.effectiveLegalRegion
         let legalRegion = LegalRegions.region(code: legalRegionCode)
         let legalRule = LegalRegions.promptRule(code: legalRegionCode)
@@ -3411,7 +3368,7 @@ struct EvidenceReadingView: View {
                         errorMessage = "模型没有返回阅卷结果，请重试。"
                     } else {
                         let restored = privacyMap.isEmpty ? cleaned : PrivacyGate.restore(cleaned, mapping: privacyMap)
-                        saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction, recordID: reviewRecordID, volumeDistillation: volumeResult, electronicSummary: electronicSummaryValue, visualPrivacyMode: visualModeRaw, legalRegionCode: legalRegionCode)
+                        saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction, recordID: reviewRecordID, volumeDistillation: volumeResult, electronicSummary: electronicSummaryValue, legalRegionCode: legalRegionCode)
                     }
                 } catch {
                     guard reviewRunID == runID, !Task.isCancelled else { return }
@@ -3560,7 +3517,7 @@ struct EvidenceReadingView: View {
                     errorMessage = "模型没有返回阅卷结果，请重试。"
                 } else {
                     let restored = privacyMap.isEmpty ? cleaned : PrivacyGate.restore(cleaned, mapping: privacyMap)
-                    saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction, recordID: reviewRecordID, volumeDistillation: volumeResult, electronicSummary: electronicSummaryValue, visualPrivacyMode: visualModeRaw, legalRegionCode: legalRegionCode)
+                    saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction, recordID: reviewRecordID, volumeDistillation: volumeResult, electronicSummary: electronicSummaryValue, legalRegionCode: legalRegionCode)
                 }
             } catch {
                 guard reviewRunID == runID, !Task.isCancelled else { return }
@@ -3627,6 +3584,10 @@ private struct EvidenceProcessPopup: View {
         min(1, max(0, deepProgress))
     }
 
+    private var isVolumeMode: Bool {
+        deepStatus.contains("按卷") || deepStatus.contains("L2 ") || deepStatus.contains("L1 ") || deepStatus.contains("L0 ") || deepStatus.contains("蒸馏")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
@@ -3668,7 +3629,7 @@ private struct EvidenceProcessPopup: View {
                             .scaledFont(size: 16, weight: .semibold)
                             .foregroundStyle(Theme.text)
                         if generating, deepProgress > 0 {
-                            Text("深度阅卷")
+                            Text(isVolumeMode ? "按卷蒸馏" : "深度阅卷")
                                 .scaledMono(8.5)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
@@ -3678,7 +3639,7 @@ private struct EvidenceProcessPopup: View {
                     }
                     if generating {
                         Text(deepProgress > 0
-                             ? "已完成 \(Int((analysisFraction * 100).rounded()))% · 正在执行深度阅卷流程"
+                             ? "已完成 \(Int((analysisFraction * 100).rounded()))% · 正在执行\(isVolumeMode ? "按卷蒸馏流程（L2→L1→L0）" : "深度阅卷流程")"
                              : "正在向模型发送证据材料并生成阅卷分析结果…")
                             .scaledFont(size: 10.5)
                             .foregroundStyle(Theme.muted)
@@ -3900,18 +3861,25 @@ private struct EvidenceProcessPopup: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 let fraction = analysisFraction
-                let stages: [(String, String, Double)] = [
-                    ("1", "解析证据材料并分组", 0.08),
-                    ("2", "16 组子 Agent 并行阅卷", 0.72),
-                    ("3", "汇总阅卷分析报告", 0.90),
-                    ("4", "起草文书并整理结果", 1.01)
-                ]
+                let stages: [(String, String, Double)] = isVolumeMode
+                    ? [
+                        ("1", "解析证据材料并按卷分组", 0.05),
+                        ("2", "L2 按卷并行蒸馏 + 完整性硬门禁", 0.55),
+                        ("3", "L1 争点摘要 + L0 全局总账", 0.95),
+                        ("4", "生成阅卷分析报告并整理结果", 1.01)
+                    ]
+                    : [
+                        ("1", "解析证据材料并分组", 0.08),
+                        ("2", "子 Agent 并行分组阅卷", 0.72),
+                        ("3", "汇总阅卷分析报告", 0.90),
+                        ("4", "起草文书并整理结果", 1.01)
+                    ]
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 8) {
                         Image(systemName: "doc.text.magnifyingglass")
                             .scaledFont(size: 12, weight: .semibold)
                             .foregroundStyle(Theme.accent)
-                        Text(fraction > 0 ? "深度阅卷进度" : "模型分析进度")
+                        Text(fraction > 0 ? (isVolumeMode ? "按卷蒸馏进度" : "深度阅卷进度") : "模型分析进度")
                             .scaledFont(size: 12.5, weight: .semibold)
                             .foregroundStyle(Theme.text)
                         Spacer()

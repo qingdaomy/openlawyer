@@ -48,7 +48,7 @@ struct EvidenceReviewRecord: Codable, Identifiable, Equatable {
     var learnedSkillName: String?
     /// 本地 .lawmap 加密映射文件名（映射明文不写入阅卷 JSON）
     var privacyVaultFile: String?
-    /// 视觉隐私模式：A 零原图上云 / B 混合 / C 私有直读
+    /// 旧字段（向后兼容）；当前版本仅本机本地处理 + 用户指定模型，无其他云端选项
     var visualPrivacyMode: String?
     /// 本案适用法域（国家/地区代码；旧记录为空时按中国大陆处理）
     var legalRegionCode: String?

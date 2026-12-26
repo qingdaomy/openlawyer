@@ -93,12 +93,12 @@ public struct VolumeDistillationResult: Codable, Hashable, Sendable {
 }
 
 public enum VolumeDistillationPlanner {
-    public static let maxPagesPerTask = 50
-    public static let maxCharsPerTask = 35_000
+    public static let maxPagesPerTask = 30
+    public static let maxCharsPerTask = 24_000
     public static let l1MapThreshold = 12_000
     public static let l1BatchChars = 10_000
 
-    /// 按文件/物理页拆分蒸馏任务：单任务不超过 50 页且不超过 35,000 字，保持原卷物理顺序。
+    /// 按文件/物理页拆分蒸馏任务：单任务不超过 30 页且不超过 24,000 字，保持原卷物理顺序。
     public static func plan(files: [EvidenceLedgerSourceFile], maxPages: Int = maxPagesPerTask, maxChars: Int = maxCharsPerTask) -> [EvidenceVolumeTask] {
         guard !files.isEmpty else { return [] }
         struct PageSlice {
@@ -232,6 +232,7 @@ public enum VolumeDistillationPlanner {
         1. 逐页核对页码与材料单元，不得合并或跳过任何页；
         2. 输出：① 本任务页范围与材料单元核对；② 时间线（精确到原页码与原文摘录）；③ 主体与关系；④ 行为、金额与资金流转；⑤ 关键原话/笔录变化（首次/稳定/改口/翻供若材料有）；⑥ 查封扣押冻结物品及电子数据提取情况；⑦ 鉴定/审计/检验要点；⑧ 矛盾、缺口与【待核实】事项；
         3. 每一个事实句尽量附坐标（文件名 + 第X页 + 原文短引）；无法确认必须写【待核实：需核对原件】。
+        4. 【耗时控制】每任务蒸馏底稿控制在 3,000–5,500 字以内：逐条要点化，禁止整段抄录原文（原文短引每处≤40字），但不得遗漏关键时间、金额、人物、页码、矛盾、缺口与待核实；先保证八部分结构齐全，再补充关键细节。
         输出简体中文 Markdown，直接给蒸馏底稿，不要寒暄。
         """
     }
@@ -250,7 +251,7 @@ public enum VolumeDistillationPlanner {
         本任务原文材料：
         \(task.text)
 
-        请按 L2 中性事实蒸馏要求完整输出本任务蒸馏底稿；保留原页码坐标；不得省略末尾内容。若输出接近长度上限须继续表达完整而不是截断。
+        请按 L2 中性事实蒸馏要求输出本任务蒸馏底稿；保留原页码坐标；控制在 3,000–5,500 字以内，要点化、不整段抄录原文；不要遗漏关键事实与待核实项，避免触发截断续写。
         """
     }
 

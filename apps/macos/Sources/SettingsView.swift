@@ -893,13 +893,13 @@ struct SettingsView: View {
 
                         TextField("Voice ID，例如 edge:zh-CN-YunxiNeural", text: $customVoiceID)
                             .textFieldStyle(.roundedBorder)
-                        TextField("接口地址（云端预留）", text: $customBaseURL)
+                        TextField("接口地址（自定义服务预留）", text: $customBaseURL)
                             .textFieldStyle(.roundedBorder)
-                        SecureField("API Key（云端预留）", text: $customAPIKey)
+                        SecureField("API Key（自定义服务预留）", text: $customAPIKey)
                             .textFieldStyle(.roundedBorder)
 
                         HStack {
-                            Text("Edge TTS 自定义 voice ID 可直接用于出片；其他云厂商接口预留。")
+                            Text("Edge TTS 自定义 voice ID 可直接用于出片；其他自定义服务接口预留。")
                                 .scaledFont(size: 9.5)
                                 .foregroundStyle(Theme.muted)
                             Spacer()

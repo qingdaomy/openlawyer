@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import OpenLawyerCore
 
 /// 大案卷按卷蒸馏执行器：L2 中性蒸馏硬门禁 → L1 争点 Map-Reduce → L0 全局总账。
@@ -12,6 +13,34 @@ enum LargeCaseDistiller {
         let totalChars = files.reduce(0) { $0 + $1.text.count }
         let totalPages = files.reduce(0) { $0 + max(1, $1.text.components(separatedBy: "\u{000C}").count) }
         return totalChars > 60_000 || totalPages > 30 || files.count >= 8
+    }
+
+    private static let l2MaxConcurrency = 4
+    private static let l1MaxConcurrency = 3
+
+    private static var l2CacheDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("OpenLawyer/cases/l2_cache", isDirectory: true)
+    }
+
+    private static func l2CacheKey(settings: AppSettings, caseTypeRaw: String, regionCode: String, task: EvidenceVolumeTask) -> String {
+        let payload = "v2|\(settings.model)|\(caseTypeRaw)|\(regionCode)|\(task.id)|\(task.text)"
+        let digest = SHA256.hash(data: Data(payload.utf8)).map { String(format: "%02x", $0) }.joined()
+        return digest
+    }
+
+    private static func loadL2Cache(key: String) -> String? {
+        let url = l2CacheDirectory.appendingPathComponent("\(key).txt")
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func saveL2Cache(key: String, text: String) {
+        let dir = l2CacheDirectory
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? text.write(to: dir.appendingPathComponent("\(key).txt"), atomically: true, encoding: .utf8)
     }
 
     private static func callModel(settings: AppSettings, system: String, user: String, temperature: Double = 0.15) async -> String? {
@@ -51,21 +80,49 @@ enum LargeCaseDistiller {
             + "\n\n" + legalRule
             + (skillContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "\n\n本次阅卷技能/专家规范：\n" + String(skillContext.prefix(12_000)))
         var unitsByTask: [String: String] = [:]
-        var attempts = 0
         let maxL2Rounds = 2
-        while attempts < maxL2Rounds {
+        for _ in 0..<maxL2Rounds {
             let pending = tasks.filter { (unitsByTask[$0.id] ?? "").isEmpty }
             if pending.isEmpty { break }
-            for (index, task) in pending.enumerated() {
-                let done = tasks.count - pending.count + index
-                let fraction = 0.05 + 0.50 * Double(done) / Double(max(1, tasks.count))
-                await progress(fraction, "L2 按卷中性蒸馏 \(done + 1)/\(tasks.count)：\(task.id) · \(task.pageRanges.joined(separator: "；"))")
-                let user = VolumeDistillationPlanner.l2UserPrompt(task: task, caseTypeTitle: "适用法域：\(legalRegionName)；\(caseTypeTitle)", facts: facts)
-                if let result = await callModel(settings: settings, system: l2System, user: user) {
-                    unitsByTask[task.id] = result
+            for start in stride(from: 0, to: pending.count, by: l2MaxConcurrency) {
+                if Task.isCancelled { throw CancellationError() }
+                let end = min(pending.count, start + l2MaxConcurrency)
+                let batch = Array(pending[start..<end])
+                let doneBefore = tasks.count - pending.count + start
+                let fraction = 0.05 + 0.50 * Double(doneBefore) / Double(max(1, tasks.count))
+                await progress(fraction, "L2 按卷中性蒸馏并发行 \(min(l2MaxConcurrency, batch.count)) 路：第 \(doneBefore + 1)-\(doneBefore + batch.count)/\(tasks.count) 个任务（\(batch.map(\.id).joined(separator: "、"))）")
+                let systemCopy = l2System
+                let factsCopy = facts
+                let titleCopy = "适用法域：\(legalRegionName)；\(caseTypeTitle)"
+                let settingsCopy = settings
+                let dbCase = caseTypeRaw
+                let regionCopy = legalRegionCode
+                await withTaskGroup(of: (String, String?).self) { group in
+                    for task in batch {
+                        let taskCopy = task
+                        let cacheKey = l2CacheKey(settings: settingsCopy, caseTypeRaw: dbCase, regionCode: regionCopy, task: taskCopy)
+                        if let cached = loadL2Cache(key: cacheKey) {
+                            group.addTask { (taskCopy.id, cached) }
+                        } else {
+                            group.addTask {
+                                if Task.isCancelled { return (taskCopy.id, nil) }
+                                let user = VolumeDistillationPlanner.l2UserPrompt(task: taskCopy, caseTypeTitle: titleCopy, facts: factsCopy)
+                                let result = await callModel(settings: settingsCopy, system: systemCopy, user: user)
+                                if let result { saveL2Cache(key: cacheKey, text: result) }
+                                return (taskCopy.id, result)
+                            }
+                        }
+                    }
+                    for await (id, result) in group {
+                        if let result, !result.isEmpty {
+                            unitsByTask[id] = result
+                            let completed = unitsByTask.count
+                            let p = 0.05 + 0.50 * Double(completed) / Double(max(1, tasks.count))
+                            await progress(p, "L2 按卷中性蒸馏已完成 \(completed)/\(tasks.count) 个任务（并发 \(l2MaxConcurrency) 路 + 本地缓存）")
+                        }
+                    }
                 }
             }
-            attempts += 1
         }
         let units: [L2DistilledUnit] = tasks.compactMap { task in
             guard let text = unitsByTask[task.id], !text.isEmpty else { return nil }
@@ -97,46 +154,62 @@ enum LargeCaseDistiller {
         let l1System = VolumeDistillationPlanner.l1SystemPrompt(caseTypeRaw: caseTypeRaw)
             + "\n\n" + legalRule
             + (skillContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "\n\n本次阅卷技能/专家规范：\n" + String(skillContext.prefix(12_000)))
-        var l1Summaries: [L1DisputeSummary] = []
-        for (catIndex, category) in categoryOrder.enumerated() {
-            let list = grouped[category] ?? []
-            let texts = list.map { "[\($0.taskID)｜\($0.pageRanges.joined(separator: "；"))]\n\($0.distilledText)" }
-            let batches = VolumeDistillationPlanner.disputeBatches(texts: texts)
-            let totalChars = texts.reduce(0) { $0 + $1.count }
-            let baseFraction = 0.55 + 0.25 * Double(catIndex) / Double(max(1, categoryOrder.count))
-            await progress(baseFraction, "L1 争点摘要：\(category)（\(list.count) 个 L2 任务，\(totalChars) 字，\(batches.count) 批\(batches.count > 1 ? " Map-Reduce" : " DIRECT")）")
-            var summary = ""
-            if batches.count <= 1 {
-                let draft = texts.joined(separator: "\n\n")
-                let user = """
-                案件类型：\(caseTypeTitle)
-                争点/证据类别：\(category)
-                L2 中性事实蒸馏底稿：
-                \(String(draft.prefix(40_000)))
+        var l1ByIndex: [Int: L1DisputeSummary] = [:]
+        let l1SystemCopy = l1System
+        let settingsCopy = settings
+        let titleCopy = caseTypeTitle
+        for start in stride(from: 0, to: categoryOrder.count, by: l1MaxConcurrency) {
+            if Task.isCancelled { throw CancellationError() }
+            let end = min(categoryOrder.count, start + l1MaxConcurrency)
+            let fraction = 0.55 + 0.25 * Double(start) / Double(max(1, categoryOrder.count))
+            await progress(fraction, "L1 争点摘要并发行 \(l1MaxConcurrency) 路：\(categoryOrder[start..<end].joined(separator: "、"))")
+            await withTaskGroup(of: (Int, L1DisputeSummary).self) { group in
+                for catIndex in start..<end {
+                    let category = categoryOrder[catIndex]
+                    let list = grouped[category] ?? []
+                    let texts = list.map { "[\($0.taskID)｜\($0.pageRanges.joined(separator: "；"))]\n\($0.distilledText)" }
+                    let batches = VolumeDistillationPlanner.disputeBatches(texts: texts)
+                    group.addTask {
+                        var summary = ""
+                        if batches.count <= 1 {
+                            let draft = texts.joined(separator: "\n\n")
+                            let user = """
+                            案件类型：\(titleCopy)
+                            争点/证据类别：\(category)
+                            L2 中性事实蒸馏底稿：
+                            \(String(draft.prefix(40_000)))
 
-                请输出该类别完整 L1 分类摘要：保留证据坐标（文件名/页码/任务号）、支持与不利事实、矛盾/缺口/待核实；不得编造。
-                """
-                summary = await callModel(settings: settings, system: l1System, user: user) ?? String(draft.prefix(4_000))
-            } else {
-                var mapSummaries: [String] = []
-                for (batchIndex, batch) in batches.enumerated() {
-                    let draft = batch.map { texts[$0] }.joined(separator: "\n\n")
-                    let mapUser = VolumeDistillationPlanner.l1MapUserPrompt(category: category, draft: String(draft.prefix(40_000)), caseTypeTitle: caseTypeTitle)
-                    let mapped = await callModel(settings: settings, system: l1System, user: mapUser) ?? String(draft.prefix(4_000))
-                    mapSummaries.append(mapped)
-                    await progress(min(0.8, baseFraction + 0.02), "L1 Map \(category)：批次 \(batchIndex + 1)/\(batches.count)")
+                            请输出该类别完整 L1 分类摘要（控制在 2,500 字以内）：保留证据坐标（文件名/页码/任务号）、支持与不利事实、矛盾/缺口/待核实；不得编造。
+                            """
+                            summary = await callModel(settings: settingsCopy, system: l1SystemCopy, user: user) ?? String(draft.prefix(4_000))
+                        } else {
+                            var mapSummaries: [String] = []
+                            for batch in batches {
+                                if Task.isCancelled { break }
+                                let draft = batch.map { texts[$0] }.joined(separator: "\n\n")
+                                let mapUser = VolumeDistillationPlanner.l1MapUserPrompt(category: category, draft: String(draft.prefix(40_000)), caseTypeTitle: titleCopy)
+                                let mapped = await callModel(settings: settingsCopy, system: l1SystemCopy, user: mapUser) ?? String(draft.prefix(4_000))
+                                mapSummaries.append(mapped)
+                            }
+                            let reduceUser = VolumeDistillationPlanner.l1ReduceUserPrompt(category: category, batchSummaries: mapSummaries, caseTypeTitle: titleCopy)
+                            summary = await callModel(settings: settingsCopy, system: l1SystemCopy, user: reduceUser) ?? mapSummaries.joined(separator: "\n\n")
+                        }
+                        return (catIndex, L1DisputeSummary(
+                            id: String(format: "L1-%02d", catIndex + 1),
+                            category: category,
+                            summary: summary,
+                            batchCount: batches.count,
+                            charCount: summary.count
+                        ))
+                    }
                 }
-                let reduceUser = VolumeDistillationPlanner.l1ReduceUserPrompt(category: category, batchSummaries: mapSummaries, caseTypeTitle: caseTypeTitle)
-                summary = await callModel(settings: settings, system: l1System, user: reduceUser) ?? mapSummaries.joined(separator: "\n\n")
+                for await (idx, item) in group {
+                    l1ByIndex[idx] = item
+                    await progress(min(0.80, 0.55 + 0.25 * Double(l1ByIndex.count) / Double(max(1, categoryOrder.count))), "L1 争点摘要已完成 \(l1ByIndex.count)/\(categoryOrder.count) 类（并发 \(l1MaxConcurrency) 路）：\(item.category)")
+                }
             }
-            l1Summaries.append(L1DisputeSummary(
-                id: String(format: "L1-%02d", catIndex + 1),
-                category: category,
-                summary: summary,
-                batchCount: batches.count,
-                charCount: summary.count
-            ))
         }
+        let l1Summaries: [L1DisputeSummary] = categoryOrder.indices.compactMap { l1ByIndex[$0] }
 
         // L0 全局总账
         await progress(0.82, "L0 全局总账归并：事实/程序双时间线、核心争点与正反证据对撞…")
