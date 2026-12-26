@@ -20,3 +20,5 @@ tools/douyin-comment-cli/
 tools/publisher/node_modules/
 tools/opencode-proxy.js
 tools/legal-kb/
+
+__pycache__/
