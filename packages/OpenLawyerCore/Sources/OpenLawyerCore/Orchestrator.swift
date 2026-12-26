@@ -991,9 +991,15 @@ public final class Orchestrator {
 
         let contacts = (try? store.counts())?.contacts ?? 0
         let pending = (try? store.pendingApprovalCount()) ?? 0
+        let activeSettings = (try? store.loadSettings()) ?? .default
+        let legalRule = LegalRegions.promptRule(code: activeSettings.effectiveLegalRegion)
+        let region = LegalRegions.region(code: activeSettings.effectiveLegalRegion)
         return """
         你是 OpenLawyer 的 AI 助理「\(assistant.name)」，服务对象是一名中国执业律师。
         \(role)
+
+        当前执业法域：\(region.flag) \(region.name)（\(region.legalSystem)）
+        \(legalRule)
 
         当前工作数据：客户 \(contacts) 位，待审批 \(pending) 条。
         当前工作台快照：
@@ -1047,8 +1053,10 @@ public final class Orchestrator {
 
         if settings.isModelConfigured {
             let checklist = recipe.checklist.joined(separator: "；")
+            let legalRule = LegalRegions.promptRule(code: settings.effectiveLegalRegion)
             let system = """
             \(recipe.prompt)
+            \(legalRule)
 
             输出要求：
             - 使用规范的简体中文法律文书格式

@@ -68,10 +68,11 @@ enum ContractDrafter {
             ? user
             : user + "\n\n律师补充要求（优先执行，冲突时以本段为准）：\n\(extra)"
 
+        let legalRule = LegalRegions.promptRule(code: settings.effectiveLegalRegion)
         let text = try await LLMClient().complete(
             settings: settings,
-            system: draftingSystem,
-            user: finalUser,
+            system: draftingSystem + "\n" + legalRule,
+            user: "适用法域：\(LegalRegions.region(code: settings.effectiveLegalRegion).name)\n" + finalUser,
             temperature: 0.25
         )
         return DocumentTextCleaner.clean(text)
@@ -101,10 +102,11 @@ enum ContractDrafter {
         \(draft)
         """
 
+        let region = LegalRegions.region(code: settings.effectiveLegalRegion)
         let reply = try await LLMClient().complete(
             settings: settings,
-            system: "你是严谨的合同审查律师，只指出有依据的问题，不虚构法律条文。",
-            user: user,
+            system: "你是严谨的合同审查律师，只指出有依据的问题，不虚构法律条文。\n" + LegalRegions.promptRule(code: settings.effectiveLegalRegion),
+            user: "适用法域：\(region.name)\n" + user,
             temperature: 0.15
         )
 
@@ -157,10 +159,11 @@ enum ContractDrafter {
         \(draft)
         """
 
+        let region = LegalRegions.region(code: settings.effectiveLegalRegion)
         let text = try await LLMClient().complete(
             settings: settings,
-            system: draftingSystem,
-            user: user,
+            system: draftingSystem + "\n" + LegalRegions.promptRule(code: settings.effectiveLegalRegion),
+            user: "适用法域：\(region.name)\n" + user,
             temperature: 0.2
         )
         return DocumentTextCleaner.clean(text)

@@ -417,6 +417,7 @@ private enum DeepEvidenceReviewer {
         facts: String,
         settings: AppSettings,
         skillContext: String = "",
+        legalRegionCode: String,
         progress: @escaping @MainActor (Double, String) -> Void
     ) async throws -> String {
         let identity = lawyerIdentity(settings: settings)
@@ -438,6 +439,8 @@ private enum DeepEvidenceReviewer {
         case .admin: roleLabel = "行政案件代理律师"
         }
         let scopeRule = caseType.scopeRule
+        let legalRule = LegalRegions.promptRule(code: legalRegionCode)
+        let legalRegionName = LegalRegions.region(code: legalRegionCode).name
         let evidenceKindText: String
         let favorableText: String
         switch caseType {
@@ -468,7 +471,8 @@ private enum DeepEvidenceReviewer {
                     group.addTask {
                         if Task.isCancelled { return (index, .failure(CancellationError())) }
                         let system = """
-                        你是一名中国执业律师的阅卷子助理，服务于\(identity)。你是\(roleLabel)，负责第 \(index + 1)/\(groupCount) 组证据的初步阅卷。
+                        你是一名服务中国律师的阅卷子助理，服务于\(identity)。你是\(roleLabel)，负责第 \(index + 1)/\(groupCount) 组证据的初步阅卷。
+                        \(legalRule)
                         \(scopeRule)
                         \(skillContext.isEmpty ? "" : "律师为本次阅卷选择的技能/专家规范，请严格遵循：\n" + String(skillContext.prefix(20_000)))
                         只依据律师给出的任务说明和本组证据片段，不得编造证据、人物、时间、金额、法条、案号、程序节点或案件细节；无法确认的必须标注【待核实：需核对原件】。输出简体中文 Markdown，要点化、具体、克制。
@@ -477,6 +481,7 @@ private enum DeepEvidenceReviewer {
                         律师给出的任务说明与案情（节选）：
                         \(facts.isEmpty ? "（律师未填写额外说明，按\(roleLabel)证据阅卷处理）" : facts)
 
+                        适用法域：\(legalRegionName)
                         案件类型：\(caseType.title)
                         本组证据片段（第 \(index + 1)/\(groupCount) 组；可能跨文件、跨页）：
                         \(chunk)
@@ -578,6 +583,7 @@ private enum DeepEvidenceReviewer {
         }
         let aggregateSystem = """
         你是\(identity)，一位经验丰富的\(roleLabel)和阅卷主办律师。
+        \(legalRule)
         \(scopeRule)
         \(skillContext.isEmpty ? "" : "律师为本次阅卷选择的技能/专家规范，请严格遵循：\n" + String(skillContext.prefix(20_000)))
         你只能依据子 Agent 对真实证据材料的摘要进行汇总，不得补写材料中没有的证据、人物、日期、金额、法条或程序节点；摘要不足的地方写【待核实：需核对原件】。用简体中文 Markdown，直接输出，不要寒暄。
@@ -586,6 +592,7 @@ private enum DeepEvidenceReviewer {
         律师原始任务说明：
         \(facts.isEmpty ? "（未提供额外说明）" : facts)
 
+        适用法域：\(legalRegionName)
         案件类型：\(aggregateTitle)
         子 Agent 已分 \(groupCount) 组完成阅卷，以下是各组的真实摘要：
         \(subText)
@@ -642,6 +649,7 @@ private enum DeepEvidenceReviewer {
         let draftContext = String((aggregated + "\n\n【子 Agent 摘要备查】\n" + subText).prefix(50_000))
         let baseInfo = """
         律师身份：\(identity)
+        适用法域：\(legalRegionName)
         案件类型：\(caseType.title)
         律师原始任务说明：
         \(facts.isEmpty ? "（未提供额外说明）" : facts)
@@ -742,7 +750,8 @@ private enum DeepEvidenceReviewer {
                 group.addTask {
                     if Task.isCancelled { return (spec.key, .failure(CancellationError())) }
                     let system = """
-                    你是一名中国执业律师，\(identity)，正在以本人身份起草诉讼文书。
+                    你是一名服务中国律师的执业律师，\(identity)，正在以本人身份起草诉讼文书。
+                    \(legalRule)
                     \(styleRule)
                     \(scopeRule)
                     \(skillContext.isEmpty ? "" : "律师为本次阅卷选择的技能/专家规范，请严格遵循：\n" + String(skillContext.prefix(20_000)))
@@ -2875,7 +2884,8 @@ struct EvidenceReadingView: View {
         recordID: String = UUID().uuidString,
         volumeDistillation: VolumeDistillationResult? = nil,
         electronicSummary: ElectronicDataSummary? = nil,
-        visualPrivacyMode: String? = nil
+        visualPrivacyMode: String? = nil,
+        legalRegionCode: String? = nil
     ) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
@@ -2895,7 +2905,8 @@ struct EvidenceReadingView: View {
             privacyMapping: privacyMapping,
             privacyRedacted: privacyRedacted
         )
-        let legalSnapshot = LegalSourceVerifier.snapshot(for: documentText)
+        let regionCode = LegalRegions.region(code: legalRegionCode ?? app.settings.effectiveLegalRegion).code
+        let legalSnapshot = LegalSourceVerifier.snapshot(for: documentText, regionCode: regionCode)
         var record = EvidenceReviewRecord(
             id: recordID,
             caseTypeRaw: caseType.rawValue,
@@ -2925,7 +2936,8 @@ struct EvidenceReadingView: View {
             learnedSkillID: nil,
             learnedSkillName: nil,
             privacyVaultFile: nil,
-            visualPrivacyMode: visualPrivacyMode
+            visualPrivacyMode: visualPrivacyMode,
+            legalRegionCode: regionCode
         )
         if let volume = volumeDistillation {
             let skill = LargeCaseSkillExtractor.extract(
@@ -2959,10 +2971,8 @@ struct EvidenceReadingView: View {
 
     private func reviewResultCard(_ review: EvidenceReviewRecord) -> some View {
         let versions = review.versionList
-        let redRanges = EvidenceDocumentRenderer.changedRanges(
-            from: versions.count >= 2 ? versions[versions.count - 2].text : "",
-            to: review.result
-        )
+        // 直接使用保存版本时已计算的修改范围，避免切回办案页时在主线程重新做大文本 diff。
+        let redRanges: [NSRange] = versions.last?.changedRanges.map(\.nsRange) ?? []
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 10) {
                 ZStack {
@@ -3233,6 +3243,9 @@ struct EvidenceReadingView: View {
             : (useDeepReview ? (deepMode ? "准备深度阅卷：正在准备分组材料…" : "材料较长（\(totalEvidenceChars) 字），自动切换分组深度阅卷…") : "")
         let reviewRecordID = UUID().uuidString
         let visualModeRaw = visualPrivacyMode.rawValue
+        let legalRegionCode = app.settings.effectiveLegalRegion
+        let legalRegion = LegalRegions.region(code: legalRegionCode)
+        let legalRule = LegalRegions.promptRule(code: legalRegionCode)
         let previousLedger = app.evidenceReview?.ledger
         let usePrivacyRedaction = privacyRedaction
         let extraSensitive = [settings.lawyerName, settings.firmName]
@@ -3350,6 +3363,7 @@ struct EvidenceReadingView: View {
                         facts: modelFacts,
                         settings: settings,
                         skillContext: evidenceSkillContext,
+                        legalRegionCode: legalRegionCode,
                         progress: { fraction, message in
                             await MainActor.run {
                                 guard reviewRunID == runID else { return }
@@ -3380,6 +3394,7 @@ struct EvidenceReadingView: View {
                         facts: modelFacts,
                         settings: settings,
                         skillContext: evidenceSkillContext,
+                        legalRegionCode: legalRegionCode,
                         progress: { fraction, message in
                             guard reviewRunID == runID else { return }
                             deepProgress = min(1, max(0, fraction))
@@ -3396,7 +3411,7 @@ struct EvidenceReadingView: View {
                         errorMessage = "模型没有返回阅卷结果，请重试。"
                     } else {
                         let restored = privacyMap.isEmpty ? cleaned : PrivacyGate.restore(cleaned, mapping: privacyMap)
-                        saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction, recordID: reviewRecordID, volumeDistillation: volumeResult, electronicSummary: electronicSummaryValue, visualPrivacyMode: visualModeRaw)
+                        saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction, recordID: reviewRecordID, volumeDistillation: volumeResult, electronicSummary: electronicSummaryValue, visualPrivacyMode: visualModeRaw, legalRegionCode: legalRegionCode)
                     }
                 } catch {
                     guard reviewRunID == runID, !Task.isCancelled else { return }
@@ -3465,6 +3480,7 @@ struct EvidenceReadingView: View {
             }
         }
         let userPrompt = """
+        适用法域：\(legalRegion.name)（\(legalRegion.legalSystem)）
         案件类型：\(caseLabel)
         律师提供的案情描述：
         \(facts.isEmpty ? "（律师未填写，请仅依据证据材料梳理，缺失信息标注待核实）" : facts)
@@ -3487,7 +3503,8 @@ struct EvidenceReadingView: View {
             roleGuidance = "你擅长行政案件证据阅卷：熟悉行政行为合法性审查（主体职权、事实证据、法定程序、法律适用、裁量明显不当）、被告对行政行为合法性的举证责任、原告诉讼主体资格与起诉期限、行政复议与诉讼程序节点。只依据材料，不编造行政程序或证据。"
         }
         let systemPrompt = """
-        你是一名严谨的中国执业律师证据阅卷助手，负责整理证据材料、梳理案件事实、生成证据清单与诉讼可视化/时间轴，辅助律师进行案件分析。
+        你是一名严谨的法律证据阅卷助手（服务中国律师办理跨法域案件），负责整理证据材料、梳理案件事实、生成证据清单与诉讼可视化/时间轴，辅助律师进行案件分析。
+        \(legalRule)
         \(roleGuidance)
         \(effectiveCaseType.scopeRule)
         \(evidenceSkillContext.isEmpty ? "" : "律师为本次阅卷选择的技能/专家规范，请严格遵循：\n" + String(evidenceSkillContext.prefix(20_000)))
@@ -3543,7 +3560,7 @@ struct EvidenceReadingView: View {
                     errorMessage = "模型没有返回阅卷结果，请重试。"
                 } else {
                     let restored = privacyMap.isEmpty ? cleaned : PrivacyGate.restore(cleaned, mapping: privacyMap)
-                    saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction, recordID: reviewRecordID, volumeDistillation: volumeResult, electronicSummary: electronicSummaryValue, visualPrivacyMode: visualModeRaw)
+                    saveCompletedReview(result: restored, caseType: effectiveCaseType, materials: selectedMaterials, facts: sanitizedFacts, files: originalReadable, skillRefs: selectedSkills, previousLedger: previousLedger, privacyMapping: privacyMap, privacyRedacted: usePrivacyRedaction, recordID: reviewRecordID, volumeDistillation: volumeResult, electronicSummary: electronicSummaryValue, visualPrivacyMode: visualModeRaw, legalRegionCode: legalRegionCode)
                 }
             } catch {
                 guard reviewRunID == runID, !Task.isCancelled else { return }

@@ -319,6 +319,13 @@ final class AppState: ObservableObject {
             self?.reload()
         }
         NotificationCenter.default.addObserver(
+            forName: .openLawyerLegalStatsChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+        NotificationCenter.default.addObserver(
             forName: .openLawyerRemoteClientConnected,
             object: nil,
             queue: .main
@@ -949,6 +956,7 @@ final class AppState: ObservableObject {
         let archived = (try? store.archivedTasks()) ?? []
         archivedTaskKeys = Set(archived.map { archiveKey(threadId: $0.threadId, taskId: $0.taskId) })
         settings = (try? store.loadSettings()) ?? .default
+        LegalRegions.setCurrentCode(settings.effectiveLegalRegion)
         teamConfigured = (try? store.teamConfigured()) ?? false
 
         if selectedContactID == nil || !contacts.contains(where: { $0.id == selectedContactID }) {
@@ -4517,8 +4525,17 @@ final class AppState: ObservableObject {
 
     func saveSettings() {
         settings.practiceAreas = Array(PracticeAreaStore.load()).sorted()
+        settings.legalRegion = settings.effectiveLegalRegion
+        LegalRegions.setCurrentCode(settings.effectiveLegalRegion)
         try? store.saveSettings(settings)
         showToast("设置已保存")
+    }
+
+    func setLegalRegion(_ code: String) {
+        let normalized = LegalRegions.region(code: code).code
+        settings.legalRegion = normalized
+        LegalRegions.setCurrentCode(normalized)
+        try? store.saveSettings(settings)
     }
 
     func testModel() {
@@ -4761,7 +4778,7 @@ final class AppState: ObservableObject {
                 if let ledger = latest.ledger {
                     latest.ledger = EvidenceLedgerBuilder.refresh(ledger: ledger, report: docText)
                 }
-                latest.legalSnapshot = LegalSourceVerifier.snapshot(for: docText)
+                latest.legalSnapshot = LegalSourceVerifier.snapshot(for: docText, regionCode: latest.legalRegionCode ?? snapshot.legalRegion ?? LegalRegions.currentCode)
                 latest.followUps.append(EvidenceFollowUpEntry(question: trimmed, createdAt: Date()))
                 if latest.documentFileName == nil {
                     latest.documentFileName = EvidenceReviewDocumentStore.defaultFileName(for: latest)

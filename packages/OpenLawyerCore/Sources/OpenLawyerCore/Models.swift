@@ -483,6 +483,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var hotTopicLimit: Int?
     public var hotTopicDirections: [String]?
     public var hotTopicCustomDirections: String?
+    /// 当前执业法域（国家/地区代码，如 cn/hk/sg/my/th/vn/id/ph/jp/kr/ae/us/uk/au）；默认中国大陆。
+    public var legalRegion: String?
 
     public init(
         lawyerName: String = "律师",
@@ -497,7 +499,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         hotTopicRange: String? = nil,
         hotTopicLimit: Int? = nil,
         hotTopicDirections: [String]? = nil,
-        hotTopicCustomDirections: String? = nil
+        hotTopicCustomDirections: String? = nil,
+        legalRegion: String? = nil
     ) {
         self.lawyerName = lawyerName
         self.firmName = firmName
@@ -512,6 +515,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.hotTopicLimit = hotTopicLimit
         self.hotTopicDirections = hotTopicDirections
         self.hotTopicCustomDirections = hotTopicCustomDirections
+        self.legalRegion = legalRegion
+    }
+
+    public var effectiveLegalRegion: String {
+        LegalRegions.region(code: legalRegion).code
     }
 
     public static let defaultHotTopicPlatforms: [String] = ["douyin", "xiaohongshu", "wechat", "kuaishou"]

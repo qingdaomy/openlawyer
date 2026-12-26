@@ -48,6 +48,7 @@ struct SettingsView: View {
                     appearanceCard
                     fontSizeCard
                     modelCard
+                    jurisdictionCard
                     caseSearchCard
                     hotTopicsCard
                     automationCard.id("settings-platform")
@@ -423,6 +424,142 @@ struct SettingsView: View {
                     Text("也可以在 知识 → 案例 中多选后交给小文分析")
                         .scaledFont(size: 9.5)
                         .foregroundStyle(Theme.muted)
+                }
+                Divider().overlay(Theme.border.opacity(0.6))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "books.vertical.fill")
+                            .scaledFont(size: 11, weight: .semibold)
+                            .foregroundStyle(Theme.teal)
+                        Text("自建离线法规库")
+                            .scaledFont(size: 11, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                        Spacer()
+                        let regionCode = app.settings.effectiveLegalRegion
+                        let stats = LegalKnowledge.stats(regionCode: regionCode)
+                        Text("\(LegalRegions.region(code: regionCode).name)：\(stats.laws) 部 · \(stats.articles) 条")
+                            .scaledMono(9)
+                            .foregroundStyle(Theme.muted)
+                        Button("打开法规库目录") {
+                            let dir = URL(fileURLWithPath: LegalKnowledge.supportPath(for: regionCode)).deletingLastPathComponent()
+                            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                            NSWorkspace.shared.open(dir)
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                    }
+                    Text("数据来自已开源许可的离线语料与律师手动下载的官方文本；可用 tools/legal-import/import_official.py 导入官方 DOCX/TXT/JSONL 自建扩充。国家法律法规数据库 robots.txt 明确禁止自动化抓取，OpenLawyer 不内置爬虫、不抓取官方站点。")
+                        .scaledFont(size: 9)
+                        .foregroundStyle(Theme.muted)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private var jurisdictionCard: some View {
+        let current = LegalRegions.region(code: app.settings.effectiveLegalRegion)
+        let selected = app.settings.effectiveLegalRegion
+        return settingsCard(title: "执业法域与国家/地区", symbol: "globe.americas.fill") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: "globe")
+                        .scaledFont(size: 14, weight: .semibold)
+                        .foregroundStyle(Theme.teal)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("当前执业法域")
+                            .scaledFont(size: 11.5, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                        Text("不同国家的案子自动按所选法域的法律体系、程序与法源对齐；不默认套用中国大陆法。")
+                            .scaledFont(size: 9.5)
+                            .foregroundStyle(Theme.muted)
+                    }
+                    Spacer()
+                    Picker("当前执业法域", selection: Binding(
+                        get: { selected },
+                        set: { app.setLegalRegion($0) }
+                    )) {
+                        ForEach(LegalRegions.all) { region in
+                            Text("\(region.flag) \(region.name) · \(region.status.rawValue)").tag(region.code)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 260)
+                }
+                HStack(spacing: 8) {
+                    Text("\(current.flag) \(current.name)")
+                        .scaledFont(size: 13, weight: .semibold)
+                        .foregroundStyle(Theme.text)
+                    Text(current.status.rawValue)
+                        .scaledMono(8.5)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill((current.status == .supported ? Theme.green : (current.status == .importable ? Theme.amber : Theme.muted)).opacity(0.15)))
+                        .foregroundStyle(current.status == .supported ? Theme.green : (current.status == .importable ? Theme.amber : Theme.muted))
+                    Text("法系：\(current.legalSystem) · 语言：\(current.languages)")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.secondary)
+                    Spacer()
+                    let stats = LegalKnowledge.stats(regionCode: selected)
+                    Text(LegalKnowledge.isAvailable(regionCode: selected) ? "本地法规库：\(stats.laws) 部 / \(stats.articles) 条" : "本地法规库：尚未导入")
+                        .scaledMono(9)
+                        .foregroundStyle(LegalKnowledge.isAvailable(regionCode: selected) ? Theme.green : Theme.amber)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(current.sourceDescription)
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.secondary)
+                    Text(current.importHint)
+                        .scaledFont(size: 9.5)
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panelAlt.opacity(0.65)))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .top, spacing: 6) {
+                        Text("已支持")
+                            .scaledMono(9)
+                            .foregroundStyle(Theme.green)
+                            .frame(width: 48, alignment: .leading)
+                        Text(LegalRegions.supported.map { "\($0.flag) \($0.name)" }.joined(separator: "、"))
+                            .scaledFont(size: 10)
+                            .foregroundStyle(Theme.text)
+                    }
+                    HStack(alignment: .top, spacing: 6) {
+                        Text("可导入")
+                            .scaledMono(9)
+                            .foregroundStyle(Theme.amber)
+                            .frame(width: 48, alignment: .leading)
+                        Text(LegalRegions.importable.map { "\($0.flag) \($0.shortName)" }.joined(separator: "、"))
+                            .scaledFont(size: 10)
+                            .foregroundStyle(Theme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(alignment: .top, spacing: 6) {
+                        Text("规划中")
+                            .scaledMono(9)
+                            .foregroundStyle(Theme.muted)
+                            .frame(width: 48, alignment: .leading)
+                        Text(LegalRegions.planned.map { "\($0.flag) \($0.shortName)" }.joined(separator: "、"))
+                            .scaledFont(size: 10)
+                            .foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                HStack(spacing: 8) {
+                    Button("打开当前法域法规库目录") {
+                        let dir = URL(fileURLWithPath: LegalKnowledge.supportPath(for: selected)).deletingLastPathComponent()
+                        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                        NSWorkspace.shared.open(dir)
+                    }
+                    .buttonStyle(GhostButtonStyle())
+                    Text("导入命令：python3 tools/legal-import/import_official.py import-docx --db '\(LegalKnowledge.supportPath(for: selected))' --file <官方DOCX/TXT> --level <法律/条例/判例> --status <现行有效/已废止>")
+                        .scaledMono(8.5)
+                        .foregroundStyle(Theme.muted)
+                        .textSelection(.enabled)
+                        .lineLimit(2)
                 }
             }
         }

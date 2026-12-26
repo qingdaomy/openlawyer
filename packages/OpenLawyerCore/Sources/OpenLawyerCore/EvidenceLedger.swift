@@ -229,6 +229,8 @@ public struct EvidenceLedger: Codable, Equatable, Sendable {
     public var privacyRedacted: Bool
     public var redactionCount: Int
     public var totalChars: Int
+    public var entityGraph: EvidenceEntityGraph?
+    public var openClues: [EvidenceOpenClue]?
 
     public init(
         id: String = UUID().uuidString,
@@ -244,7 +246,9 @@ public struct EvidenceLedger: Codable, Equatable, Sendable {
         audit: EvidenceLedgerAudit,
         privacyRedacted: Bool,
         redactionCount: Int,
-        totalChars: Int
+        totalChars: Int,
+        entityGraph: EvidenceEntityGraph? = nil,
+        openClues: [EvidenceOpenClue]? = nil
     ) {
         self.id = id
         self.caseTypeRaw = caseTypeRaw
@@ -260,6 +264,8 @@ public struct EvidenceLedger: Codable, Equatable, Sendable {
         self.privacyRedacted = privacyRedacted
         self.redactionCount = redactionCount
         self.totalChars = totalChars
+        self.entityGraph = entityGraph
+        self.openClues = openClues
     }
 }
 
@@ -274,6 +280,91 @@ public enum EvidenceLedgerBuilder {
         ("主体资格", ["身份证", "户籍", "工商", "登记", "营业执照", "证明", "授权"]),
         ("电子数据", ["电子数据", "数据", "服务器", "日志", "后台", "提取", "检材"])
     ]
+
+    /// 增量补卷：旧切片编号冻结不变，新文件切片从旧最大编号继续续编。
+    public static func append(
+        previous: EvidenceLedger,
+        newFiles: [EvidenceLedgerSourceFile],
+        facts: String,
+        report: String,
+        privacyMapping: [String: String] = [:],
+        privacyRedacted: Bool = false
+    ) -> EvidenceLedger {
+        let existingMax = previous.chunks.compactMap { chunk -> Int? in
+            Int(chunk.id.replacingOccurrences(of: "L2-", with: ""))
+        }.max() ?? 0
+        var nextNumber = existingMax
+        var newChunks: [EvidenceLedgerChunk] = []
+        var newSummaries: [EvidenceLedgerFileSummary] = []
+        let startOrder = previous.files.count
+        for (fileOffset, file) in newFiles.enumerated() {
+            let pages = splitPages(file.text)
+            var fileChunkCount = 0
+            var fileChars = 0
+            for (pageIndex, pageText) in pages.enumerated() {
+                let paragraphs = splitParagraphs(pageText)
+                for (paragraphIndex, paragraphText) in paragraphs.enumerated() {
+                    nextNumber += 1
+                    let modelText = privacyMapping.isEmpty ? paragraphText : PrivacyGate.mask(paragraphText, mapping: privacyMapping)
+                    newChunks.append(EvidenceLedgerChunk(
+                        id: String(format: "L2-%05d", nextNumber),
+                        order: nextNumber,
+                        fileIndex: startOrder + fileOffset,
+                        fileName: file.name,
+                        pageNumber: pageIndex + 1,
+                        paragraphIndex: paragraphIndex + 1,
+                        text: paragraphText,
+                        modelText: modelText
+                    ))
+                    fileChunkCount += 1
+                    fileChars += paragraphText.count
+                }
+            }
+            newSummaries.append(EvidenceLedgerFileSummary(
+                order: startOrder + fileOffset + 1,
+                name: file.name,
+                charCount: fileChars,
+                pageCount: pages.count,
+                chunkCount: fileChunkCount,
+                fingerprint: fingerprint(file.text)
+            ))
+        }
+        let chunks = previous.chunks + newChunks
+        let files = previous.files + newSummaries
+        let indexItems = buildIndexItems(chunks: chunks)
+        let timeline = buildTimeline(chunks: chunks)
+        let incremental = diff(previous: previous, currentFiles: files, currentChunks: chunks)
+        let audit = auditReport(report: report, facts: facts, chunks: chunks, files: files, incremental: incremental)
+        let l0 = buildL0(
+            caseTypeRaw: previous.caseTypeRaw,
+            facts: facts,
+            files: files,
+            chunks: chunks,
+            indexItems: indexItems,
+            timeline: timeline,
+            audit: audit,
+            privacyRedacted: privacyRedacted || previous.privacyRedacted,
+            redactionCount: max(previous.redactionCount, privacyMapping.count)
+        )
+        return EvidenceLedger(
+            id: previous.id,
+            caseTypeRaw: previous.caseTypeRaw,
+            createdAt: previous.createdAt,
+            updatedAt: Date(),
+            facts: facts,
+            files: files,
+            chunks: chunks,
+            indexItems: indexItems,
+            timeline: timeline,
+            l0Markdown: l0,
+            audit: audit,
+            privacyRedacted: privacyRedacted || previous.privacyRedacted,
+            redactionCount: max(previous.redactionCount, privacyMapping.count),
+            totalChars: chunks.reduce(0) { $0 + $1.charCount },
+            entityGraph: EvidenceEntityGraph.build(from: chunks),
+            openClues: previous.openClues
+        )
+    }
 
     public static func category(for name: String, text: String) -> String {
         let hay = (name + " " + text.prefix(220)).lowercased()
@@ -363,7 +454,9 @@ public enum EvidenceLedgerBuilder {
             audit: audit,
             privacyRedacted: privacyRedacted,
             redactionCount: privacyMapping.count,
-            totalChars: totalChars
+            totalChars: totalChars,
+            entityGraph: EvidenceEntityGraph.build(from: chunks),
+            openClues: nil
         )
     }
 
@@ -379,6 +472,7 @@ public enum EvidenceLedgerBuilder {
         )
         updated.audit = audit
         updated.updatedAt = Date()
+        if updated.entityGraph == nil { updated.entityGraph = EvidenceEntityGraph.build(from: updated.chunks) }
         updated.l0Markdown = buildL0(
             caseTypeRaw: ledger.caseTypeRaw,
             facts: ledger.facts,

@@ -45,14 +45,27 @@ public struct LegalSourceSnapshot: Codable, Hashable, Sendable {
     public var generatedAt: Date
     public var declaration: String
     public var items: [LegalSourceItem]
+    public var regionCode: String? = nil
+    public var regionName: String? = nil
+
+    public init(generatedAt: Date, declaration: String, items: [LegalSourceItem], regionCode: String? = nil, regionName: String? = nil) {
+        self.generatedAt = generatedAt
+        self.declaration = declaration
+        self.items = items
+        self.regionCode = regionCode
+        self.regionName = regionName
+    }
 
     public var laws: [LegalSourceItem] { items.filter { $0.kind == "law" } }
     public var cases: [LegalSourceItem] { items.filter { $0.kind == "case" } }
 
     /// 生成插入在文书最前面的“法源与案例来源声明”。
-    public static func declarationMarkdown(laws: [LegalSourceItem], cases: [LegalSourceItem]) -> String {
+    public static func declarationMarkdown(laws: [LegalSourceItem], cases: [LegalSourceItem], regionName: String? = nil) -> String {
         var lines: [String] = []
         lines.append("**法源与案例来源声明**")
+        if let regionName, !regionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            lines.append("适用法域：\(regionName)。本法源声明仅针对该法域；未在该法域本地法规库/案例快照中核验的引用不得作为确定结论使用。")
+        }
         lines.append("本文件引用法源 \(laws.count) 项、案例 \(cases.count) 项。以下来源按当前材料整理并标注来源等级与核验状态；尚未核验的条文/案例不得作为确定结论引用，正式提交前请以现行有效文本及裁判文书原文核对。")
         if !laws.isEmpty {
             lines.append("")
@@ -104,6 +117,65 @@ public struct LegalSourceSnapshot: Codable, Hashable, Sendable {
         }
     }
 
+    public struct LegalCaseVerification: Sendable {
+        public let citation: String
+        public let caseName: String
+        public let court: String
+        public let decisionDate: String
+        public let summary: String
+        public let sourceURL: String
+        public let status: String
+        public let sourceLevel: String
+
+        public init(citation: String, caseName: String = "", court: String = "", decisionDate: String = "", summary: String = "", sourceURL: String = "", status: String = "现行有效", sourceLevel: String = "L2 本地案例快照") {
+            self.citation = citation
+            self.caseName = caseName
+            self.court = court
+            self.decisionDate = decisionDate
+            self.summary = summary
+            self.sourceURL = sourceURL
+            self.status = status
+            self.sourceLevel = sourceLevel
+        }
+    }
+
+    /// 案例来源快照核验：命中本地/官方快照则标注已核验及来源信息，否则保留待原文核验。
+    public static func verifyCases(_ snapshot: LegalSourceSnapshot, lookup: (String) -> LegalCaseVerification?) -> LegalSourceSnapshot {
+        var items: [LegalSourceItem] = []
+        for var item in snapshot.items {
+            if item.kind == "case" {
+                if let hit = lookup(item.citation) {
+                    item.sourceType = hit.sourceLevel
+                    item.verificationStatus = "已核验 · \(hit.status)"
+                    item.sourceLevel = hit.sourceLevel
+                    item.versionDate = hit.decisionDate.isEmpty ? "裁判日期待核验" : hit.decisionDate
+                    item.validity = hit.status
+                    item.sourceURL = hit.sourceURL
+                    item.retrievedAt = Date()
+                    let parts = [hit.caseName, hit.court, hit.decisionDate, hit.summary].filter { !$0.isEmpty }
+                    item.note = "案例快照：\(parts.joined(separator: "；"))"
+                } else {
+                    item.sourceType = "待裁判文书原文核验"
+                    item.verificationStatus = "未核验 · 本地案例快照未命中"
+                    item.sourceLevel = "L4 待裁判文书原文核验"
+                    item.versionDate = "待核验"
+                    item.validity = "待核验"
+                    item.note = "引用前须以裁判文书原文核对裁判要点、审级与终局性；可在内置浏览器打开裁判文书网核对后写入本地案例快照。"
+                }
+            }
+            items.append(item)
+        }
+        let laws = items.filter { $0.kind == "law" }
+        let cases = items.filter { $0.kind == "case" }
+        return LegalSourceSnapshot(
+            generatedAt: snapshot.generatedAt,
+            declaration: declarationMarkdown(laws: laws, cases: cases, regionName: snapshot.regionName),
+            items: items,
+            regionCode: snapshot.regionCode ?? LegalRegions.defaultCode,
+            regionName: snapshot.regionName
+        )
+    }
+
     /// 用本地法规库核验快照中的法条引用：命中则标记“已核验”，未命中保留“待核验”，案例仍要求以原文核对。
     public static func verify(_ snapshot: LegalSourceSnapshot, lookup: (String, String) -> LegalLawVerification?) -> LegalSourceSnapshot {
         var items: [LegalSourceItem] = []
@@ -128,12 +200,13 @@ public struct LegalSourceSnapshot: Codable, Hashable, Sendable {
                     let snippet = hit.text.replacingOccurrences(of: "\n", with: " ").prefix(120)
                     item.note = "来源：\(hit.sourceLevel)；\(hit.lawName) \(hit.articleNo)；版本：\(hit.versionDate)；\(snippet)"
                 } else {
-                    item.sourceType = "四级法源核验未命中"
-                    item.verificationStatus = "未核验 · 本地法规库/缓存未命中"
+                    let regionName = snapshot.regionName ?? LegalRegions.region(code: snapshot.regionCode).name
+                    item.sourceType = "本地法规库/缓存未命中"
+                    item.verificationStatus = (snapshot.regionCode ?? "cn") == "cn" ? "未核验 · 本地法规库/缓存未命中" : "未核验 · \(regionName)本地法规库尚未导入"
                     item.sourceLevel = "L4 待原文核验"
                     item.versionDate = "未知"
                     item.validity = "待核验"
-                    item.note = "本地法规库与本地快照缓存均未检索到该条文，引用前必须以官方现行有效文本核对；不得作为确定结论引用"
+                    item.note = (snapshot.regionCode ?? "cn") == "cn" ? "本地法规库与本地快照缓存均未检索到该条文，引用前必须以官方现行有效文本核对；不得作为确定结论引用" : "本案适用法域为\(item.sourceType.contains(regionName ?? "") ? "" : (snapshot.regionName ?? LegalRegions.region(code: snapshot.regionCode).name))；该法域本地法规库尚未导入或未命中，引用前必须以当地官方法律文本核对，不得默认改用中国大陆法条"
                 }
             }
             items.append(item)
@@ -149,15 +222,25 @@ public struct LegalSourceSnapshot: Codable, Hashable, Sendable {
 
     public static func parseLawCitation(_ citation: String) -> (lawName: String?, articleNo: String?) {
         let raw = citation.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let regex = try? NSRegularExpression(pattern: #"^《([^》]+)》\s*(第[一二三四五六七八九十百千零0-9]+条(?:第[一二三四五六七八九十0-9]+款)?)"#, options: []),
-              let match = regex.firstMatch(in: raw, range: NSRange(location: 0, length: (raw as NSString).length)) else {
-            return (nil, nil)
+        if let regex = try? NSRegularExpression(pattern: #"^《([^》]+)》\s*(第[一二三四五六七八九十百千零0-9]+条(?:第[一二三四五六七八九十0-9]+款)?)"#, options: []),
+           let match = regex.firstMatch(in: raw, range: NSRange(location: 0, length: (raw as NSString).length)) {
+            let ns = raw as NSString
+            return (ns.substring(with: match.range(at: 1)), ns.substring(with: match.range(at: 2)))
         }
-        let ns = raw as NSString
-        return (ns.substring(with: match.range(at: 1)), ns.substring(with: match.range(at: 2)))
+        if let english = try? NSRegularExpression(pattern: #"(?i)^\s*(Section|s\.|Article|Art\.)\s*(\d+[A-Za-z]*(?:\s*\([^)]+\))?)\s+of\s+(?:the\s+)?(.+?)\s*$"#, options: []),
+           let match = english.firstMatch(in: raw, range: NSRange(location: 0, length: (raw as NSString).length)) {
+            let ns = raw as NSString
+            let prefixRaw = ns.substring(with: match.range(at: 1)).lowercased()
+            let prefix = prefixRaw.hasPrefix("s") ? "Section" : "Article"
+            let number = ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespaces)
+            let law = ns.substring(with: match.range(at: 3)).trimmingCharacters(in: CharacterSet(charactersIn: " .,;"))
+            return (law, "\(prefix) \(number)")
+        }
+        return (nil, nil)
     }
 
-    public static func extract(from text: String) -> LegalSourceSnapshot {
+    public static func extract(from text: String, regionCode: String? = nil) -> LegalSourceSnapshot {
+        let region = LegalRegions.region(code: regionCode ?? LegalRegions.currentCode)
         var laws: [LegalSourceItem] = []
         var cases: [LegalSourceItem] = []
         var seenLaws = Set<String>()
@@ -171,12 +254,13 @@ public struct LegalSourceSnapshot: Codable, Hashable, Sendable {
                 let article = ns.substring(with: match.range(at: 2))
                 let citation = "《\(lawName)》\(article)"
                 guard seenLaws.insert(citation).inserted else { continue }
+                let foreignNote = region.code == "cn" ? "引用前请以现行有效文本核对条文序号、内容与效力状态；未核验不得直接写成确定结论" : "本案适用法域为\(region.name)，引用前须以\(region.name)官方法律文本核对；未核验不得写成确定结论，也不得改用中国大陆法条替代"
                 laws.append(LegalSourceItem(
                     kind: "law",
                     citation: citation,
                     sourceType: "案件材料/模型整理",
                     verificationStatus: "待法源库核验",
-                    note: "引用前请以现行有效文本核对条文序号、内容与效力状态；未核验不得直接写成确定结论",
+                    note: foreignNote,
                     sourceLevel: "待核验",
                     versionDate: "待核验",
                     validity: "待核验"
@@ -195,7 +279,7 @@ public struct LegalSourceSnapshot: Codable, Hashable, Sendable {
                     citation: citation,
                     sourceType: "案件材料/检索结果",
                     verificationStatus: "待裁判文书原文核验",
-                    note: "引用前须以裁判文书原文核对裁判要点、审级与终局性",
+                    note: region.code == "cn" ? "引用前须以裁判文书原文核对裁判要点、审级与终局性" : "引用前须以\(region.name)法院/裁判机构原文核对裁判要点、审级与终局性",
                     sourceLevel: "L4 待裁判文书原文核验",
                     versionDate: "待核验",
                     validity: "待核验"
@@ -203,8 +287,46 @@ public struct LegalSourceSnapshot: Codable, Hashable, Sendable {
             }
         }
 
-        let declaration = declarationMarkdown(laws: laws, cases: cases)
-        return LegalSourceSnapshot(generatedAt: Date(), declaration: declaration, items: laws + cases)
+        // 普通法/境外法域：额外识别 Section/Article ... Act/Ordinance 及常见判例引注格式
+        if region.code != "cn" {
+            let foreignLaws = try? NSRegularExpression(pattern: #"(?i)\b(?:section|s\.|article|art\.)\s*\d+[A-Za-z]*(?:\s*\([^)]+\))?(?:\s+of\s+(?:the\s+)?)?\s*[A-Z][A-Za-z]{2,}(?:\s+(?:[A-Z][A-Za-z]{2,}|of|the|and|for))*\s*(?:Act|Ordinance|Code|Regulations?|Law)?"#, options: [])
+            let foreignCases = try? NSRegularExpression(pattern: #"\[\d{4}\]\s*(?:HKCFA|HKCA|HKCFI|HKDC|SGCA|SGHCA|SGHC|MYFC|MYCA|UKSC|UKPC|EWCA|EWHC|FCA|US|NZSC|HCA)\s*\d+"#, options: [])
+            let ns = text as NSString
+            if let regex = foreignLaws {
+                for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                    let citation = ns.substring(with: m.range).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard citation.count >= 4, seenLaws.insert(citation).inserted else { continue }
+                    laws.append(LegalSourceItem(
+                        kind: "law",
+                        citation: citation,
+                        sourceType: "案件材料/模型整理",
+                        verificationStatus: "待法源库核验",
+                        note: "本案适用法域为\(region.name)，引用前须以\(region.name)官方法律文本核对；未核验不得写成确定结论",
+                        sourceLevel: "待核验",
+                        versionDate: "待核验",
+                        validity: "待核验"
+                    ))
+                }
+            }
+            if let regex = foreignCases {
+                for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                    let citation = ns.substring(with: m.range).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard seenCases.insert(citation).inserted else { continue }
+                    cases.append(LegalSourceItem(
+                        kind: "case",
+                        citation: citation,
+                        sourceType: "案件材料/检索结果",
+                        verificationStatus: "待裁判文书原文核验",
+                        note: "引用前须以\(region.name)法院/裁判机构原文核对裁判要点、审级与终局性",
+                        sourceLevel: "L4 待裁判文书原文核验",
+                        versionDate: "待核验",
+                        validity: "待核验"
+                    ))
+                }
+            }
+        }
+        let declaration = declarationMarkdown(laws: laws, cases: cases, regionName: region.name)
+        return LegalSourceSnapshot(generatedAt: Date(), declaration: declaration, items: laws + cases, regionCode: region.code, regionName: region.name)
     }
 
     public func lawsJSON() -> String {

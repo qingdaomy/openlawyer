@@ -50,9 +50,15 @@ struct EvidenceReviewRecord: Codable, Identifiable, Equatable {
     var privacyVaultFile: String?
     /// 视觉隐私模式：A 零原图上云 / B 混合 / C 私有直读
     var visualPrivacyMode: String?
+    /// 本案适用法域（国家/地区代码；旧记录为空时按中国大陆处理）
+    var legalRegionCode: String?
 
     var caseType: EvidenceCaseType {
         EvidenceCaseType(rawValue: caseTypeRaw) ?? .civil
+    }
+
+    var legalRegion: LegalRegion {
+        LegalRegions.region(code: legalRegionCode ?? LegalRegions.currentCode)
     }
 
     var caseTypeTitle: String { caseType.title }
@@ -148,7 +154,7 @@ enum EvidenceReviewDocumentStore {
         let url = WorkDocumentsFolder.exports.appendingPathComponent(fileName)
         var exportBody = record.result
         if let snapshot = record.legalSnapshot, !snapshot.items.isEmpty {
-            exportBody += "\n\n---\n\n" + snapshot.declaration
+            exportBody = snapshot.declaration + "\n\n---\n\n" + record.result
         }
         let ok = MarkdownDocumentExporter.writeWord(
             title: "证据阅卷报告",
@@ -180,7 +186,8 @@ enum EvidenceReviewFollowUp {
     static func systemPrompt(record: EvidenceReviewRecord, skillContext: String = "") -> String {
         let skills = skillContext.trimmingCharacters(in: .whitespacesAndNewlines)
         return """
-        你是一名严谨的中国执业律师证据阅卷助手。律师正在查看已生成的《阅卷分析报告》，并会继续追问、要求补充或修改内容。
+        你是一名严谨的法律证据阅卷助手（服务中国律师办理跨法域案件）。律师正在查看已生成的《阅卷分析报告》，并会继续追问、要求补充或修改内容。
+        \(LegalRegions.promptRule(code: record.legalRegion.code))
         \(record.caseType.scopeRule)
         \(skills.isEmpty ? "" : "律师为本次阅卷选择的技能/专家规范如下，后续更新必须继续遵守：\n" + skills + "\n")
         你必须严格基于律师提供的证据材料、案情说明和现有阅卷报告进行更新，不得编造证据、人物、时间、金额、法条、案号、案例或裁判结论；无法确认处标注【待核实：需核对原件】。
@@ -208,7 +215,8 @@ enum EvidenceReviewFollowUp {
     static func additiveSystemPrompt(record: EvidenceReviewRecord, skillContext: String = "") -> String {
         let skills = skillContext.trimmingCharacters(in: .whitespacesAndNewlines)
         return """
-        你是一名严谨的中国执业律师证据阅卷助手。律师希望在现有《阅卷分析报告》中追加新的章节/表格/清单。
+        你是一名严谨的法律证据阅卷助手（服务中国律师办理跨法域案件）。律师希望在现有《阅卷分析报告》中追加新的章节/表格/清单。
+        \(LegalRegions.promptRule(code: record.legalRegion.code))
         \(record.caseType.scopeRule)
         \(skills.isEmpty ? "" : "律师为本次阅卷选择的技能/专家规范如下，请继续遵守：\n" + skills + "\n")
         本次为【纯追加模式】：
@@ -221,6 +229,7 @@ enum EvidenceReviewFollowUp {
     static func additiveUserPrompt(record: EvidenceReviewRecord, question: String) -> String {
         let skills = (record.skillRefs ?? []).map(\.name).joined(separator: "、")
         return """
+        适用法域：\(record.legalRegion.name)（\(record.legalRegion.legalSystem)）
         案件类型：\(record.caseTypeTitle)
         已选材料：\(record.materialTitles.joined(separator: " · "))\(skills.isEmpty ? "" : "\n已选技能/专家：\(skills)")
 
@@ -243,6 +252,7 @@ enum EvidenceReviewFollowUp {
     static func userPrompt(record: EvidenceReviewRecord, question: String) -> String {
         let skills = (record.skillRefs ?? []).map(\.name).joined(separator: "、")
         return """
+        适用法域：\(record.legalRegion.name)（\(record.legalRegion.legalSystem)）
         案件类型：\(record.caseTypeTitle)
         已选材料：\(record.materialTitles.joined(separator: " · "))\(skills.isEmpty ? "" : "\n已选技能/专家：\(skills)")
 
@@ -434,6 +444,12 @@ struct EvidenceReviewWindowView: View {
                         .padding(.vertical, 3)
                         .background(Capsule().fill(Theme.accent.opacity(0.12)))
                         .foregroundStyle(Theme.accent)
+                    Text("\(record.legalRegion.flag) \(record.legalRegion.shortName)")
+                        .scaledMono(8.5)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Theme.teal.opacity(0.12)))
+                        .foregroundStyle(Theme.teal)
                     Text("第 \(max(1, record.versionList.count)) 版")
                         .scaledMono(8.5)
                         .padding(.horizontal, 7)

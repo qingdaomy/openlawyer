@@ -40,11 +40,15 @@ enum LargeCaseDistiller {
         facts: String,
         settings: AppSettings,
         skillContext: String,
+        legalRegionCode: String = LegalRegions.currentCode,
         progress: @escaping @Sendable (Double, String) async -> Void
     ) async throws -> VolumeDistillationResult {
+        let legalRule = LegalRegions.promptRule(code: legalRegionCode)
+        let legalRegionName = LegalRegions.region(code: legalRegionCode).name
         let tasks = VolumeDistillationPlanner.plan(files: files)
         guard !tasks.isEmpty else { throw Failure(message: "按卷蒸馏未生成有效任务：材料内容为空或分页异常。") }
         let l2System = VolumeDistillationPlanner.l2SystemPrompt(caseTypeRaw: caseTypeRaw)
+            + "\n\n" + legalRule
             + (skillContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "\n\n本次阅卷技能/专家规范：\n" + String(skillContext.prefix(12_000)))
         var unitsByTask: [String: String] = [:]
         var attempts = 0
@@ -56,7 +60,7 @@ enum LargeCaseDistiller {
                 let done = tasks.count - pending.count + index
                 let fraction = 0.05 + 0.50 * Double(done) / Double(max(1, tasks.count))
                 await progress(fraction, "L2 按卷中性蒸馏 \(done + 1)/\(tasks.count)：\(task.id) · \(task.pageRanges.joined(separator: "；"))")
-                let user = VolumeDistillationPlanner.l2UserPrompt(task: task, caseTypeTitle: caseTypeTitle, facts: facts)
+                let user = VolumeDistillationPlanner.l2UserPrompt(task: task, caseTypeTitle: "适用法域：\(legalRegionName)；\(caseTypeTitle)", facts: facts)
                 if let result = await callModel(settings: settings, system: l2System, user: user) {
                     unitsByTask[task.id] = result
                 }
@@ -91,6 +95,7 @@ enum LargeCaseDistiller {
             grouped[category, default: []].append(unit)
         }
         let l1System = VolumeDistillationPlanner.l1SystemPrompt(caseTypeRaw: caseTypeRaw)
+            + "\n\n" + legalRule
             + (skillContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "\n\n本次阅卷技能/专家规范：\n" + String(skillContext.prefix(12_000)))
         var l1Summaries: [L1DisputeSummary] = []
         for (catIndex, category) in categoryOrder.enumerated() {
@@ -137,9 +142,10 @@ enum LargeCaseDistiller {
         await progress(0.82, "L0 全局总账归并：事实/程序双时间线、核心争点与正反证据对撞…")
         let fileList = files.enumerated().map { "\($0.offset + 1). \($0.element.name)（\($0.element.text.count) 字）" }.joined(separator: "\n")
         let l0System = VolumeDistillationPlanner.l0SystemPrompt(caseTypeRaw: caseTypeRaw)
+            + "\n\n" + legalRule
             + (skillContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "\n\n本次阅卷技能/专家规范：\n" + String(skillContext.prefix(12_000)))
         let l0User = VolumeDistillationPlanner.l0UserPrompt(
-            caseTypeTitle: caseTypeTitle,
+            caseTypeTitle: "适用法域：\(legalRegionName)；\(caseTypeTitle)",
             facts: facts,
             fileList: fileList,
             l1Summaries: l1Summaries,

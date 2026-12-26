@@ -15,10 +15,33 @@ enum LegalSourceVerifier {
         var sourceLevel: String?
     }
 
+    struct CaseCacheEntry: Codable {
+        var citation: String
+        var caseName: String?
+        var court: String?
+        var decisionDate: String?
+        var summary: String?
+        var sourceURL: String?
+        var status: String?
+        var sourceLevel: String?
+    }
+
     static var cacheURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         return base.appendingPathComponent("OpenLawyer/legal/legal-source-cache.json")
+    }
+
+    static var caseCacheURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("OpenLawyer/legal/case-source-cache.json")
+    }
+
+    private static func caseCacheEntries() -> [CaseCacheEntry] {
+        guard let data = try? Data(contentsOf: caseCacheURL),
+              let list = try? JSONDecoder().decode([CaseCacheEntry].self, from: data) else { return [] }
+        return list
     }
 
     private static func cacheEntries() -> [CacheEntry] {
@@ -28,20 +51,26 @@ enum LegalSourceVerifier {
     }
 
     /// 四级渐进降级法源核验：L1 离线法规库 → L2 本地快照缓存 →（可选）L3 官方在线源 → L4 待原文核验。
-    static func verify(_ snapshot: LegalSourceSnapshot) -> LegalSourceSnapshot {
-        let cache = cacheEntries()
-        return LegalSourceSnapshot.verify(snapshot) { lawName, articleNo in
-            // L1 离线法规库
-            if let hit = LegalKnowledge.article(lawName: lawName, articleNo: articleNo) {
+    static func verify(_ snapshot: LegalSourceSnapshot, regionCode: String? = nil) -> LegalSourceSnapshot {
+        let region = LegalRegions.region(code: regionCode ?? snapshot.regionCode ?? LegalRegions.currentCode)
+        let cache = cacheEntries().filter { entry in
+            // 缓存条目按法域隔离；旧缓存默认中国大陆
+            let value = UserDefaults.standard.string(forKey: "openlawyer.legal_cache_region_\(entry.lawName)_\(entry.articleNo)") ?? (region.code == "cn" ? "cn" : "")
+            return value.isEmpty ? region.code == "cn" : value == region.code
+        }
+        let verifiedLaws = LegalSourceSnapshot.verify(snapshot) { lawName, articleNo in
+            // 非中国大陆法域：只查该法域自己的本地法规库，绝不回退使用中国法条替代
+            if let hit = LegalKnowledge.article(lawName: lawName, articleNo: articleNo, regionCode: region.code) {
+                let versionDate = !hit.versionDate.isEmpty ? hit.versionDate : (!hit.publishDate.isEmpty ? hit.publishDate : "版本日期待核验")
                 return .init(
                     lawName: hit.lawName,
                     articleNo: hit.articleNo,
                     text: hit.text,
                     status: hit.status,
-                    sourceLevel: "L1 离线法规库",
-                    versionDate: "版本日期待核验（离线库）",
+                    sourceLevel: hit.level.isEmpty ? "L1 离线法规库" : "L1 离线法规库（\(hit.level)）",
+                    versionDate: versionDate,
                     validity: hit.status,
-                    sourceURL: "local://laws.db/\(hit.lawName)/\(hit.articleNo)"
+                    sourceURL: "local://laws.db/\(region.code)/\(hit.lawName)/\(hit.articleNo)"
                 )
             }
             // L2 本地快照缓存（可写入官方来源版本日期/URL）
@@ -63,10 +92,43 @@ enum LegalSourceVerifier {
             // L3 在线官方源本次未配置时直接落入 L4 待核验（绝不伪造已核验）
             return nil
         }
+        let cases = caseCacheEntries()
+        return LegalSourceSnapshot.verifyCases(verifiedLaws) { citation in
+            guard let hit = cases.first(where: { $0.citation == citation }) else { return nil }
+            return .init(
+                citation: hit.citation,
+                caseName: hit.caseName ?? "",
+                court: hit.court ?? "",
+                decisionDate: hit.decisionDate ?? "",
+                summary: hit.summary ?? "",
+                sourceURL: hit.sourceURL ?? "",
+                status: hit.status ?? "现行有效",
+                sourceLevel: hit.sourceLevel ?? "L2 本地案例快照"
+            )
+        }
     }
 
-    static func snapshot(for report: String) -> LegalSourceSnapshot {
-        verify(LegalSourceSnapshot.extract(from: report))
+    static func snapshot(for report: String, regionCode: String? = nil) -> LegalSourceSnapshot {
+        let region = LegalRegions.region(code: regionCode ?? LegalRegions.currentCode)
+        return verify(LegalSourceSnapshot.extract(from: report, regionCode: region.code), regionCode: region.code)
+    }
+
+    @discardableResult
+    static func mergeCaseCache(_ entries: [CaseCacheEntry]) -> Int {
+        guard !entries.isEmpty else { return 0 }
+        var combined = caseCacheEntries()
+        for entry in entries {
+            if let idx = combined.firstIndex(where: { $0.citation == entry.citation }) {
+                combined[idx] = entry
+            } else {
+                combined.append(entry)
+            }
+        }
+        if let data = try? JSONEncoder().encode(combined) {
+            try? FileManager.default.createDirectory(at: caseCacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: caseCacheURL, options: .atomic)
+        }
+        return entries.count
     }
 
     /// 供律师/导入数据补充本地法源缓存（L2/L3 来源），返回写入条数。
@@ -109,6 +171,7 @@ enum EvidenceLedgerExporter {
         var infoRows: [[XLSXCell]] = [
             [XLSXCell("项目", style: .header), XLSXCell("内容", style: .header)],
             [XLSXCell("案件类型"), XLSXCell(caseName)],
+            [XLSXCell("适用法域"), XLSXCell("\(record.legalRegion.flag) \(record.legalRegion.name)（\(record.legalRegion.legalSystem)）")],
             [XLSXCell("生成时间"), XLSXCell(ledger.updatedAt.formatted(date: .abbreviated, time: .shortened))],
             [XLSXCell("材料文件数"), XLSXCell("\(ledger.files.count)")],
             [XLSXCell("L2 原文切片数"), XLSXCell("\(ledger.chunks.count)")],
@@ -330,6 +393,7 @@ struct EvidenceLedgerSheetView: View {
     let record: EvidenceReviewRecord
     @State private var tab: Tab = .overview
     @State private var chunkQuery = ""
+    @State private var retrievalQuery = ""
     @State private var exportedURL: URL?
     @State private var showPatchSheet = false
 
@@ -337,6 +401,7 @@ struct EvidenceLedgerSheetView: View {
         case overview = "总览 L0"
         case index = "分类索引 L1"
         case chunks = "原文切片 L2"
+        case retrieval = "证据检索"
         case audit = "对账审计"
         case legal = "法源核验"
         var id: String { rawValue }
@@ -498,6 +563,7 @@ struct EvidenceLedgerSheetView: View {
         case .overview: overview(ledger)
         case .index: index(ledger)
         case .chunks: chunks(ledger)
+        case .retrieval: retrieval(ledger)
         case .audit: audit(ledger)
         case .legal: legal(record)
         }
@@ -737,8 +803,111 @@ struct EvidenceLedgerSheetView: View {
         }
     }
 
+    private func retrieval(_ ledger: EvidenceLedger) -> some View {
+        let query = retrievalQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = EvidenceRetriever.search(ledger: ledger, query: query, limit: 12)
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .scaledFont(size: 11)
+                    .foregroundStyle(Theme.muted)
+                TextField("输入问题/关键词，例如：张三借款转账、某合同违约金…（BM25 + 反向探针 + 实体图 2–4 跳）", text: $retrievalQuery)
+                    .textFieldStyle(.plain)
+                    .scaledFont(size: 11.5)
+                if !query.isEmpty {
+                    Text(result.summary)
+                        .scaledMono(9)
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.panelAlt))
+            .padding(12)
+            if query.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                        .scaledFont(size: 26, weight: .light)
+                        .foregroundStyle(Theme.muted)
+                    Text("四路融合检索 L2 蒸馏库")
+                        .scaledFont(size: 12, weight: .semibold)
+                        .foregroundStyle(Theme.secondary)
+                    Text("BM25 关键词检索 + 反向探针回搜 + 实体图 2–4 跳路径回溯；单次返回硬熔断 ≤3,000 字，未命中自动写入待补线索。")
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.muted)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(30)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !result.openClues.isEmpty {
+                            ForEach(result.openClues) { clue in
+                                HStack(alignment: .top, spacing: 6) {
+                                    Image(systemName: "questionmark.circle.fill")
+                                        .scaledFont(size: 10)
+                                        .foregroundStyle(Theme.amber)
+                                    Text("\(clue.query)：\(clue.reason)")
+                                        .scaledFont(size: 10.5)
+                                        .foregroundStyle(Theme.amber)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(9)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.amber.opacity(0.08)))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.amber.opacity(0.3), lineWidth: 1))
+                            }
+                        }
+                        ForEach(result.hits) { hit in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Text(hit.route)
+                                        .scaledMono(8)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Theme.accent.opacity(0.14)))
+                                        .foregroundStyle(Theme.accent)
+                                    Text(hit.chunkID)
+                                        .scaledMono(8.5)
+                                        .foregroundStyle(Theme.muted)
+                                    Text(hit.coordinate)
+                                        .scaledFont(size: 10, weight: .medium)
+                                        .foregroundStyle(Theme.text)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(String(format: "score %.2f", hit.score))
+                                        .scaledMono(8)
+                                        .foregroundStyle(Theme.muted)
+                                }
+                                if !hit.matchedTerms.isEmpty {
+                                    Text("命中：\(hit.matchedTerms.joined(separator: "、"))")
+                                        .scaledFont(size: 9.5)
+                                        .foregroundStyle(Theme.purple)
+                                }
+                                Text(hit.text)
+                                    .scaledFont(size: 10.5)
+                                    .foregroundStyle(Theme.secondary)
+                                    .lineSpacing(2.5)
+                                    .textSelection(.enabled)
+                            }
+                            .padding(9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panel))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border.opacity(0.8), lineWidth: 1))
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 14)
+                }
+            }
+        }
+    }
+
     private func audit(_ ledger: EvidenceLedger) -> some View {
         let audit = ledger.audit
+        let reconciliation = CaseFileReconciler.reconcile(ledger: ledger, report: record.result)
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -756,6 +925,53 @@ struct EvidenceLedgerSheetView: View {
                     Text("待核实标注：\(audit.pendingVerificationCount) 处 · 未定位报告证据项：\(audit.unverifiedReportItems.count) 项 · 风险提示：\(audit.warnings.count) 项")
                         .scaledFont(size: 10)
                         .foregroundStyle(Theme.secondary)
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.panel))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.border, lineWidth: 1))
+
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text("卷宗工程三方 1:1 对账（卷内目录 / 花名册 / L2 完整性）")
+                            .scaledFont(size: 11.5, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                        Spacer()
+                        Text(reconciliation.l2Complete ? "L2 页码完整" : "L2 存在缺页")
+                            .scaledMono(8.5)
+                            .foregroundStyle(reconciliation.l2Complete ? Theme.green : Theme.amber)
+                    }
+                    Text(reconciliation.summaryText)
+                        .scaledFont(size: 10)
+                        .foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !reconciliation.volumeGroups.isEmpty {
+                        Text("分卷归组：" + reconciliation.volumeGroups.map { "\($0.title)（\($0.fileNames.count) 份/\($0.totalPages) 页）" }.joined(separator: "；"))
+                            .scaledFont(size: 9.5)
+                            .foregroundStyle(Theme.secondary)
+                            .lineLimit(3)
+                    }
+                    if !reconciliation.tocEntries.isEmpty {
+                        Text("卷内目录命中 \(reconciliation.tocEntries.count) 条" + (reconciliation.tocMissingInSource.isEmpty ? "" : "；目录有但源文缺失：" + reconciliation.tocMissingInSource.prefix(5).joined(separator: "、")) + (reconciliation.tocMissingInReport.isEmpty ? "" : "；报告未体现目录项：" + reconciliation.tocMissingInReport.prefix(5).joined(separator: "、")))
+                            .scaledFont(size: 9.5)
+                            .foregroundStyle(reconciliation.tocMissingInSource.isEmpty && reconciliation.tocMissingInReport.isEmpty ? Theme.secondary : Theme.amber)
+                    }
+                    if !reconciliation.filesMissingInTOC.isEmpty {
+                        Text("未入目录文件：\(reconciliation.filesMissingInTOC.prefix(6).joined(separator: "、"))")
+                            .scaledFont(size: 9.5)
+                            .foregroundStyle(Theme.amber)
+                    }
+                    if !reconciliation.roster.isEmpty {
+                        Text("人员花名册 \(reconciliation.roster.count) 人" + (reconciliation.rosterMissingInSource.isEmpty ? "" : "；源文未定位：" + reconciliation.rosterMissingInSource.prefix(5).joined(separator: "、")) + (reconciliation.rosterMissingInReport.isEmpty ? "" : "；报告未提及：" + reconciliation.rosterMissingInReport.prefix(5).joined(separator: "、")))
+                            .scaledFont(size: 9.5)
+                            .foregroundStyle(reconciliation.rosterMissingInSource.isEmpty && reconciliation.rosterMissingInReport.isEmpty ? Theme.secondary : Theme.amber)
+                    }
+                    let incomplete = reconciliation.l2Manifest.filter { !$0.complete }
+                    if !incomplete.isEmpty {
+                        Text("L2 缺页文件：" + incomplete.map { "\($0.fileName)（缺第\($0.missingPages.map(String.init).joined(separator: ","))页）" }.joined(separator: "；"))
+                            .scaledFont(size: 9.5)
+                            .foregroundStyle(Theme.amber)
+                            .lineLimit(3)
+                    }
                 }
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.panel))
@@ -840,10 +1056,10 @@ struct EvidenceLedgerSheetView: View {
         let items = snapshot.items
         return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                Text("法源与案例引用核验（本地离线法规库）")
+                Text("法源与案例引用核验 · \(record.legalRegion.flag) \(record.legalRegion.name)")
                     .scaledFont(size: 12, weight: .semibold)
                     .foregroundStyle(Theme.text)
-                Text("法条引用自动匹配离线法规库并标注现行效力；未命中的条文和案例均标记待核验，正式提交前须人工核对现行文本。")
+                Text(record.legalRegion.code == "cn" ? "法条引用自动匹配中国大陆离线法规库并标注现行效力；未命中的条文和案例均标记待核验，正式提交前须人工核对现行文本。" : "本案适用法域为\(record.legalRegion.name)（\(record.legalRegion.legalSystem)）：仅使用该法域本地法规库核验，绝不回退使用中国大陆法条替代；未导入或未命中时统一标记待核验，须核对当地官方法律文本/判例或由当地律师确认。")
                     .scaledFont(size: 10)
                     .foregroundStyle(Theme.muted)
                 if items.isEmpty {

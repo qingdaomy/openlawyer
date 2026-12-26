@@ -50,7 +50,8 @@ enum KnowledgeMode: String, CaseIterable, Identifiable {
         case .cases:
             return "通过你本人已登录的浏览器会话检索中国裁判文书网，支持多选后交小文分析"
         case .laws:
-            return "离线法规库，检索现行有效条文与司法解释"
+            let region = LegalRegions.region(code: LegalRegions.currentCode)
+            return "当前法域：\(region.flag) \(region.name) · 离线法规检索与法条核验"
         case .documents:
             return "你的范本、合同与文书，沉淀为个人知识资产"
         }
@@ -107,6 +108,10 @@ struct KnowledgeView: View {
             applyKnowledgeSeed()
         }
         .onChange(of: app.knowledgeSearchSeed) { _, _ in applyKnowledgeSeed() }
+        .onChange(of: app.settings.legalRegion) { _, _ in
+            lawResults = []
+            LegalKnowledge.ensureInstalled()
+        }
         .sheet(isPresented: $showImportContracts) {
             ImportContractsSheet()
                 .environmentObject(app)
@@ -409,9 +414,10 @@ struct KnowledgeView: View {
                         .buttonStyle(.plain)
                     }
                     Spacer(minLength: 4)
-                    let stats = LegalKnowledge.stats()
+                    let region = LegalRegions.region(code: app.settings.effectiveLegalRegion)
+                    let stats = LegalKnowledge.stats(regionCode: region.code)
                     if stats.laws > 0 {
-                        Text("离线 · \(stats.laws) 部 · \(stats.articles) 条")
+                        Text("\(region.flag) \(region.shortName) · \(stats.laws) 部 · \(stats.articles) 条")
                             .scaledMono(9)
                             .foregroundStyle(Theme.muted)
                             .lineLimit(1)
@@ -428,18 +434,19 @@ struct KnowledgeView: View {
                     .stroke(Theme.border, lineWidth: 1)
             )
 
-            if !LegalKnowledge.isAvailable {
+            let activeRegion = LegalRegions.region(code: app.settings.effectiveLegalRegion)
+            if !LegalKnowledge.isAvailable(regionCode: activeRegion.code) {
                 EmptyHint(
                     symbol: "books.vertical",
-                    title: "法规库未安装",
-                    detail: "把 laws.db 放到 tools/legal-kb/data 下即可离线检索"
+                    title: "\(activeRegion.name)法规库尚未导入",
+                    detail: activeRegion.code == "cn" ? "请把自建 laws.db 放到应用支持目录，或用 tools/legal-import/import_official.py 导入。" : "可在 设置 → 执业法域 查看导入方式；导入前引用该法域内容须标【待核实：需核对当地官方法律文本】。"
                 )
                 .panel(padding: 16)
             } else if lawResults.isEmpty {
                 EmptyHint(
                     symbol: "text.magnifyingglass",
                     title: "输入关键词开始检索",
-                    detail: "支持法规名、条文关键词；数据来自国家法律法规数据库离线包"
+                    detail: "当前法域：\(activeRegion.name)；支持法规名、条文关键词检索"
                 )
                 .panel(padding: 16)
             } else {
@@ -467,7 +474,7 @@ struct KnowledgeView: View {
                 }
             }
 
-            Text("数据来源：国家法律法规数据库 · 离线包")
+            Text("当前法域：\(activeRegion.flag) \(activeRegion.name) · 数据来自开源许可语料与律师手动导入的官方文本；不自动抓取官方站点")
                 .scaledFont(size: 9)
                 .foregroundStyle(Theme.muted)
         }

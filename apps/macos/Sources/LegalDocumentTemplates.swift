@@ -1610,9 +1610,13 @@ enum LegalDocumentDrafter {
             scopeRule = EvidenceCaseType.civil.scopeRule
         }
 
+        let regionCode = LegalRegions.region(code: review?.legalRegionCode ?? settings.effectiveLegalRegion).code
+        let region = LegalRegions.region(code: regionCode)
+        let legalRule = LegalRegions.promptRule(code: regionCode)
         let skillBlock = skillContext.trimmingCharacters(in: .whitespacesAndNewlines)
         let system = """
-        你是一名严谨的中国执业律师，正在根据律师提供的案件材料、阅卷分析报告和文书模板起草法律文书。
+        你是一名严谨的法律文书起草助手（服务中国律师办理跨法域案件），正在根据律师提供的案件材料、阅卷分析报告和文书模板起草法律文书。
+        \(legalRule)
         \(scopeRule)
         \(skillBlock.isEmpty ? "" : "律师为本次起草选择的技能/专家规范，请严格遵循：\n" + String(skillBlock.prefix(12_000)) + "\n")
         写作要求：
@@ -1632,6 +1636,7 @@ enum LegalDocumentDrafter {
         let fieldLines = template.fields.map { "- \($0.label)：\($0.placeholder)" }.joined(separator: "\n")
 
         var contextParts: [String] = []
+        contextParts.append("【适用法域】\(region.flag) \(region.name)（\(region.legalSystem)；语言：\(region.languages)）\n如模板为中国大陆文书体例，请保留结构但按该法域法律术语、程序与主管机关调整，不得把中国法条或中国程序直接套用；无法确认的当地法条/程序标注【待核实：需核对\(region.name)官方法律文本或当地执业律师意见】。")
         contextParts.append("【文书模板】\n名称：\(template.name)\n类别：\(template.category)\n说明：\(template.summary)\n模板格式与结构：\n\(templateBody)")
         if !fieldLines.isEmpty {
             contextParts.append("【模板关键要素】\n\(fieldLines)")
@@ -1643,6 +1648,7 @@ enum LegalDocumentDrafter {
             let factsText = review.facts.isEmpty ? "（未填写额外案情说明）" : String(review.facts.prefix(6_000))
             contextParts.append("""
             【阅卷案件信息】
+            适用法域：\(review.legalRegion.name)（\(review.legalRegion.legalSystem)）
             案件类型：\(review.caseTypeTitle)
             已选材料：\(review.materialTitles.joined(separator: " · "))
             律师案情说明：
